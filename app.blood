@@ -40,6 +40,8 @@ pub struct App {
     pub request: Option<Request> = .None
     /// A message in the status bar, until the next key.
     pub notice: str = ""
+    /// Set for a moment after the file changed.
+    pub updated: bool = false
 }
 
 pub fn App.new(path: str, move doc: Document) -> App {

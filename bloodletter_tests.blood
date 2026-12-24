@@ -505,23 +505,23 @@ test "reloading keeps the place when text is added or removed above" {
     let app = sample_app(long_document(), 60, 10)
     press(mut app, "]]]]]j")
     let text = app.page.rows[app.top + 1].text.clone()
-    app.reload(parse("# New\n\nSome words.\n\n- a\n- b\n\n${long_document()}"))
+    let _ = app.reload(parse("# New\n\nSome words.\n\n- a\n- b\n\n${long_document()}"))
     assert app.page.rows[app.top + 1].text == text
-    app.reload(parse(long_document().replace("## Part 2\n\nBody of part 2.\n\n", "")))
+    let _ = app.reload(parse(long_document().replace("## Part 2\n\nBody of part 2.\n\n", "")))
     assert app.page.rows[app.top + 1].text == text
     let before = app.top
-    app.reload(parse("${long_document().replace("## Part 2\n\nBody of part 2.\n\n", "")}end"))
+    let _ = app.reload(parse("${long_document().replace("## Part 2\n\nBody of part 2.\n\n", "")}end"))
     assert app.top == before
 }
 
 test "reloading at the start stays at the start, and shorter files stay in range" {
     let app = sample_app(long_document(), 60, 10)
-    app.reload(parse("new first line\n\n${long_document()}"))
+    let _ = app.reload(parse("new first line\n\n${long_document()}"))
     assert app.top == 0
     press(mut app, "Go")
-    app.reload(parse("tiny"))
+    let _ = app.reload(parse("tiny"))
     assert app.top == 0 && app.mode == .Reading
-    app.reload(parse(""))
+    let _ = app.reload(parse(""))
     let _ = screen(mut app, 60, 10)
     assert app.page.rows.is_empty()
 }
@@ -532,10 +532,23 @@ test "reloading searches again and moves the places to go back to" {
     let start = app.page.rows[app.top].text.clone()
     let _ = follow(mut app, "#part-20")
     press(mut app, "/part 7\r")
-    app.reload(parse("[go](#part-20)\n\nadded part 7\n\nmore\n\n${long_document()}"))
+    let _ = app.reload(parse("[go](#part-20)\n\nadded part 7\n\nmore\n\n${long_document()}"))
     assert app.query == "part 7" && app.matches.hits.len() == 3
     press(mut app, "\x7f")
     assert app.page.rows[app.top].text == start
+}
+
+test "the status bar says when the text changed, and only then" {
+    let app = sample_app(long_document(), 60, 10)
+    assert !app.reload(parse(long_document())) && !app.updated
+    assert app.reload(parse("${long_document()}\n\nend")) && app.updated
+    let shown = screen(mut app, 60, 10).plain()
+    assert shown.contains("%   Updated") && shown.contains("test.md") && !shown.contains("? help")
+    app.updated = false
+    assert screen(mut app, 60, 10).plain().contains("? help")
+    assert app.reload(parse("tiny"))
+    app.open("b.md", parse("# B"), "")
+    assert !app.updated
 }
 
 test "a file is read again only when it changed on disk" {

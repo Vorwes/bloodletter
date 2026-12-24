@@ -90,7 +90,11 @@ priv fn draw_status(app: App, area: batatui.Rect, mut frame: batatui.Frame) {
     let percent = if bottom == 0 { 100 } else { app.top * 100 / bottom }
     // The search takes the place of the hint, so the file name still fits in a narrow window.
     let hint = if app.mode == .Contents { "   ↵ read  esc back" } else if picked_url(app) is .Some(_) { "   ↵ open" } else if app.query.is_empty() { "   ? help" } else { "" }
-    right.spans.push(batatui.span("$percent%$hint", muted_style()))
+    // The note stands in for the hint, so nothing else in the bar has to move or hide.
+    if app.updated {
+        right.spans.push(batatui.span("$percent%", muted_style()))
+        right.spans.push(batatui.span("   Updated", count_style()))
+    } else { right.spans.push(batatui.span("$percent%$hint", muted_style())) }
     let slash = std.text.rfind(app.name, "/") ?? std.u64.MAX
     let file = if slash == std.u64.MAX { app.name.clone() } else { app.name[slash + 1..].clone() }
     let left = batatui.rich([batatui.span(file, page_style())])

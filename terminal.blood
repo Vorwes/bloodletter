@@ -5,6 +5,8 @@ const LEAVE_SCREEN: str = "\x1b[0m\x1b[?25h\x1b[?1002l\x1b[?1006l\x1b[?2004l\x1b
 /// How long to wait for a key before looking at the window size and the file again.
 const WAIT_MS: i32 = 150
 const CHECK_NS: u64 = 250_000_000
+/// How long the status bar says that the file was updated.
+const UPDATED_NS: u64 = 2_000_000_000
 
 /// Runs the reader until the user quits. This is the only place that touches the terminal and files
 /// while reading: the app handles events and draws, and asks here for the files it wants.
@@ -19,6 +21,7 @@ pub fn run_reader(mut app: App) needs { std.sys.Fs, std.sys.Tty, std.sys.Stdio, 
     let screen = batatui.rect(0, 0, 0, 0)
     let watch = Watch {}
     let checked = std.sys.Clock.now()
+    let updated = checked
     let redraw = true
     loop {
         let size = std.sys.Tty.winsize(fd)?
@@ -42,7 +45,13 @@ pub fn run_reader(mut app: App) needs { std.sys.Fs, std.sys.Tty, std.sys.Stdio, 
         let now = std.sys.Clock.now()
         if now - checked >= CHECK_NS {
             checked = now
-            if reload_if_changed(mut app, mut watch) { redraw = true }
+            if reload_if_changed(mut app, mut watch) {
+                updated = now
+                redraw = true
+            } else if app.updated && now - updated >= UPDATED_NS {
+                app.updated = false
+                redraw = true
+            }
         }
     }
 }

@@ -191,6 +191,7 @@ priv fn show(mut app: App, path: str, move doc: Document) -> Document {
     app.name = clean(path)
     app.mode = .Reading
     app.picked = .None
+    app.updated = false
     app.contents_top = 0
     app.contents_seen = .None
     app.origin = 0

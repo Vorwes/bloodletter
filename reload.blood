@@ -40,7 +40,6 @@ priv fn reload_if_changed(mut app: App, mut watch: Watch) -> bool needs { std.sy
     }
     app.stamp = now
     app.reload(parse(clean(bytes)))
-    true
 }
 
 /// The part of a document that an edit changed, as block numbers. Everything before `from` and
@@ -65,9 +64,11 @@ priv fn moved_to(c: Change, block: u64) -> u64 {
 }
 
 /// Shows a new version of the open file. The reader, their search and the places they can go back to
-/// stay at the same text, even if something was added or removed above it.
-pub fn App.reload(mut app: App, move doc: Document) {
+/// stay at the same text, even if something was added or removed above it. Returns false if the new
+/// version reads the same, as after saving without an edit.
+pub fn App.reload(mut app: App, move doc: Document) -> bool {
     let change = compare(app.doc, doc)
+    if change.from == app.doc.blocks.len() && change.from == doc.blocks.len() { return false }
     let page = layout(doc, app.page.width)
     let top = moved_row(app.page, page, change, app.top)
     app.origin = moved_row(app.page, page, change, app.origin)
@@ -92,6 +93,8 @@ pub fn App.reload(mut app: App, move doc: Document) {
     app.contents_seen = .None
     app.choice = batatui.min(app.choice, batatui.sub(app.doc.headings.len(), 1))
     if app.mode == .Outline && app.doc.headings.is_empty() { app.mode = .Reading }
+    app.updated = true
+    true
 }
 
 priv fn moved_row(old: Page, new: Page, change: Change, row: u64) -> u64 {
