@@ -4,8 +4,8 @@ A Markdown reader for the terminal, written in [Blood](https://blood-lang.org) w
 [batatui](https://github.com/orhun/batatui).
 
 ```sh
-blood build -o bloodletter
-./bloodletter README.md
+blood build -o blt
+./blt README.md
 ```
 
 It shows headings, lists, task lists, quotes, callouts, tables, links and highlighted code, wrapped
