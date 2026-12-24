@@ -1,0 +1,61 @@
+namespace bloodletter
+
+/// One highlighted stretch on one row. A match that wraps has a span on each row it touches.
+@derive(Copy)
+pub struct MatchSpan { pub row: u64, pub x: u64, pub cols: u64, pub hit: u64 }
+
+pub struct Matches {
+    pub spans: Vec<MatchSpan> = []
+    /// The first row of each match, in reading order.
+    pub hits: Vec<u64> = []
+}
+
+/// Finds `query` on the page, ignoring the case of A to Z. Also finds phrases that wrap.
+pub fn search(page: Page, query: str) -> Matches {
+    let found = Matches {}
+    if query.is_empty() { return found }
+    let from: u64 = 0
+    while from < page.rows.len() {
+        let to = from + 1
+        if !page.rows[from].text.is_empty() {
+            while to < page.rows.len() && same_group(page.rows[from], page.rows[to]) { to += 1 }
+            search_group(page, from, to, query, mut found)
+        }
+        from = to
+    }
+    found
+}
+
+priv fn same_group(a: Row, b: Row) -> bool { a.block == b.block && a.group == b.group && !b.text.is_empty() }
+
+priv fn search_group(page: Page, from: u64, to: u64, query: str, mut found: Matches) {
+    let joined = ""
+    let starts: Vec<u64> = []
+    for r in from..to {
+        starts.push(joined.len())
+        joined.push(page.rows[r].text)
+        if page.rows[r].glue { joined.push(" ") }
+    }
+    let at: u64 = 0
+    while at < joined.len() {
+        let start = std.text.find_fold_from(joined, query, at) ?? joined.len()
+        if start == joined.len() { return }
+        let end = start + query.len()
+        let hit = found.hits.len()
+        let first = true
+        for r in from..to {
+            let text: view str = page.rows[r].text
+            let base = starts[r - from]
+            let a = batatui.max(start, base)
+            let b = batatui.min(end, base + text.len())
+            if a >= b { continue }
+            if first {
+                found.hits.push(r)
+                first = false
+            }
+            let x = page.rows[r].indent + batatui.width(text[0..a - base])
+            found.spans.push(MatchSpan { row: r, x, cols: batatui.width(text[a - base..b - base]), hit })
+        }
+        at = end
+    }
+}
