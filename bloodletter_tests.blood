@@ -391,7 +391,8 @@ test "paths are relative to the file with the link" {
 
 test "section names match GitHub's, with numbers for repeated titles" {
     assert slug("Set up, fast!") == "set-up-fast" && slug("a_b `c-d`") == "a_b-c-d" && slug("🚀 Go") == "-go"
-    assert slug("Überblick 概要") == "Überblick-概要"
+    assert slug("Überblick 概要") == "überblick-概要"
+    assert find_section(parse("# Быстрый Старт"), "быстрый-старт") == .Some(0) && find_section(parse("# ÉTÉ"), "ÉTÉ") == .Some(0)
     let doc = parse("# Keys\n\n## Keys\n\n## Other\n\n## Keys\n")
     assert find_section(doc, "keys") == .Some(0) && find_section(doc, "keys-2") == .Some(3)
     assert find_section(doc, "nope") is .None
