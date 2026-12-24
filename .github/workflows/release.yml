@@ -92,7 +92,7 @@ jobs:
         run: |
           blood --version
           blood pkg fetch
-          blood test bloodletter_tests.blood
+          blood test src/tests/bloodletter_tests.blood
 
       - name: Build
         run: |

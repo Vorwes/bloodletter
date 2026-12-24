@@ -1,5 +1,5 @@
 #!/bin/sh
-# Writes bundled.blood from the themes folder, because Blood can't include files in a program by itself.
+# Writes src/themes/bundled.blood from the themes folder, because Blood can't include files in a program by itself.
 set -eu
 cd "$(dirname "$0")/.."
 
@@ -23,5 +23,5 @@ count=$(ls themes/*.toml | wc -l | tr -d ' ')
     printf ']\n\n/// The instructions for building a theme.\npub const THEME_GUIDE: str = '
     literal themes/AGENTS.md
     printf '\n'
-} > bundled.blood.new
-mv bundled.blood.new bundled.blood
+} > src/themes/bundled.blood.new
+mv src/themes/bundled.blood.new src/themes/bundled.blood

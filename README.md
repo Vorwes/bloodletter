@@ -164,15 +164,15 @@ When the file changes, blt shows the new version, keeps your place and says `Upd
 ## Development
 
 ```sh
-blood test bloodletter_tests.blood
-blood check main.blood bloodletter_tests.blood
+blood test src/tests/bloodletter_tests.blood
+blood check src/main.blood src/tests/bloodletter_tests.blood
 ```
 
 Name the files when you run `blood check`. On its own it also checks batatui's demo program, which
 asks for more access than `package.blood` gives it, and fails. Here batatui only draws. It can't use
 your terminal, files or network by itself.
 
-To release a version, change it in `package.blood` and `main.blood`, then push a tag such as `v0.1.0`.
+To release a version, change it in `package.blood` and `src/main.blood`, then push a tag such as `v0.1.0`.
 GitHub builds and tests every system and makes a draft release.
 
 After changing `package.blood`, run `blood pkg lock`. After changing the `themes` folder, run
