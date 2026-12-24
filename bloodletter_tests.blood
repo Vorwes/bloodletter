@@ -1834,3 +1834,17 @@ test "the search through all files leaves out huge files and says so" {
         assert screen(mut app, 100, 14).plain().contains("1 line in 1 file. 1 file is too large to search")
     }
 }
+
+test "the list of the search through all files stays where the wheel moved it" {
+    provide { std.sys.MemFs, std.sys.Clock.Test } {
+        make_notes()?
+        let app = reader_at("/w/Alpha.md", 100)
+        explore(mut app, "sa\x1b[F\r")
+        press(mut app, "s")
+        assert app.finder.again is .Some(_)
+        let _ = app.handle(.Mouse { button: 65, x: 5, y: 5, released: false })
+        let _ = update_finder(mut app)
+        let _ = screen(mut app, 100, 14)
+        assert app.finder.choice == 0 && app.finder.top == 0
+    }
+}

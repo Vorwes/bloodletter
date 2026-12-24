@@ -244,6 +244,8 @@ priv fn change_query(mut app: App, query: str) {
 
 priv fn finder_mouse(mut app: App, button: u64, y: u64, released: bool) -> batatui.Action {
     if button == 64 || button == 65 {
+        // Finding the earlier line now would move the list away from under the mouse.
+        app.finder.again = .None
         let last = batatui.sub(app.finder.rows.len(), finder_height(app))
         app.finder.top = if button == 65 { batatui.min(last, app.finder.top + WHEEL_ROWS) } else { batatui.sub(app.finder.top, WHEEL_ROWS) }
         return .Redraw
