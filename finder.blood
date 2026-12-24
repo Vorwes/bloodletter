@@ -239,6 +239,7 @@ priv fn finder_mouse(mut app: App, button: u64, y: u64, released: bool) -> batat
         app.finder.top = if button == 65 { batatui.min(last, app.finder.top + WHEEL_ROWS) } else { batatui.sub(app.finder.top, WHEEL_ROWS) }
         return .Redraw
     }
+    if button == 0 && !released { app.notice = "" }
     let row = app.finder.top + batatui.sub(y, FINDER_HEAD)
     if button != 0 || released || y < FINDER_HEAD || y >= app.height || row >= app.finder.rows.len() { return .Continue }
     if app.finder.rows[row].hit is .Some(hit) {

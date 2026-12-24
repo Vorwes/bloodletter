@@ -1807,3 +1807,18 @@ test "a match that is split in a narrow table doesn't select one at the start of
         assert app.path == "/w/a.md" && app.matches.hits.len() == 2 && app.top > 3 && app.current == 1
     }
 }
+
+test "a click in the search through all files clears an old error" {
+    provide { std.sys.MemFs, std.sys.Clock.Test } {
+        make_notes()?
+        let app = reader_at("/w/Alpha.md", 100)
+        explore(mut app, "sred fox")
+        // Later files are opened without a note of their own.
+        explore(mut app, "\x1b[<0;5;4M")
+        explore(mut app, "s")
+        app.notice = "Can't open x.md"
+        explore(mut app, "\x1b[<0;5;8M")
+        assert app.path == "/w/notes/one.md"
+        assert app.notice == ""
+    }
+}
