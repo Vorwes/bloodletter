@@ -1,7 +1,7 @@
 namespace bloodletter
 
 const VERSION: str = "0.1.0"
-const USAGE: str = "Usage: blt FILE.md\n\nRead a Markdown file in the terminal. Press ? inside for the keys.\nWhen the output is a pipe, prints the page as plain text.\n\n  -h, --help     Show this help\n  -V, --version  Show the version\n"
+const USAGE: str = "Usage: blt [FILE.md | FOLDER]\n\nRead a Markdown file in the terminal. Press ? inside for the keys.\nWithout a file, starts in the file explorer.\nWhen the output is a pipe, prints the page as plain text.\n\n  -h, --help     Show this help\n  -V, --version  Show the version\n"
 const PIPE_WIDTH: u64 = 80
 
 pub fn main() -> u8 {
@@ -16,30 +16,41 @@ pub fn main() -> u8 {
 }
 
 priv fn run(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Tty, std.sys.Stdio, std.sys.Clock, std.sys.FsSys, std.sys.Env, std.os.Libc } fails { std.sys.IoError } {
-    if args.len() != 1 {
-        std.sys.Stdio.eprintln(USAGE.trim_end())
-        return 2
-    }
-    match args[0] {
+    if args.len() > 1 { return wrong_usage() }
+    let given = if args.is_empty() { "." } else { args[0].clone() }
+    match given {
         "-h" | "--help" => { std.sys.Stdio.write_out(USAGE)?; return 0 }
         "-V" | "--version" => { std.sys.Stdio.write_out("blt $VERSION\n")?; return 0 }
         _ => {}
     }
-    let stamp = stamp_of(args[0])
-    let doc = parse(clean(std.sys.Fs.read(args[0])?))
-    if !std.sys.Stdio.is_tty(1) {
-        std.sys.Stdio.write_out_or_broken_pipe(layout(doc, PIPE_WIDTH).to_text())?
-        return 0
+    let printing = !std.sys.Stdio.is_tty(1)
+    if printing && args.is_empty() { return wrong_usage() }
+    let app = App.new("", parse(""))
+    app.home = std.sys.home_dir() ?? ""
+    let path = full_path(given)?
+    if !printing && kind_of(given) == .Dir {
+        app.show_folder(path, read_folder(given)?, "")
+    } else {
+        let stamp = stamp_of(given)
+        let doc = parse(clean(std.sys.Fs.read(given)?))
+        if printing {
+            std.sys.Stdio.write_out_or_broken_pipe(layout(doc, PIPE_WIDTH).to_text())?
+            return 0
+        }
+        app.open(path, move doc, "")
+        app.stamp = stamp
     }
     if !std.sys.Stdio.is_tty(0) {
         std.sys.Stdio.eprintln("blt: the keyboard must be connected to read interactively")
         return 1
     }
-    let app = App.new(full_path(args[0])?, move doc)
-    app.home = std.sys.home_dir() ?? ""
-    app.stamp = stamp
     run_reader(mut app)?
     0
+}
+
+priv fn wrong_usage() -> u8 needs { std.sys.Stdio } {
+    std.sys.Stdio.eprintln(USAGE.trim_end())
+    2
 }
 
 /// The whole path from the root, so the explorer can go up and the same file always has one name.
