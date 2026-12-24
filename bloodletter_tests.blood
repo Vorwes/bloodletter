@@ -485,6 +485,75 @@ test "going back works after the window changed size" {
     assert app.page.width == 36 && app.page.rows[app.top].block == block
 }
 
+priv fn stamp(n: i64) -> Option<Stamp> { .Some(Stamp { size: 1, modified: n, changed: n }) }
+
+test "a changed file is read once it stops changing" {
+    let w = Watch {}
+    assert !w.ready(stamp(1), stamp(1))
+    assert !w.ready(stamp(1), stamp(2)) && !w.ready(stamp(1), stamp(3)) && w.ready(stamp(1), stamp(3))
+    assert !w.ready(stamp(3), stamp(3))
+    assert !w.ready(stamp(3), stamp(4)) && !w.ready(stamp(3), .None) && !w.ready(stamp(3), stamp(4))
+}
+
+test "a file that never stops changing is still shown" {
+    let w = Watch {}
+    assert !w.ready(stamp(1), stamp(2)) && !w.ready(stamp(1), stamp(3)) && !w.ready(stamp(1), stamp(4))
+    assert w.ready(stamp(1), stamp(5))
+}
+
+test "reloading keeps the place when text is added or removed above" {
+    let app = sample_app(long_document(), 60, 10)
+    press(mut app, "]]]]]j")
+    let text = app.page.rows[app.top + 1].text.clone()
+    app.reload(parse("# New\n\nSome words.\n\n- a\n- b\n\n${long_document()}"))
+    assert app.page.rows[app.top + 1].text == text
+    app.reload(parse(long_document().replace("## Part 2\n\nBody of part 2.\n\n", "")))
+    assert app.page.rows[app.top + 1].text == text
+    let before = app.top
+    app.reload(parse("${long_document().replace("## Part 2\n\nBody of part 2.\n\n", "")}end"))
+    assert app.top == before
+}
+
+test "reloading at the start stays at the start, and shorter files stay in range" {
+    let app = sample_app(long_document(), 60, 10)
+    app.reload(parse("new first line\n\n${long_document()}"))
+    assert app.top == 0
+    press(mut app, "Go")
+    app.reload(parse("tiny"))
+    assert app.top == 0 && app.mode == .Reading
+    app.reload(parse(""))
+    let _ = screen(mut app, 60, 10)
+    assert app.page.rows.is_empty()
+}
+
+test "reloading searches again and moves the places to go back to" {
+    let app = sample_app("[go](#part-20)\n\n${long_document()}", 60, 10)
+    press(mut app, "]]]")
+    let start = app.page.rows[app.top].text.clone()
+    let _ = follow(mut app, "#part-20")
+    press(mut app, "/part 7\r")
+    app.reload(parse("[go](#part-20)\n\nadded part 7\n\nmore\n\n${long_document()}"))
+    assert app.query == "part 7" && app.matches.hits.len() == 3
+    press(mut app, "\x7f")
+    assert app.page.rows[app.top].text == start
+}
+
+test "a file is read again only when it changed on disk" {
+    provide { std.sys.MemFs } {
+        std.sys.write_text("a.md", "# One")?
+        let app = App.new("a.md", parse("# One"))
+        app.stamp = stamp_of("a.md")
+        let w = Watch {}
+        assert !reload_if_changed(mut app, mut w) && !reload_if_changed(mut app, mut w)
+        std.sys.write_text("a.md", "# One\n\n# Two more")?
+        assert !reload_if_changed(mut app, mut w) && reload_if_changed(mut app, mut w)
+        assert app.doc.headings.len() == 2
+        assert !reload_if_changed(mut app, mut w) && !reload_if_changed(mut app, mut w)
+        open_file(mut app, Request { path: "gone.md", section: "" })
+        assert app.notice.starts_with("Can't open gone.md") && app.path == "a.md"
+    }
+}
+
 test "the outline keeps the choice visible in a long list" {
     let app = sample_app(long_document(), 60, 10)
     press(mut app, "oG")

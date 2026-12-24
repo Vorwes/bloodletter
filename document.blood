@@ -1,6 +1,7 @@
 namespace bloodletter
 
 /// A stretch of text that shares one look.
+@derive(Eq)
 pub struct Piece {
     pub text: str
     pub bold: bool = false
@@ -12,8 +13,10 @@ pub struct Piece {
     pub link: str = ""
 }
 
+@derive(Eq)
 pub struct Cell { pub pieces: Vec<Piece>, pub align: md.Align }
 
+@derive(Eq)
 pub enum Kind {
     Heading { level: u64 }
     Paragraph
@@ -23,6 +26,7 @@ pub enum Kind {
     Rule
 }
 
+@derive(Eq)
 pub struct Block {
     pub kind: Kind
     pub pieces: Vec<Piece> = []

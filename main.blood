@@ -15,7 +15,7 @@ pub fn main() -> u8 {
     }
 }
 
-priv fn run(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Tty, std.sys.Stdio, std.os.Libc } fails { std.sys.IoError } {
+priv fn run(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Tty, std.sys.Stdio, std.sys.Clock, std.os.Libc } fails { std.sys.IoError } {
     if args.len() != 1 {
         std.sys.Stdio.eprintln(USAGE.trim_end())
         return 2
@@ -25,6 +25,7 @@ priv fn run(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Tty, std.sys.Stdio
         "-V" | "--version" => { std.sys.Stdio.write_out("blt $VERSION\n")?; return 0 }
         _ => {}
     }
+    let stamp = stamp_of(args[0])
     let doc = parse(clean(std.sys.Fs.read(args[0])?))
     if !std.sys.Stdio.is_tty(1) {
         std.sys.Stdio.write_out_or_broken_pipe(layout(doc, PIPE_WIDTH).to_text())?
@@ -35,6 +36,7 @@ priv fn run(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Tty, std.sys.Stdio
         return 1
     }
     let app = App.new(args[0], move doc)
+    app.stamp = stamp
     run_reader(mut app)?
     0
 }

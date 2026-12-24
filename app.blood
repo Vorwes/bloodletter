@@ -11,6 +11,8 @@ pub struct App {
     pub path: str
     pub name: str
     pub doc: Document
+    /// What the file looked like when `doc` was read, to notice changes.
+    pub stamp: Option<Stamp> = .None
     pub page: Page
     /// The first visible row, and how many rows fit on screen.
     pub top: u64 = 0

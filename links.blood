@@ -14,7 +14,7 @@ pub enum Target { Section(str), File { path: str, section: str }, Web, Other }
 pub struct Request { pub path: str, pub section: str }
 
 /// A document that was left through a link.
-pub struct Opened { pub path: str, pub doc: Document }
+pub struct Opened { pub path: str, pub doc: Document, pub stamp: Option<Stamp> }
 
 /// A place to go back to. `file` is empty when the link stayed in the same document.
 pub struct Visit { pub file: Option<Opened>, pub block: u64, pub offset: u64 }
@@ -175,7 +175,7 @@ priv fn visit_section(mut app: App, name: str) {
 /// Shows another document, starting at `section`, and remembers this one.
 pub fn App.open(mut app: App, path: str, move doc: Document, section: str) {
     let (block, offset) = place(app.page, app.top)
-    let old = Opened { path: app.path.clone(), doc: show(mut app, path, move doc) }
+    let old = Opened { path: app.path.clone(), stamp: app.stamp, doc: show(mut app, path, move doc) }
     app.history.push(Visit { file: .Some(move old), block, offset })
     if find_section(app.doc, section) is .Some(i) { go_to_heading(mut app, i) } else if !section.is_empty() {
         app.notice = "No section called #${clean(section)}"
@@ -204,8 +204,10 @@ priv fn go_back(mut app: App) {
     }
     let Visit { file, block, offset } = move visit
     if file is .Some(old) {
-        let Opened { path, doc } = move old
+        let Opened { path, doc, stamp } = move old
         let _ = show(mut app, path, move doc)
+        // If the file changed in the meantime, this no longer matches it and it is read again.
+        app.stamp = stamp
     }
     app.picked = .None
     scroll_to(mut app, row_at(app.page, block, offset))

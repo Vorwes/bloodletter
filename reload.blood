@@ -1,0 +1,104 @@
+namespace bloodletter
+
+/// What a file looked like when it was read. Saving a file changes at least one of these.
+@derive(Copy, Eq)
+pub struct Stamp { pub size: u64, pub modified: i64, pub changed: i64 }
+
+/// After this many checks, a file that never stops changing is shown anyway.
+const PATIENCE: u64 = 4
+
+/// Decides when a changed file is ready to be read. Editors can empty a file before they write it,
+/// so it waits until two checks in a row see the same thing.
+@derive(Copy)
+pub struct Watch { pub last: Option<Stamp> = .None, pub waited: u64 = 0 }
+
+pub fn Watch.ready(mut w: Watch, loaded: Option<Stamp>, now: Option<Stamp>) -> bool {
+    // A missing file is often about to come back, because many editors replace the file on saving.
+    if now is .None || now == loaded { w.last = .None; w.waited = 0; return false }
+    let settled = w.last == now
+    w.last = now
+    w.waited += 1
+    if !settled && w.waited < PATIENCE { return false }
+    w.last = .None
+    w.waited = 0
+    true
+}
+
+pub fn stamp_of(path: str) -> Option<Stamp> needs { std.sys.Fs } {
+    let s = std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(path)) catch {
+        std.sys.IoError { .. } => { return .None }
+    }
+    .Some(Stamp { size: s.len, modified: s.modified.ns, changed: s.changed.ns })
+}
+
+/// Returns whether there is something new to draw.
+priv fn reload_if_changed(mut app: App, mut watch: Watch) -> bool needs { std.sys.Fs } {
+    let now = stamp_of(app.path)
+    if !watch.ready(app.stamp, now) { return false }
+    let bytes = std.sys.Fs.read(app.path) catch {
+        std.sys.IoError { .. } => { return false }
+    }
+    app.stamp = now
+    app.reload(parse(clean(bytes)))
+    true
+}
+
+/// The part of a document that an edit changed, as block numbers. Everything before `from` and
+/// after the two ends is the same.
+@derive(Copy)
+priv struct Change { from: u64, old_end: u64, new_end: u64 }
+
+priv fn compare(old: Document, new: Document) -> Change {
+    let shorter = batatui.min(old.blocks.len(), new.blocks.len())
+    let from: u64 = 0
+    while from < shorter && old.blocks[from] == new.blocks[from] { from += 1 }
+    let same: u64 = 0
+    while same < shorter - from && old.blocks[old.blocks.len() - 1 - same] == new.blocks[new.blocks.len() - 1 - same] { same += 1 }
+    Change { from, old_end: old.blocks.len() - same, new_end: new.blocks.len() - same }
+}
+
+/// Where a block of the old document is in the new one.
+priv fn moved_to(c: Change, block: u64) -> u64 {
+    if block < c.from { return block }
+    if block >= c.old_end { return block - c.old_end + c.new_end }
+    batatui.min(block, batatui.max(c.from, batatui.sub(c.new_end, 1)))
+}
+
+/// Shows a new version of the open file. The reader, their search and the places they can go back to
+/// stay at the same text, even if something was added or removed above it.
+pub fn App.reload(mut app: App, move doc: Document) {
+    let change = compare(app.doc, doc)
+    let page = layout(doc, app.page.width)
+    let top = moved_row(app.page, page, change, app.top)
+    app.origin = moved_row(app.page, page, change, app.origin)
+    // Entries from the end up to the last change of file are places in this document.
+    let i = app.history.len()
+    while i > 0 && app.history[i - 1].file is .None {
+        i -= 1
+        app.history[i].block = moved_to(change, app.history[i].block)
+    }
+    let jumped: Option<u64> = .None
+    if app.jumped is .Some(h) {
+        let block = moved_to(change, app.doc.headings[h].block)
+        for n in 0..doc.headings.len() { if doc.headings[n].block == block { jumped = .Some(n) } }
+    }
+    app.doc = move doc
+    app.page = move page
+    app.top = batatui.min(top, max_top(app))
+    app.jumped = jumped
+    app.matches = search(app.page, app.query)
+    app.current = batatui.min(app.current, batatui.sub(app.matches.hits.len(), 1))
+    app.picked = .None
+    app.contents_seen = .None
+    app.choice = batatui.min(app.choice, batatui.sub(app.doc.headings.len(), 1))
+    if app.mode == .Outline && app.doc.headings.is_empty() { app.mode = .Reading }
+}
+
+priv fn moved_row(old: Page, new: Page, change: Change, row: u64) -> u64 {
+    // At the very start, stay there and see what was added.
+    if row == 0 { return 0 }
+    let (block, offset) = place(old, row)
+    // The row can be the empty line above its block.
+    let above = if row < old.rows.len() { batatui.sub(old.starts[block], row) } else { 0 }
+    batatui.sub(row_at(new, moved_to(change, block), offset), above)
+}

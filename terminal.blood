@@ -2,12 +2,13 @@ namespace bloodletter
 
 const ENTER_SCREEN: str = "\x1b[?25l\x1b[?1049h\x1b[?1002h\x1b[?1006h\x1b[?2004h"
 const LEAVE_SCREEN: str = "\x1b[0m\x1b[?25h\x1b[?1002l\x1b[?1006l\x1b[?2004l\x1b[?1049l"
-/// How long to wait for a key before looking at the window size again.
+/// How long to wait for a key before looking at the window size and the file again.
 const WAIT_MS: i32 = 150
+const CHECK_NS: u64 = 250_000_000
 
 /// Runs the reader until the user quits. This is the only place that touches the terminal and files
 /// while reading: the app handles events and draws, and asks here for the files it wants.
-pub fn run_reader(mut app: App) needs { std.sys.Fs, std.sys.Tty, std.sys.Stdio, std.os.Libc } fails { std.sys.IoError } {
+pub fn run_reader(mut app: App) needs { std.sys.Fs, std.sys.Tty, std.sys.Stdio, std.sys.Clock, std.os.Libc } fails { std.sys.IoError } {
     let fd = std.os.from_raw(0)
     defer { let _ = std.os.into_raw(move fd) }
     let saved = std.sys.Tty.raw_mode(fd)?
@@ -16,6 +17,8 @@ pub fn run_reader(mut app: App) needs { std.sys.Fs, std.sys.Tty, std.sys.Stdio, 
     defer { std.sys.Stdio.write_out(LEAVE_SCREEN) ?? () }
     let terminal = batatui.Terminal {}
     let screen = batatui.rect(0, 0, 0, 0)
+    let watch = Watch {}
+    let checked = std.sys.Clock.now()
     let redraw = true
     loop {
         let size = std.sys.Tty.winsize(fd)?
@@ -36,11 +39,17 @@ pub fn run_reader(mut app: App) needs { std.sys.Fs, std.sys.Tty, std.sys.Stdio, 
             }
             if std.mem.replace(mut app.request, .None) is .Some(request) { open_file(mut app, request) }
         }
+        let now = std.sys.Clock.now()
+        if now - checked >= CHECK_NS {
+            checked = now
+            if reload_if_changed(mut app, mut watch) { redraw = true }
+        }
     }
 }
 
 /// Opens a linked file. If that fails, the reader stays where they are and sees why.
 priv fn open_file(mut app: App, request: Request) needs { std.sys.Fs } {
+    let stamp = stamp_of(request.path)
     let bytes = std.sys.Fs.read(request.path) catch {
         std.sys.IoError { kind, .. } => {
             app.notice = "Can't open ${clean(request.path)}: ${kind.message()}"
@@ -48,6 +57,7 @@ priv fn open_file(mut app: App, request: Request) needs { std.sys.Fs } {
         }
     }
     app.open(request.path, parse(clean(bytes)), request.section)
+    app.stamp = stamp
 }
 
 /// Waits for input, but not longer than `WAIT_MS`. The end of the input counts as Ctrl-D.
