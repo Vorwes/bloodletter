@@ -2,7 +2,7 @@
 
 For Linux and macOS. The settings go in a temporary folder.
 """
-import fcntl, os, pty, re, select, struct, sys, tempfile, termios, time
+import fcntl, os, pty, re, select, signal, struct, sys, tempfile, termios, time
 
 blt = os.path.abspath(sys.argv[1])
 folder = tempfile.mkdtemp()
@@ -12,10 +12,10 @@ with open(page, "w") as f:
 with open(os.path.join(folder, "other.md"), "w") as f:
     f.write("# Second page\n")
 
-# Stands in for an editor: takes a line from the keyboard and writes it to the file.
+# Stands in for an editor: takes a line from the keyboard and writes it to the file. Ctrl-C doesn't end it.
 editor = os.path.join(folder, "nano")
 with open(editor, "w") as f:
-    f.write('#!/bin/sh\nprintf "EDITOR %s" "$1"\nread typed\nprintf "\\n# %s\\n" "$typed" >> "$2"\n')
+    f.write('#!/bin/sh\ntrap "echo CAUGHT" INT\nprintf "EDITOR %s" "$1"\nread typed || read typed\nprintf "\\n# %s\\n" "$typed" >> "$2"\n')
 os.chmod(editor, 0o755)
 
 
@@ -52,11 +52,15 @@ def press(keys):
 
 
 def quit():
-    press("q"); expect("leaves the screen as it was", "\x1b[?1049l")
+    press("q"); ends("quits", 0)
+
+
+def ends(what, code):
+    expect("leaves the screen as it was", "\x1b[?1049l")
     status = os.waitstatus_to_exitcode(os.waitpid(pid, 0)[1])
-    if status:
-        sys.exit(f"failed: quit with {status}")
-    print("ok: quits")
+    if status != code:
+        sys.exit(f"failed: {what}: ended with {status}")
+    print(f"ok: {what}")
 
 
 start(blt, page)
@@ -94,6 +98,16 @@ with open(os.path.join(folder, "real", "page.md")) as f:
     if "Added here" not in f.read():
         sys.exit("failed: edited another file")
 quit()
+
+start(blt, page)
+expect("opens a file once more", "First page")
+press("E"); expect("opens the editor", "EDITOR +1")
+press("\x03"); expect("leaves Ctrl-C to the editor", "CAUGHT")
+press("After Ctrl-C\r"); expect("comes back from the editor", "\x1b[?1049h")
+press("G"); expect("has the edit", "After Ctrl-C")
+press("\x1b[200~a slow "); time.sleep(0.4); press("quit\x1b[201~")
+press("g"); expect("isn't ended by a slow paste", "First page")
+os.kill(pid, signal.SIGTERM); ends("can be ended by another program", 128 + signal.SIGTERM)
 
 start("sh", "-c", 'cat page.md | "$0"', blt)
 expect("reads from a pipe", "First page")

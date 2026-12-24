@@ -12,7 +12,11 @@ const UPDATED_NS: u64 = 2_000_000_000
 
 /// Runs the reader until the user quits. This is the only place that touches the terminal and files
 /// while reading: the app handles events and draws, and asks here for the files it wants.
-pub fn run_reader(mut app: App) needs { std.sys.Fs, std.sys.Tty, std.sys.Stdio, std.sys.Clock, std.sys.Process, std.sys.Env, WinConsole, std.os.Libc } fails { std.sys.IoError } {
+/// Returns the exit code, which says if another program ended blt.
+pub fn run_reader(mut app: App) -> u8 needs { std.sys.Signals, std.sys.Fs, std.sys.Tty, std.sys.Stdio, std.sys.Clock, std.sys.Process, std.sys.Env, WinConsole, std.os.Libc } fails { std.sys.IoError } {
+    // Without this, `kill` or a closed window would end blt and leave the terminal as it is while reading.
+    let signals = std.sys.Signals.open([.Int, .Term, .Hup, .Quit])?
+    defer { std.sys.SignalWatcher.close(move signals) ?? () }
     let fd = std.os.from_raw(0)
     defer { let _ = std.os.into_raw(move fd) }
     let saved = std.sys.Tty.raw_mode(fd)?
@@ -30,6 +34,7 @@ pub fn run_reader(mut app: App) needs { std.sys.Fs, std.sys.Tty, std.sys.Stdio, 
     let updated = checked
     let redraw = true
     loop {
+        if std.sys.Signals.try_recv(signals)? is .Some(s) { return ended_by(s) }
         let window = window_size(fd)?
         if window != screen { screen = window; redraw = true }
         if update_files(mut app) { redraw = true }
@@ -41,9 +46,9 @@ pub fn run_reader(mut app: App) needs { std.sys.Fs, std.sys.Tty, std.sys.Stdio, 
             redraw = false
         }
         for event in read_events(mut input, if is_searching(app) { SHORT_WAIT_MS } else { WAIT_MS })? {
-            if event is .Key("\x03") || event is .Key("\x04") { return }
+            if event is .Key("\x03") || event is .Key("\x04") { return 0 }
             match app.handle(event) {
-                .Quit => { return }
+                .Quit => { return 0 }
                 .Redraw => { redraw = true }
                 .Continue => {}
             }
@@ -53,6 +58,8 @@ pub fn run_reader(mut app: App) needs { std.sys.Fs, std.sys.Tty, std.sys.Stdio, 
                 std.sys.Stdio.write_out(LEAVE_SCREEN)?
                 std.sys.Tty.restore(fd, saved)?
                 app.notice = run_editor(edit)
+                // Ctrl-C in the editor was meant for the editor.
+                while std.sys.Signals.try_recv(signals)? is .Some(s) { if s is .Term || s is .Hup { return ended_by(s) } }
                 let _ = std.sys.Tty.raw_mode(fd)?
                 let _ = std.sys.enable_vt_fd(1)
                 take_keys_and_mouse()
@@ -81,6 +88,9 @@ pub fn run_reader(mut app: App) needs { std.sys.Fs, std.sys.Tty, std.sys.Stdio, 
         }
     }
 }
+
+/// The usual exit code of a program that was ended by a signal.
+priv fn ended_by(s: std.sys.Signal) -> u8 { 128 + s.number().to_u8() }
 
 /// Opens a file from a link or the explorer. If that fails, the reader stays where they are and sees why.
 priv fn open_file(mut app: App, path: str, section: str) needs { std.sys.Fs } {
