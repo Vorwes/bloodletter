@@ -1,7 +1,7 @@
 namespace bloodletter
 
 const VERSION: str = "0.1.0"
-const USAGE: str = "Usage: blt [FILE.md | FOLDER]\n\nRead a Markdown file in the terminal. Press ? inside for the keys.\nWithout a file, starts in the file explorer.\nWhen the output is a pipe, prints the page as plain text.\n\n  -h, --help     Show this help\n  -V, --version  Show the version\n"
+const USAGE: str = "Usage: blt [FILE.md | FOLDER]\n\nRead a Markdown file in the terminal. Press ? inside for the keys.\nWithout a file, starts in the file explorer.\nWhen the output is a pipe, prints the page as plain text.\n\n  --new-theme NAME     Create a color theme to change\n  --check-theme NAME   Find mistakes and hard to read colors in a theme\n  -h, --help           Show this help\n  -V, --version        Show the version\n"
 const PIPE_WIDTH: u64 = 80
 
 pub fn main() -> u8 {
@@ -16,6 +16,12 @@ pub fn main() -> u8 {
 }
 
 priv fn run(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Tty, std.sys.Stdio, std.sys.Clock, std.sys.FsSys, std.sys.Env, std.os.Libc } fails { std.sys.IoError } {
+    let config = if std.sys.config_dir() is .Some(folder) { "$folder/bloodletter" } else { "" }
+    if args.len() == 2 && args[0] == "--check-theme" { return check_theme(config, args[1])? }
+    if args.len() == 2 && args[0] == "--new-theme" {
+        if config.is_empty() { std.sys.Stdio.eprintln("blt: can't find your home folder"); return 1 }
+        return new_theme(config, args[1])?
+    }
     if args.len() > 1 { return wrong_usage() }
     let given = if args.is_empty() { "." } else { args[0].clone() }
     match given {

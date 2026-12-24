@@ -1,0 +1,192 @@
+namespace bloodletter
+
+/// The colors a theme file can set, and the one to use when a color is left out. The first two have
+/// none, so they are required.
+const THEME_COLORS: [(str, str); 29] = [
+    ("background", ""), ("text", ""),
+    ("muted", "text"), ("link", "accent"), ("accent", "text"),
+    ("heading1_text", "selection_text"), ("heading1_background", "selection_background"),
+    ("heading2", "accent"), ("heading3", "heading2"), ("heading4", "heading3"),
+    ("line", "muted"), ("scrollbar", "line"), ("notice", "accent"),
+    ("selection_text", "background"), ("selection_background", "accent"),
+    ("match_text", "background"), ("match_background", "accent"), ("current_match_background", "notice"),
+    ("code_text", "text"), ("code_background", "background"), ("inline_code", "accent"),
+    ("keyword", "accent"), ("string", "code_text"), ("comment", "muted"), ("number", "notice"),
+    ("type", "heading4"), ("function", "link"), ("added", "string"), ("removed", "accent"),
+]
+
+/// Colors that are drawn on each other, and the least contrast they need, times ten. Text that is
+/// read for long needs more than headings and marks.
+const READABLE: [(str, str, u64); 24] = [
+    ("text", "background", 45), ("muted", "background", 30), ("link", "background", 30), ("accent", "background", 30),
+    ("heading1_text", "heading1_background", 45), ("heading2", "background", 30), ("heading3", "background", 30),
+    ("heading4", "background", 30), ("notice", "background", 30),
+    ("selection_text", "selection_background", 45),
+    ("match_text", "match_background", 45), ("match_text", "current_match_background", 45),
+    ("code_text", "code_background", 45), ("inline_code", "code_background", 30), ("muted", "code_background", 30),
+    ("keyword", "code_background", 30), ("string", "code_background", 30), ("comment", "code_background", 30),
+    ("number", "code_background", 30), ("type", "code_background", 30), ("function", "code_background", 30),
+    ("added", "code_background", 30), ("removed", "code_background", 30), ("link", "code_background", 30),
+]
+
+/// A theme file after reading. With errors, `theme` must not be used. Warnings are about colors that
+/// are hard to read.
+pub struct ThemeFile { pub theme: Theme = Theme {}, pub errors: Vec<str> = [], pub warnings: Vec<str> = [] }
+
+pub fn read_theme(source: str) -> ThemeFile {
+    let colors: Map<str, batatui.Color> = Map.new()
+    let file = ThemeFile {}
+    let number: u64 = 0
+    for line in source.split("\n") {
+        number += 1
+        let text = line.trim()
+        if text.is_empty() || text.starts_with("#") { continue }
+        let equals = std.text.find(text, "=") ?? text.len()
+        let name = text[0..equals].trim()
+        if equals == text.len() { file.errors.push("line $number: expected name = \"#rrggbb\""); continue }
+        if !is_theme_color(name) { file.errors.push("line $number: there is no color called $name"); continue }
+        if colors.contains(name) { file.errors.push("line $number: $name is set twice"); continue }
+        let .Some(color) = read_color(text[equals + 1..].trim()) else {
+            file.errors.push("line $number: $name needs a color like \"#1a2b3c\", with quotes and six digits")
+            continue
+        }
+        let _ = colors.insert(name.clone(), color)
+    }
+    for c in THEME_COLORS {
+        if c.1.is_empty() && !colors.contains(c.0) && file.errors.is_empty() { file.errors.push("${c.0} is missing") }
+    }
+    if !file.errors.is_empty() { return file }
+    for r in READABLE {
+        let has = contrast(pick(colors, r.0), pick(colors, r.1))
+        if has < r.2 {
+            file.warnings.push("${r.0} is hard to read on ${r.1}: contrast ${tenths(has)}, should be at least ${tenths(r.2)}")
+        }
+    }
+    file.theme = Theme {
+        background: pick(colors, "background"), text: pick(colors, "text"), muted: pick(colors, "muted")
+        accent: pick(colors, "accent"), line: pick(colors, "line"), scrollbar: pick(colors, "scrollbar")
+        notice: pick(colors, "notice"), link: pick(colors, "link")
+        heading1_text: pick(colors, "heading1_text"), heading1_background: pick(colors, "heading1_background")
+        heading2: pick(colors, "heading2"), heading3: pick(colors, "heading3"), heading4: pick(colors, "heading4")
+        selection_text: pick(colors, "selection_text"), selection_background: pick(colors, "selection_background")
+        match_text: pick(colors, "match_text"), match_background: pick(colors, "match_background")
+        current_match_background: pick(colors, "current_match_background")
+        code_text: pick(colors, "code_text"), code_background: pick(colors, "code_background")
+        inline_code: pick(colors, "inline_code"), keyword: pick(colors, "keyword"), string: pick(colors, "string")
+        comment: pick(colors, "comment"), number: pick(colors, "number"), type_name: pick(colors, "type")
+        function: pick(colors, "function"), added: pick(colors, "added"), removed: pick(colors, "removed")
+    }
+    file
+}
+
+priv fn is_theme_color(name: str) -> bool {
+    for c in THEME_COLORS { if c.0 == name { return true } }
+    false
+}
+
+/// A color from the file, or the one that stands in for it.
+priv fn pick(colors: Map<str, batatui.Color>, name: str) -> batatui.Color {
+    if colors.lookup(name) is .Some(c) { return c }
+    for c in THEME_COLORS { if c.0 == name && !c.1.is_empty() { return pick(colors, c.1) } }
+    .Reset
+}
+
+/// Reads `"#rrggbb"`, with an optional comment after it.
+priv fn read_color(s: str) -> Option<batatui.Color> {
+    if s.len() < 9 || !s.starts_with("\"#") || s.byte(8) != '"' { return .None }
+    let rest = s[9..].trim()
+    if !rest.is_empty() && !rest.starts_with("#") { return .None }
+    let value: u64 = 0
+    for i in 2..8u64 {
+        let c = s.byte(i)
+        let digit = if c >= '0' && c <= '9' { c - '0' } else if c >= 'a' && c <= 'f' { c - 'a' + 10 } else if c >= 'A' && c <= 'F' { c - 'A' + 10 } else { return .None }
+        value = value * 16 + digit.to_u64()
+    }
+    .Some(.Rgb((value >> 16).to_u8(), (value >> 8 & 255).to_u8(), (value & 255).to_u8()))
+}
+
+/// The contrast between two colors as the web guidelines (WCAG) define it, times ten: 10 to 210.
+priv fn contrast(a: batatui.Color, b: batatui.Color) -> u64 {
+    let x = brightness(a)
+    let y = brightness(b)
+    let ratio = if x > y { (x + 0.05) / (y + 0.05) } else { (y + 0.05) / (x + 0.05) }
+    (ratio * 10.0).to_u64()
+}
+
+priv fn brightness(c: batatui.Color) -> f64 {
+    let .Rgb(r, g, b) = c else { return 0.0 }
+    0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b)
+}
+
+/// The light a color value stands for. A close and cheap stand-in for the exact power curve.
+priv fn linear(v: u8) -> f64 {
+    let c = v.to_f64() / 255.0
+    c * (c * (c * 0.305306011 + 0.682171111) + 0.012522878)
+}
+
+priv fn tenths(n: u64) -> str { "${n / 10}.${n % 10}" }
+
+/// A theme by name, with the file it came from. `path` is empty for the ones that ship with blt.
+pub struct NamedTheme { pub name: str, pub path: str, pub file: ThemeFile }
+
+/// The reader's own themes are in the `themes` folder of `config`, blt's folder for settings.
+pub fn theme_path(config: str, name: str) -> str { "$config/themes/$name.toml" }
+
+pub fn is_theme_name(name: str) -> bool {
+    for i in 0..name.len() {
+        let c = name.byte(i)
+        if !((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' || c == '_') { return false }
+    }
+    !name.is_empty()
+}
+
+/// Finds a theme. The reader's own come first, so they can replace one that ships with blt.
+pub fn load_theme(config: str, name: str) -> Option<NamedTheme> needs { std.sys.Fs } {
+    if !is_theme_name(name) { return .None }
+    let path = theme_path(config, name)
+    if !config.is_empty() && kind_of(path) == .File { return .Some(NamedTheme { name: name.clone(), file: load_theme_file(path), path }) }
+    for t in BUNDLED_THEMES { if t.0 == name { return .Some(NamedTheme { name: name.clone(), path: "", file: read_theme(t.1) }) } }
+    .None
+}
+
+pub fn load_theme_file(path: str) -> ThemeFile needs { std.sys.Fs } {
+    let bytes = std.sys.Fs.read(path) catch {
+        std.sys.IoError { kind, .. } => { return ThemeFile { errors: [kind.message()] } }
+    }
+    read_theme(clean(bytes))
+}
+
+/// Reports what is wrong with a theme, given by name or as a file. Returns the exit code.
+pub fn check_theme(config: str, given: str) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+    let file = ThemeFile {}
+    if given.ends_with(".toml") { file = load_theme_file(given) }
+    else if load_theme(config, given) is .Some(t) { file = move t.file }
+    else { file.errors.push("there is no theme with this name") }
+    for e in file.errors { std.sys.Stdio.write_out("error: $e\n")? }
+    for w in file.warnings { std.sys.Stdio.write_out("warning: $w\n")? }
+    let name = clean(given)
+    if !file.errors.is_empty() { std.sys.Stdio.write_out("$name can't be used\n")?; return 1 }
+    std.sys.Stdio.write_out(if file.warnings.is_empty() { "$name is fine\n" } else { "$name works, but some text is hard to read\n" })?
+    0
+}
+
+/// Creates a theme to change, with the instructions next to it. Never replaces a file.
+pub fn new_theme(config: str, name: str) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+    if !is_theme_name(name) {
+        std.sys.Stdio.eprintln("blt: a theme's name can have letters, digits, - and _")
+        return 2
+    }
+    let path = theme_path(config, name)
+    if std.sys.Fs.exists(path)? {
+        std.sys.Stdio.eprintln("blt: ${clean(path)} already exists")
+        return 1
+    }
+    std.sys.Fs.make_dir_all("$config/themes")?
+    let blood = BUNDLED_THEMES[0].1
+    let first_line = std.text.find(blood, "\n") ?? 0
+    std.sys.write_text(path, "# $name: made from the blood theme\n#\n# AGENTS.md in this folder says what each color is for.${blood[first_line..]}")?
+    let guide = "$config/themes/AGENTS.md"
+    if !std.sys.Fs.exists(guide)? { std.sys.write_text(guide, THEME_GUIDE)? }
+    std.sys.Stdio.write_out("Created ${clean(path)}\nInstructions: ${clean(guide)}\nPress T in blt to choose it. Changes show as soon as you save.\n")?
+    0
+}

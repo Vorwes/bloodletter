@@ -1,0 +1,40 @@
+# iron: dark: grays with a little rust
+
+# The page
+background = "#16181a"
+text = "#d8dadc"
+muted = "#8a9096"
+link = "#86b3d1"
+
+# Headings
+heading1_text = "#16181a"
+heading1_background = "#d98e5f"
+heading2 = "#d98e5f"
+heading3 = "#c9b08f"
+heading4 = "#a9b5bd"
+
+# Around the page
+accent = "#d98e5f"
+line = "#33383c"
+scrollbar = "#4a5157"
+notice = "#e0b36a"
+selection_text = "#f2f3f4"
+selection_background = "#454d54"
+
+# Search
+match_text = "#16181a"
+match_background = "#a9b5bd"
+current_match_background = "#e0b36a"
+
+# Code
+code_text = "#d8dadc"
+code_background = "#202427"
+inline_code = "#c9b08f"
+keyword = "#d98e5f"
+string = "#a3b88c"
+comment = "#8a9096"
+number = "#e0b36a"
+type = "#c9b08f"
+function = "#86b3d1"
+added = "#a3b88c"
+removed = "#d97a6c"

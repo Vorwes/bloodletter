@@ -1,0 +1,40 @@
+# bruise: dark: violet and pink
+
+# The page
+background = "#12101c"
+text = "#e4e0f0"
+muted = "#8f88ab"
+link = "#7fc4e8"
+
+# Headings
+heading1_text = "#f3f0ff"
+heading1_background = "#4b3590"
+heading2 = "#b794f6"
+heading3 = "#d98ac4"
+heading4 = "#e8a7b8"
+
+# Around the page
+accent = "#a47cf0"
+line = "#332d4d"
+scrollbar = "#4b3f7a"
+notice = "#e8c468"
+selection_text = "#f3f0ff"
+selection_background = "#4b3590"
+
+# Search
+match_text = "#12101c"
+match_background = "#d98ac4"
+current_match_background = "#e8c468"
+
+# Code
+code_text = "#e4e0f0"
+code_background = "#1c1830"
+inline_code = "#e8a7b8"
+keyword = "#d98ac4"
+string = "#9fd0a4"
+comment = "#8f88ab"
+number = "#e8c468"
+type = "#b794f6"
+function = "#7fc4e8"
+added = "#9fd0a4"
+removed = "#f0707f"

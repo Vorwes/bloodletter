@@ -905,6 +905,85 @@ test "paths in the home folder are shortened" {
     assert shorten_start("/one/two/three", 7) == "…/three"
 }
 
+test "the themes that ship are free of mistakes, and blood is the default" {
+    for t in BUNDLED_THEMES {
+        let file = read_theme(t.1)
+        for e in file.errors { assert e == t.0 }
+        for w in file.warnings { assert w == t.0 }
+    }
+    assert read_theme(BUNDLED_THEMES[0].1).theme == Theme {} && BUNDLED_THEMES[0].0 == "blood"
+}
+
+test "the bundled themes and instructions match their files" {
+    provide { std.sys.SystemFs } {
+        for t in BUNDLED_THEMES { assert t.1 == std.sys.Fs.read_text("themes/${t.0}.toml")? }
+        assert THEME_GUIDE == std.sys.Fs.read_text("themes/AGENTS.md")?
+        let count: u64 = 0
+        for e in std.sys.Fs.list("themes")? { if e.name.ends_with(".toml") { count += 1 } }
+        assert count == BUNDLED_THEMES.len()
+    }
+}
+
+test "the instructions and the default theme name every color" {
+    for c in THEME_COLORS {
+        let fallback = if c.1.is_empty() { "required" } else { "`${c.1}`" }
+        let found = false
+        for line in THEME_GUIDE.split("\n") { if line.starts_with("| `${c.0}` |") && line.ends_with("| $fallback |") { found = true } }
+        assert found
+        assert BUNDLED_THEMES[0].1.contains("\n${c.0} = ")
+    }
+}
+
+test "colors that are left out come from others in the same theme" {
+    let t = read_theme("background = \"#000000\" # night\r\n\n  text=\"#FFFFFF\"\naccent = \"#ff8800\"\n")
+    assert t.errors.is_empty() && t.warnings.is_empty()
+    assert t.theme.background == .Rgb(0, 0, 0) && t.theme.text == .Rgb(255, 255, 255)
+    assert t.theme.heading4 == .Rgb(255, 136, 0) && t.theme.scrollbar == .Rgb(255, 255, 255) && t.theme.code_background == .Rgb(0, 0, 0)
+}
+
+test "mistakes in a theme are named with their line" {
+    let t = read_theme("background = \"#000000\"\ntext = \"#fff\"\nbackgroud = \"#111111\"\nhello\nbackground = \"#222222\"\nlink = #123456\nmuted = \"#12345g\"\nline = \"#123456\" x\n")
+    assert t.errors.len() == 7
+    assert t.errors[0].starts_with("line 2: text needs a color") && t.errors[1] == "line 3: there is no color called backgroud"
+    assert t.errors[2].starts_with("line 4: expected") && t.errors[3] == "line 5: background is set twice"
+    assert read_theme("text = \"#ffffff\"").errors[0] == "background is missing" && read_theme("").errors.len() == 1
+}
+
+test "colors that are hard to read are warned about" {
+    assert contrast(.Rgb(0, 0, 0), .Rgb(255, 255, 255)) == 210 && contrast(.Rgb(9, 9, 9), .Rgb(9, 9, 9)) == 10
+    let gray = contrast(.Rgb(0x76, 0x76, 0x76), .Rgb(255, 255, 255))
+    assert gray >= 44 && gray <= 46
+    let t = read_theme("background = \"#101010\"\ntext = \"#eeeeee\"\nmuted = \"#222222\"\n")
+    assert t.errors.is_empty() && t.warnings[0].starts_with("muted is hard to read on background: contrast 1.") && t.warnings[0].ends_with("should be at least 3.0")
+}
+
+test "a new theme comes with the instructions and never replaces a file" {
+    provide { std.sys.MemFs, std.sys.Stdio.Null } {
+        assert new_theme("/c", "moss")? == 0
+        let text = std.sys.Fs.read_text("/c/themes/moss.toml")?
+        assert text.starts_with("# moss: made from") && read_theme(text).theme == Theme {}
+        assert std.sys.Fs.read_text("/c/themes/AGENTS.md")? == THEME_GUIDE
+        std.sys.write_text("/c/themes/moss.toml", "mine")?
+        std.sys.write_text("/c/themes/AGENTS.md", "my notes")?
+        assert new_theme("/c", "moss")? == 1 && new_theme("/c", "../moss")? == 2 && new_theme("/c", "")? == 2
+        assert std.sys.Fs.read_text("/c/themes/moss.toml")? == "mine"
+        assert new_theme("/c", "fern")? == 0 && std.sys.Fs.read_text("/c/themes/AGENTS.md")? == "my notes"
+    }
+}
+
+test "themes are found by name, and your own come first" {
+    provide { std.sys.MemFs, std.sys.Stdio.Null } {
+        assert load_theme("/c", "bone") is .Some(t) && t.path.is_empty() && t.file.errors.is_empty()
+        assert load_theme("/c", "nope") is .None && load_theme("/c", "../bone") is .None
+        std.sys.Fs.make_dir_all("/c/themes")?
+        std.sys.write_text("/c/themes/bone.toml", "background = \"#000000\"\ntext = \"#ffffff\"\n")?
+        assert load_theme("/c", "bone") is .Some(t) && t.path == "/c/themes/bone.toml" && t.file.theme.background == .Rgb(0, 0, 0)
+        std.sys.write_text("/c/themes/bad.toml", "oops")?
+        assert check_theme("/c", "bone")? == 0 && check_theme("/c", "bad")? == 1 && check_theme("/c", "nope")? == 1
+        assert check_theme("/c", "/c/themes/bad.toml")? == 1 && check_theme("", "iron")? == 0
+    }
+}
+
 test "the outline keeps the choice visible in a long list" {
     let app = sample_app(long_document(), 60, 10)
     press(mut app, "oG")

@@ -1,0 +1,40 @@
+# bone: light: dark brown on warm paper
+
+# The page
+background = "#f6efe4"
+text = "#3a2326"
+muted = "#7d5f60"
+link = "#1f5f8b"
+
+# Headings
+heading1_text = "#fff8f0"
+heading1_background = "#a01230"
+heading2 = "#b3122f"
+heading3 = "#a3402f"
+heading4 = "#8a4b2a"
+
+# Around the page
+accent = "#b3122f"
+line = "#d9c8b8"
+scrollbar = "#cfa9a2"
+notice = "#8a5a00"
+selection_text = "#fff8f0"
+selection_background = "#a01230"
+
+# Search
+match_text = "#3a2326"
+match_background = "#f3c9a8"
+current_match_background = "#f0b429"
+
+# Code
+code_text = "#3a2326"
+code_background = "#ebe0d0"
+inline_code = "#9c3b1e"
+keyword = "#b3122f"
+string = "#4d6b1f"
+comment = "#7d6560"
+number = "#8a5a00"
+type = "#9c4a1e"
+function = "#1f5f8b"
+added = "#4d6b1f"
+removed = "#b3122f"

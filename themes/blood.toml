@@ -1,0 +1,40 @@
+# blood: the default: cream on near-black, with reds
+
+# The page
+background = "#14090e"
+text = "#f7e6dc"
+muted = "#b0828b"
+link = "#93c5e0"
+
+# Headings
+heading1_text = "#f7e6dc"
+heading1_background = "#811331"
+heading2 = "#f03a57"
+heading3 = "#ff7d87"
+heading4 = "#ffb49b"
+
+# Around the page
+accent = "#f03a57"
+line = "#4d2733"
+scrollbar = "#811331"
+notice = "#f2c166"
+selection_text = "#f7e6dc"
+selection_background = "#811331"
+
+# Search
+match_text = "#14090e"
+match_background = "#ffb49b"
+current_match_background = "#f2c166"
+
+# Code
+code_text = "#f7e6dc"
+code_background = "#241018"
+inline_code = "#ffb49b"
+keyword = "#ff7d87"
+string = "#a9c98f"
+comment = "#b0828b"
+number = "#f2c166"
+type = "#ffb49b"
+function = "#93c5e0"
+added = "#a9c98f"
+removed = "#f03a57"
