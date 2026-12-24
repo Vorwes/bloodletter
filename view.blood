@@ -6,13 +6,20 @@ pub fn App.draw(mut app: App, mut frame: batatui.Frame) {
     fit(mut app, area)
     frame.buffer.paint(area, page_style())
     let body = batatui.rect(area.x, area.y, area.w, batatui.sub(area.h, bar_rows(area.h)))
-    draw_page(app, body, mut frame.buffer)
-    draw_status(app, area, mut frame)
+    let side = contents_width(app)
+    draw_page(app, beside(body, side), mut frame.buffer)
+    draw_status(app, beside(area, side), mut frame)
+    draw_contents(mut app, batatui.rect(body.x, body.y, side, body.h), mut frame.buffer)
     match app.mode {
         .Outline => draw_outline(mut app, body, mut frame.buffer)
         .Help => draw_help(body, mut frame.buffer)
         _ => {}
     }
+}
+
+/// What is left of `area` next to a sidebar.
+priv fn beside(area: batatui.Rect, side: u64) -> batatui.Rect {
+    batatui.rect(area.x + side, area.y, batatui.sub(area.w, side), area.h)
 }
 
 priv fn draw_page(app: App, body: batatui.Rect, mut b: batatui.Buffer) {
@@ -60,8 +67,10 @@ priv fn draw_status(app: App, area: batatui.Rect, mut frame: batatui.Frame) {
     let bar = batatui.rect(x, area.bottom() - 1, batatui.min(app.page.width, area.right() - x), 1)
     if bar_rows(area.h) == 2 {
         // Runs across the whole window, so it can't be mistaken for a line in the document.
-        let line = std.text.repeat("─", area.w)
-        let _ = frame.buffer.write(batatui.rect(area.x, bar.y - 1, area.w, 1), line, divider_style())
+        let whole = frame.buffer.area
+        let line = std.text.repeat("─", whole.w)
+        let _ = frame.buffer.write(batatui.rect(whole.x, bar.y - 1, whole.w, 1), line, divider_style())
+        if area.x > whole.x { let _ = frame.buffer.write(batatui.rect(area.x - 1, bar.y - 1, 1, 1), "┴", divider_style()) }
     }
     if app.mode == .Searching {
         let used = frame.buffer.write(bar, "/", marker_style())
@@ -121,17 +130,18 @@ priv fn draw_outline(mut app: App, body: batatui.Rect, mut b: batatui.Buffer) {
     }
 }
 
-const HELP: [(str, str); 11] = [
+const HELP: [(str, str); 12] = [
     ("j k  ↓ ↑", "scroll a line"),
     ("space b", "scroll a page"),
     ("d u", "scroll half a page"),
     ("g G", "go to the start or the end"),
     ("[ ]", "previous or next heading"),
-    ("o  tab", "open the outline"),
+    ("t", "show or hide the contents"),
+    ("o  tab", "pick a heading from a list"),
     ("/", "search"),
     ("n N", "next or previous match"),
     ("esc", "clear the search"),
-    ("mouse", "the wheel scrolls"),
+    ("mouse", "scroll, or click the contents"),
     ("q", "quit"),
 ]
 

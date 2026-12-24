@@ -225,6 +225,83 @@ test "previous heading goes to the start of a section before leaving it" {
     assert app.top == 0
 }
 
+test "t shows and hides the table of contents beside the page" {
+    let app = sample_app(long_document(), 100, 12)
+    let before = app.page.width
+    press(mut app, "t")
+    let b = screen(mut app, 100, 12)
+    let side = contents_width(app)
+    assert side > 0 && side <= 33 && app.page.width < before
+    assert b.plain().contains("▌ Part 1") && b.plain().contains("  Part 9")
+    assert b.cells[b.index(side - 1, 3)].symbol == "│" && b.cells[b.index(side - 1, 10)].symbol == "┴"
+    press(mut app, "t")
+    let _ = screen(mut app, 100, 12)
+    assert contents_width(app) == 0 && app.page.width == before
+}
+
+test "opening the contents keeps the reader's place" {
+    let app = sample_app(long_document(), 100, 12)
+    press(mut app, "]]]]]")
+    let block = app.page.rows[app.top].block
+    press(mut app, "t")
+    let _ = screen(mut app, 100, 12)
+    assert app.page.rows[app.top].block == block
+}
+
+test "the contents follow the section being read" {
+    let app = sample_app(long_document(), 100, 12)
+    press(mut app, "tG")
+    assert !screen(mut app, 100, 12).plain().contains("▌ Part 1\n")
+    assert section(app) is .Some(i) && i >= app.contents_top && i < app.contents_top + app.height
+    press(mut app, "]]]]]]")
+    assert screen(mut app, 100, 12).plain().contains("▌ Part 30")
+}
+
+test "clicking a heading in the contents goes to it" {
+    let app = sample_app(long_document(), 100, 12)
+    press(mut app, "t")
+    let _ = screen(mut app, 100, 12)
+    press(mut app, "\x1b[<0;4;5M\x1b[<0;4;5m")
+    assert section(app) == .Some(4) && app.page.rows[app.top].text == "Part 5"
+    press(mut app, "\x1b[<0;60;2M")
+    assert section(app) == .Some(4)
+}
+
+test "the wheel over the contents scrolls the list and not the page" {
+    let app = sample_app(long_document(), 100, 12)
+    press(mut app, "t")
+    let _ = screen(mut app, 100, 12)
+    press(mut app, "\x1b[<65;4;5M")
+    assert screen(mut app, 100, 12).plain().contains("  Part 13")
+    assert app.contents_top == 3 && app.top == 0
+    press(mut app, "\x1b[<65;60;5M")
+    assert app.top == 3
+}
+
+test "t opens the outline when the window is too narrow for a sidebar" {
+    let app = sample_app(long_document(), 60, 12)
+    press(mut app, "t")
+    assert app.mode == .Outline && !app.contents
+    let empty = sample_app("no headings", 100, 12)
+    press(mut empty, "t")
+    assert !empty.contents && empty.mode == .Reading
+}
+
+test "long titles in the contents are shortened" {
+    assert shorten("alpha beta", 10) == "alpha beta"
+    assert shorten("alpha beta gamma", 10) == "alpha bet…"
+    assert shorten("猫猫猫猫", 6) == "猫猫…"
+}
+
+test "the contents draw at every window size" {
+    let app = sample_app("## Shallow\n\n#### Deep and with quite a long title to cut\n\ntext\n", 64, 10)
+    press(mut app, "t")
+    for w in 1..110u64 {
+        for h in 1..9u64 { let _ = screen(mut app, w, h) }
+    }
+    assert app.contents
+}
+
 test "the outline keeps the choice visible in a long list" {
     let app = sample_app(long_document(), 60, 10)
     press(mut app, "oG")

@@ -18,6 +18,7 @@ pub fn code_style() -> batatui.Style { batatui.Style { fg: CREAM, bg: WINE } }
 pub fn muted_style() -> batatui.Style { batatui.fg(MUTED) }
 pub fn marker_style() -> batatui.Style { batatui.fg(SCARLET) }
 pub fn choice_style() -> batatui.Style { batatui.Style { fg: CREAM, bg: GARNET } }
+pub fn here_style() -> batatui.Style { batatui.Style { fg: CREAM, add: batatui.BOLD } }
 pub fn divider_style() -> batatui.Style { batatui.fg(SHADE) }
 pub fn count_style() -> batatui.Style { batatui.fg(GOLD) }
 pub fn match_style() -> batatui.Style { batatui.Style { fg: INK, bg: PEACH } }

@@ -1,0 +1,83 @@
+namespace bloodletter
+
+/// The table of contents: a sidebar on the left that stays open while reading.
+const CONTENTS_WIDTH: u64 = 34
+/// Narrower windows need the room for the page, so they show the outline popup instead.
+const CONTENTS_MIN_WINDOW: u64 = 64
+
+priv fn contents_fit(app: App) -> bool { app.width >= CONTENTS_MIN_WINDOW && !app.doc.headings.is_empty() }
+
+/// The columns the sidebar takes, including its border. Zero when it is hidden.
+priv fn contents_width(app: App) -> u64 {
+    if !app.contents || !contents_fit(app) { return 0 }
+    let widest: u64 = 0
+    for i in 0..app.doc.headings.len() { widest = batatui.max(widest, batatui.width(contents_label(app, i))) }
+    batatui.min(widest + 4, batatui.min(CONTENTS_WIDTH, app.width / 3))
+}
+
+/// A title indented by its level. The top level in the file is not indented, even if it isn't `#`.
+priv fn contents_label(app: App, index: u64) -> str {
+    let first: u64 = 6
+    for h in app.doc.headings { first = batatui.min(first, h.level) }
+    let indent = std.text.repeat("  ", batatui.sub(app.doc.headings[index].level, first))
+    "$indent${app.doc.headings[index].title}"
+}
+
+priv fn toggle_contents(mut app: App) {
+    if app.doc.headings.is_empty() { return }
+    if contents_fit(app) {
+        app.contents = !app.contents
+        app.contents_seen = .None
+    } else { open_outline(mut app) }
+}
+
+/// Keeps the current section in view, but only moves the list when the section changes. That way
+/// the reader can scroll the list to look around.
+priv fn follow_section(mut app: App, height: u64) {
+    let current = section(app)
+    if current != app.contents_seen {
+        let row = current ?? 0
+        if row < app.contents_top { app.contents_top = row }
+        if row >= app.contents_top + height { app.contents_top = row + 1 - height }
+        app.contents_seen = current
+    }
+    app.contents_top = batatui.min(app.contents_top, batatui.sub(app.doc.headings.len(), height))
+}
+
+priv fn scroll_contents(mut app: App, down: bool) {
+    let last = batatui.sub(app.doc.headings.len(), app.height)
+    app.contents_top = if down { batatui.min(last, app.contents_top + WHEEL_ROWS) } else { batatui.sub(app.contents_top, WHEEL_ROWS) }
+}
+
+priv fn click_contents(mut app: App, y: u64) {
+    if y < app.height { go_to_heading(mut app, app.contents_top + y) }
+}
+
+priv fn draw_contents(mut app: App, area: batatui.Rect, mut b: batatui.Buffer) {
+    if area.empty() { return }
+    follow_section(mut app, area.h)
+    let current = section(app)
+    for y in 0..area.h {
+        let line = area.row(y)
+        let _ = b.write(batatui.rect(area.right() - 1, line.y, 1, 1), "│", divider_style())
+        let i = app.contents_top + y
+        if i >= app.doc.headings.len() { continue }
+        let here = current == .Some(i)
+        if here { let _ = b.write(line, "▌", marker_style()) }
+        let room = batatui.sub(area.w, 4)
+        let style = if here { here_style() } else { muted_style() }
+        let _ = b.write(batatui.rect(line.x + 2, line.y, room, 1), shorten(contents_label(app, i), room), style)
+    }
+}
+
+/// Cuts text that is too wide and ends it with `…`.
+priv fn shorten(s: str, room: u64) -> str {
+    if batatui.width(s) <= room { return s.clone() }
+    let end: u64 = 0
+    while end < s.len() {
+        let next = std.text.next_grapheme(s, end)
+        if batatui.width(s[0..next]) + 1 > room { break }
+        end = next
+    }
+    "${s[0..end]}…"
+}

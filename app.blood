@@ -13,6 +13,8 @@ pub struct App {
     /// The first visible row, and how many rows fit on screen.
     pub top: u64 = 0
     pub height: u64 = 1
+    /// The width of the whole window.
+    pub width: u64 = 0
     pub mode: Mode = .Reading
     pub query: str = ""
     pub matches: Matches = Matches {}
@@ -24,6 +26,11 @@ pub struct App {
     pub jumped: Option<u64> = .None
     pub choice: u64 = 0
     pub choice_top: u64 = 0
+    /// Whether the table of contents is open, its first visible heading, and the section it last
+    /// scrolled to.
+    pub contents: bool = false
+    pub contents_top: u64 = 0
+    pub contents_seen: Option<u64> = .None
 }
 
 pub fn App.new(name: str, move doc: Document) -> App {
@@ -43,8 +50,11 @@ priv fn scroll_to(mut app: App, row: u64) {
 
 /// Wraps the page again after a resize and keeps the same paragraph at the top.
 priv fn fit(mut app: App, area: batatui.Rect) {
-    app.height = batatui.max(1, batatui.sub(area.h, bar_rows(area.h)))
-    let width = batatui.max(1, batatui.min(MAX_WIDTH, batatui.sub(area.w, 4)))
+    let height = batatui.max(1, batatui.sub(area.h, bar_rows(area.h)))
+    if height != app.height { app.contents_seen = .None }
+    app.height = height
+    app.width = area.w
+    let width = batatui.max(1, batatui.min(MAX_WIDTH, batatui.sub(area.w, contents_width(app) + 4)))
     if width != app.page.width {
         let block: u64 = 0
         let offset: u64 = 0
@@ -129,7 +139,11 @@ priv fn clear_search(mut app: App) {
 pub fn App.handle(mut app: App, event: batatui.Event) -> batatui.Action {
     match event {
         .Tick => .Continue
-        .Mouse { button, .. } => wheel(mut app, button)
+        .Mouse { button, x, y, released } => {
+            let on_contents = app.mode == .Reading && x < contents_width(app)
+            if on_contents && button == 0 && !released { click_contents(mut app, y); return .Redraw }
+            wheel(mut app, button, on_contents)
+        }
         .Paste(text) => {
             if app.mode != .Searching { return .Continue }
             app.query.push(clean(text).replace("\n", " ").replace("\t", " "))
@@ -148,10 +162,11 @@ pub fn App.handle(mut app: App, event: batatui.Event) -> batatui.Action {
     }
 }
 
-priv fn wheel(mut app: App, button: u64) -> batatui.Action {
+priv fn wheel(mut app: App, button: u64, on_contents: bool) -> batatui.Action {
     if button != 64 && button != 65 { return .Continue }
     let down = button == 65
     if app.mode == .Outline { move_choice(mut app, down); return .Redraw }
+    if on_contents { scroll_contents(mut app, down); return .Redraw }
     scroll_to(mut app, if down { app.top + WHEEL_ROWS } else { batatui.sub(app.top, WHEEL_ROWS) })
     .Redraw
 }
@@ -182,12 +197,17 @@ priv fn reading_key(mut app: App, key: str) -> batatui.Action {
         }
         "o" | "\t" => {
             if app.doc.headings.is_empty() { return .Continue }
-            app.choice = section(app) ?? 0
-            app.mode = .Outline
+            open_outline(mut app)
         }
+        "t" => toggle_contents(mut app)
         _ => { return .Continue }
     }
     .Redraw
+}
+
+priv fn open_outline(mut app: App) {
+    app.choice = section(app) ?? 0
+    app.mode = .Outline
 }
 
 priv fn searching_key(mut app: App, key: str) -> batatui.Action {
