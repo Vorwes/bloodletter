@@ -328,9 +328,12 @@ priv fn read_tree(mut app: App) needs { std.sys.Fs } {
     if select.is_empty() && app.explorer.choice < app.explorer.nodes.len() { select = app.explorer.nodes[app.explorer.choice].path.clone() }
     let root = app.explorer.root.clone()
     let nodes: Vec<Node> = []
-    app.explorer.watched = []
+    let watched = std.mem.replace(mut app.explorer.watched, [])
     for s in mut app.explorer.searches { s.wanted = false }
     if !add_folder(mut app, mut nodes, root, 0) {
+        // The old tree stays, so keep watching it. If this is the same folder, only look again once it changes.
+        if root == app.explorer.loaded { for w in mut watched { w.stamp = stamp_of(w.path) } }
+        app.explorer.watched = move watched
         app.explorer.root = app.explorer.loaded.clone()
         return
     }

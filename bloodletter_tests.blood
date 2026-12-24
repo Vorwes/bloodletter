@@ -1344,3 +1344,33 @@ test "a page can start with a line across it" {
     assert parse("---\n# Title: one\n---\n").headings.len() == 1 && parse("---\n- a: b\n---\n\nx").blocks[0].kind is .Rule
     assert parse("---\ndate created: today\n---\nx").blocks[0].kind is .Code { .. } && parse("---\ntags:\n  - a\n---\nx").blocks[0].kind is .Code { .. }
 }
+
+test "the tree still notices new files after a folder couldn't be opened" {
+    provide { std.sys.MemFs, std.sys.Clock.Test } {
+        make_folders()?
+        let app = reader_at("/w/zeta.md", 100)
+        explore(mut app, "e")
+        app.explorer.root = "/missing"
+        app.explorer.stale = true
+        let _ = update_files(mut app)
+        assert app.explorer.root == "/w" && app.notice.contains("Can't open missing")
+        std.sys.write_text("/w/new.md", "")?
+        app.explorer.watched[0].stamp = .None
+        check_files(mut app)
+        let _ = update_files(mut app)
+        assert tree(app).contains("new.md")
+        // The folder itself is gone for a while, as when a build makes it again.
+        std.sys.Fs.rename("/w", "/away")?
+        check_files(mut app)
+        let _ = update_files(mut app)
+        assert tree(app).contains("new.md")
+        app.notice = ""
+        check_files(mut app)
+        assert !update_files(mut app) && app.notice.is_empty()
+        std.sys.write_text("/away/newer.md", "")?
+        std.sys.Fs.rename("/away", "/w")?
+        check_files(mut app)
+        let _ = update_files(mut app)
+        assert tree(app).contains("newer.md")
+    }
+}
