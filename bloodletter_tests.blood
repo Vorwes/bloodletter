@@ -1,0 +1,244 @@
+namespace bloodletter
+
+priv fn shown(source: str, width: u64) -> str { layout(parse(source), width).to_text() }
+
+priv fn sample_app(source: str, w: u64, h: u64) -> App {
+    let app = App.new("test.md", parse(source))
+    let _ = screen(mut app, w, h)
+    app
+}
+
+priv fn screen(mut app: App, w: u64, h: u64) -> batatui.Buffer {
+    let frame = batatui.Terminal {}.frame(batatui.rect(0, 0, w, h))
+    app.draw(mut frame)
+    move frame.buffer
+}
+
+priv fn press(mut app: App, keys: str) {
+    for event in batatui.decode_events(keys) { let _ = app.handle(event) }
+}
+
+priv fn long_document() -> str {
+    let out = ""
+    for i in 1..=30u64 { out.push("## Part $i\n\nBody of part $i.\n\n") }
+    out
+}
+
+test "paragraphs join lines and wrap at words" {
+    assert shown("one two\nthree four\n\nnext", 10) == "one two\nthree four\n\nnext\n"
+    assert shown("alpha beta gamma", 10) == "alpha beta\ngamma\n"
+}
+
+test "a word wider than the page is split instead of lost" {
+    assert shown("abcdefghijklm", 10) == "abcdefghij\nklm\n"
+}
+
+test "wide characters count as two columns" {
+    assert shown("猫猫猫猫猫猫", 10) == "猫猫猫猫猫\n猫\n"
+}
+
+test "nested lists indent and keep their markers" {
+    assert shown("- one\n  - two\n- three\n\n1. a\n2. b\n", 40) == "• one\n  • two\n• three\n\n1. a\n2. b\n"
+}
+
+test "wrapped list text lines up under the item" {
+    assert shown("- alpha beta gamma", 12) == "• alpha beta\n  gamma\n"
+}
+
+test "loose lists keep their empty lines and tight ones do not" {
+    assert shown("intro\n\n- a\n\n- b\n", 40) == "intro\n\n• a\n\n• b\n"
+    assert shown("intro\n\n- a\n- b\n\nend\n", 40) == "intro\n\n• a\n• b\n\nend\n"
+}
+
+test "task lists show their boxes" {
+    assert shown("- [ ] todo\n- [x] done\n", 40) == "☐ todo\n☑ done\n"
+}
+
+test "an empty list item still shows its marker" {
+    assert shown("- a\n-\n- c\n", 40) == "• a\n•\n• c\n"
+}
+
+test "quotes keep their bar on every line, including the empty one" {
+    assert shown("> one\n>\n> two\n\nout\n", 40) == "▌ one\n▌\n▌ two\n\nout\n"
+    assert shown("> > deep\n", 40) == "▌ ▌ deep\n"
+}
+
+test "GitHub callouts get a title" {
+    assert shown("> [!WARNING]\n> Hot **stuff**\n", 40) == "▌ Warning\n▌ Hot stuff\n"
+    assert shown("> [!TIP]\n>\n> Later\n", 40).starts_with("▌ Tip\n")
+    assert shown("[!NOTE] outside a quote", 40) == "[!NOTE] outside a quote\n"
+}
+
+test "the status bar shows the file name and the current section" {
+    let app = App.new("/very/long/path/notes.md", parse(long_document()))
+    let _ = screen(mut app, 60, 10)
+    press(mut app, "]")
+    let text = screen(mut app, 60, 10).plain()
+    assert text.contains(" notes.md › Part 2") && !text.contains("/very")
+}
+
+test "tables align their columns" {
+    let out = shown("| a | num |\n|:--|--:|\n| long | 7 |\n", 40)
+    assert out == "a    │ num\n─────┼────\nlong │   7\n"
+}
+
+test "tables narrower than their text wrap inside the cell" {
+    let out = shown("| k | v |\n|---|---|\n| x | alpha beta gamma |\n", 14)
+    assert out.contains("x │ alpha beta") && out.contains("  │ gamma")
+}
+
+test "images, HTML, breaks and front matter" {
+    assert shown("![A bat](bat.png)", 40) == "[image: A bat]\n"
+    assert shown("<div align=\"center\">\n<b>Hi</b> &amp; bye\n<!-- hidden -->\n</div>\n", 40) == "Hi & bye\n"
+    assert shown("a<br>b  \nc", 40) == "a\nb\nc\n"
+    assert shown("---\ntitle: x\n---\n\ntext\n", 40) == " title: x\n\ntext\n"
+}
+
+test "code keeps its indentation, tabs become spaces and long lines are kept" {
+    assert shown("```\n\ta\n  b\n```\n", 40) == "     a\n   b\n"
+    assert shown("```\nabcdefghijkl\n```\n", 10) == " abcdefgh\n↪ijkl\n"
+}
+
+test "nested emphasis keeps the outer style" {
+    let doc = parse("**a *b* c**")
+    let last = doc.blocks[0].pieces.len() - 1
+    assert doc.blocks[0].pieces[last].text.contains("c") && doc.blocks[0].pieces[last].bold
+    assert !doc.blocks[0].pieces[last].italic
+}
+
+test "code blocks are highlighted" {
+    let page = layout(parse("```rust\nlet x = 1;\n```\n"), 40)
+    let colored = false
+    for s in page.rows[0].line.spans {
+        if s.content == "let" { colored = s.style.fg == tone_style(.Keyword).fg }
+    }
+    assert colored
+}
+
+test "control characters in a file never reach the terminal" {
+    let hostile = "a\x1b[31mred \x1b]52;c;eA==\x07 `x\x1b[2J` &#27;[31m\n\n```\n\x1b[2J\n```\n\n[l](http://a/&#27;]52)\n"
+    let app = sample_app(clean(hostile), 60, 12)
+    let term = batatui.Terminal {}
+    let frame = term.frame(batatui.rect(0, 0, 60, 12))
+    app.draw(mut frame)
+    for cell in frame.buffer.cells {
+        assert !cell.symbol.contains("\x1b") && !cell.symbol.contains("\x07") && !cell.link.contains("\x1b")
+    }
+}
+
+test "scrolling stops at both ends" {
+    let app = sample_app(long_document(), 60, 10)
+    press(mut app, "k")
+    assert app.top == 0
+    press(mut app, "G")
+    let bottom = app.top
+    assert bottom == app.page.rows.len() - 9
+    press(mut app, "jjj f")
+    assert app.top == bottom
+    press(mut app, "g")
+    assert app.top == 0
+    press(mut app, "\x1b[<65;5;5M")
+    assert app.top == 3
+}
+
+test "a short page does not scroll" {
+    let app = sample_app("hello", 60, 10)
+    press(mut app, "jG ")
+    assert app.top == 0
+}
+
+test "resizing keeps the same part on screen" {
+    let app = sample_app(long_document(), 60, 10)
+    press(mut app, "]]]]]")
+    let block = app.page.rows[app.top].block
+    let _ = screen(mut app, 24, 14)
+    assert app.page.width == 20
+    assert app.page.rows[app.top].block == block
+}
+
+test "search ignores case, finds wrapped phrases and wraps around" {
+    let page = layout(parse("alpha beta gamma\n\nBETA"), 10)
+    assert search(page, "beta").hits.len() == 2
+    let wrapped = search(page, "Beta Gamma")
+    assert wrapped.hits.len() == 1 && wrapped.spans.len() == 2
+    assert wrapped.spans[0].x == 6 && wrapped.spans[0].cols == 4
+    assert wrapped.spans[1].row == 1 && wrapped.spans[1].x == 0 && wrapped.spans[1].cols == 5
+    let app = sample_app(long_document(), 60, 10)
+    press(mut app, "/part 3\r")
+    assert app.matches.hits.len() == 4
+    press(mut app, "nnnn")
+    assert app.current == 0
+    press(mut app, "N")
+    assert app.current == 3
+}
+
+test "typing q in the search box does not quit" {
+    let app = sample_app("a quick word", 60, 10)
+    press(mut app, "/")
+    assert app.handle(.Key("q")) == .Redraw
+    assert app.query == "q" && app.mode == .Searching
+    press(mut app, "\x7f")
+    assert app.query.is_empty()
+}
+
+test "escape leaves the search and returns to the starting place" {
+    let app = sample_app(long_document(), 60, 10)
+    press(mut app, "jj/part 25")
+    assert app.top > 50
+    assert app.handle(.Key("\x1b")) == .Redraw
+    assert app.top == 2 && app.mode == .Reading && app.query.is_empty()
+}
+
+test "the outline jumps to the chosen heading" {
+    let app = sample_app(long_document(), 60, 10)
+    press(mut app, "o")
+    assert screen(mut app, 60, 10).plain().contains("Outline")
+    press(mut app, "jj\r")
+    assert app.mode == .Reading
+    assert app.page.rows[app.top].text == "Part 3"
+}
+
+test "the outline keeps the choice visible in a long list" {
+    let app = sample_app(long_document(), 60, 10)
+    press(mut app, "oG")
+    assert screen(mut app, 60, 10).plain().contains("  Part 30")
+}
+
+test "matches are painted and the status bar counts them" {
+    let app = sample_app("one bat two bat", 60, 6)
+    press(mut app, "/bat")
+    let b = screen(mut app, 60, 6)
+    assert b.plain().contains("1/2")
+    let left = (60 - app.page.width) / 2
+    assert b.cells[left + 4].style.bg == current_match_style().bg
+    assert b.cells[left + 12].style.bg == match_style().bg
+}
+
+test "links carry their address and relative ones do not" {
+    let app = sample_app("[web](https://blood-lang.org) [near](other.md)", 60, 6)
+    let b = screen(mut app, 60, 6)
+    let left = (60 - app.page.width) / 2
+    assert b.cells[left].link == "https://blood-lang.org"
+    assert b.cells[left + 4].link.is_empty()
+}
+
+test "every small screen size draws without failing" {
+    let source = "# T\n\n- a\n  > q\n\n| a | b |\n|---|---|\n| c | d |\n\n```rust\nfn x() {}\n```\n"
+    for w in 1..30u64 {
+        for h in 1..8u64 {
+            let app = sample_app(source, w, h)
+            press(mut app, "o")
+            let _ = screen(mut app, w, h)
+            press(mut app, "\x1b")
+            press(mut app, "?")
+            let _ = screen(mut app, w, h)
+        }
+    }
+    assert true
+}
+
+test "an empty file opens" {
+    let app = sample_app("", 40, 8)
+    press(mut app, "jGo/x\r]n[")
+    assert screen(mut app, 40, 8).plain().contains("test.md")
+}
