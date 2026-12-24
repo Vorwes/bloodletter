@@ -61,6 +61,7 @@ priv fn run(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Tty, std.sys.Stdio
         std.sys.Stdio.eprintln("blt: the keyboard must be connected to read interactively")
         return 1
     }
+    app.has_guide = write_guide(app.config)
     run_reader(mut app)?
     0
 }

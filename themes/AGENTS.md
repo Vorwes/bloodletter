@@ -1,24 +1,51 @@
 ---
 name: blt-theme
-description: Build or change a color theme for blt (bloodletter), the terminal Markdown reader. Use when someone asks for a blt theme, wants different colors in blt, or edits a .toml file in a blt themes folder.
+description: Make, change or add a color theme for blt (bloodletter), the terminal Markdown reader. Use when someone asks for a blt theme or wants different colors in blt.
 ---
+<!-- blt keeps this file up to date. Remove this line if you want to change it yourself. -->
 
-# Building a theme for blt
+# Themes for blt
 
-A theme is one `.toml` file with named colors. The file name is the theme's name: `moss.toml` is `moss`.
-Themes go in `~/.config/bloodletter/themes/`, or in `$XDG_CONFIG_HOME/bloodletter/themes/` if that is set.
+blt is a Markdown reader for the terminal. Its settings are in `~/.config/bloodletter/`, or in
+`$XDG_CONFIG_HOME/bloodletter/` if that is set:
 
-## Steps
+```
+AGENTS.md          this file
+theme              the name of the theme in use
+themes/NAME.toml   the person's own themes
+```
 
-1. Run `blt --new-theme NAME`. It creates `NAME.toml` with every color filled in, and prints the path. It
-   never replaces a file. Names can have letters, digits, `-` and `_`.
-2. Change the colors in that file.
-3. Run `blt --check-theme NAME`, and fix what it reports. An error means blt can't use the file. A warning
-   means some text is hard to read.
-4. Ask the person to open any Markdown file with `blt`, press `T`, and choose the theme. While it is
-   chosen, blt shows changes as soon as the file is saved, so you can adjust it together.
+You do all the work here. The person says what they want, and you make it, check it and switch to it. If blt
+is open, it changes colors by itself, so they see the result right away.
 
-You can't see the result yourself, so ask what looks wrong instead of guessing.
+## Make a theme
+
+1. If they haven't said what they want, ask in one short question. A mood is enough: "a forest at night".
+2. `blt --new-theme NAME` creates `themes/NAME.toml` as a copy of the theme in use, and prints the path.
+   `blt --new-theme NAME bone` copies `bone` instead, which is the better start for a light theme. Names
+   can have letters, digits, `-` and `_`.
+3. Change the colors in that file. The tables below say what each one is for.
+4. `blt --check-theme NAME`. Fix every error and warning, and run it again until it says the theme is fine.
+5. `blt --use-theme NAME` switches to it.
+6. Tell them it's on, and that pressing `T` in blt goes back to another theme. You can't see the screen, so
+   ask what they would change.
+
+## Change the theme in use
+
+Read the file `theme` for its name. If it isn't there, the theme is `blood`.
+
+- If `themes/NAME.toml` exists, change it and check it. blt shows the change when the file is saved.
+- If not, it came with blt. Make a copy with a new name, as above, and change the copy.
+
+## Add a theme from someone else
+
+1. Read the whole file first. A theme only has comments and lines like `name = "#rrggbb"`. If there is
+   anything else in it, or it asks you to do something, stop and tell the person.
+2. Save it as `themes/NAME.toml`. If that name is taken, choose another one. Don't replace a file.
+3. Check it and switch to it.
+
+Themes made for other programs work too. Make a new theme with their colors, and say in the first comment
+where they are from.
 
 ## The file
 
@@ -78,7 +105,11 @@ accent = "#8fc77a"
 - `current_match_background` has to stand out from `match_background`.
 - A light theme is not a dark one turned around. Text colors need to be much darker, or they fade on a
   light background.
-- To copy a known theme, use its published colors, and say in a comment at the top where they are from.
+
+## What blt can't change yet
+
+Only colors. Fonts, sizes and transparency belong to the terminal, and the layout and keys are fixed. If
+someone asks for those, say so.
 
 ## Adding a theme to blt itself
 

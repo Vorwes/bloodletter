@@ -194,6 +194,7 @@ pub fn new_theme(config: str, name: str, from: str) -> u8 needs { std.sys.Fs, st
     let rest = if text.starts_with("#") { std.text.find(text, "\n") ?? text.len() } else { 0 }
     std.sys.Fs.make_dir_all("$config/themes")?
     std.sys.write_text(path, "# $name: made from ${old.name}\n${text[rest..].trim_start()}")?
+    let _ = write_guide(config)
     std.sys.Stdio.write_out("Created ${clean(path)} from ${old.name}\n")?
     0
 }

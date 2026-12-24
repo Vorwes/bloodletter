@@ -1,0 +1,45 @@
+namespace bloodletter
+
+/// As long as this is in the file, blt may replace it with a newer version.
+const GUIDE_MARK: str = "<!-- blt keeps this file up to date."
+
+priv fn guide_file(config: str) -> str { "$config/AGENTS.md" }
+
+/// Puts the instructions in the settings folder. Leaves a file alone that the person has made their
+/// own. Returns whether there are instructions to point an agent at.
+pub fn write_guide(config: str) -> bool needs { std.sys.Fs } {
+    if config.is_empty() { return false }
+    let path = guide_file(config)
+    try {
+        if std.sys.Fs.exists(path)? {
+            let text = clean(std.sys.Fs.read(path)?)
+            if text == THEME_GUIDE || !text.contains(GUIDE_MARK) { return true }
+        }
+        std.sys.Fs.make_dir_all(config)?
+        std.sys.write_text(path, THEME_GUIDE)?
+        true
+    } catch {
+        std.sys.IoError { .. } => { false }
+    }
+}
+
+/// What to paste into a coding agent. The person finishes the sentence.
+priv fn agent_line(app: App) -> str { "Read ${home_path(app, guide_file(app.config))}, then make me a theme: " }
+
+/// Asks the terminal to put text on the clipboard. This also works over SSH.
+pub fn clipboard_code(text: str) -> str { "\x1b]52;c;${std.enc.base64_str(text, .Standard)}\x07" }
+
+/// Splits text into lines of at most `width` columns, at spaces.
+priv fn fill(text: str, width: u64) -> Vec<str> {
+    let lines: Vec<str> = []
+    let line = ""
+    for word in std.text.split_whitespace(text) {
+        if !line.is_empty() && batatui.width(line) + 1 + batatui.width(word) > width {
+            lines.push(std.mem.replace(mut line, ""))
+        }
+        if !line.is_empty() { line.push(" ") }
+        line.push(word)
+    }
+    if !line.is_empty() { lines.push(move line) }
+    lines
+}

@@ -26,8 +26,12 @@ pub struct App {
     /// Set to have `update_themes` read the themes, or save the choice.
     pub list_themes: bool = false
     pub save_theme: bool = false
+    /// Text for the clipboard, which `run_reader` hands to the terminal.
+    pub copy: Option<str> = .None
     /// The folder for blt's settings.
     pub config: str = ""
+    /// Whether the instructions for agents are in that folder.
+    pub has_guide: bool = false
     /// What the file with the chosen theme looked like when it was read.
     pub choice_stamp: Option<Stamp> = .None
     /// The first visible row, and how many rows fit on screen.

@@ -972,6 +972,40 @@ test "a new theme is a copy of another one and never replaces a file" {
     }
 }
 
+test "the instructions are kept up to date until someone makes them their own" {
+    provide { std.sys.MemFs } {
+        assert THEME_GUIDE.contains(GUIDE_MARK) && !write_guide("")
+        assert write_guide("/c")
+        assert std.sys.Fs.read_text("/c/AGENTS.md")? == THEME_GUIDE
+        std.sys.write_text("/c/AGENTS.md", "old $GUIDE_MARK more")?
+        assert write_guide("/c")
+        assert std.sys.Fs.read_text("/c/AGENTS.md")? == THEME_GUIDE
+        std.sys.write_text("/c/AGENTS.md", "my own notes")?
+        assert write_guide("/c")
+        assert std.sys.Fs.read_text("/c/AGENTS.md")? == "my own notes"
+    }
+}
+
+test "the theme picker says what to tell an agent, and y copies it" {
+    provide { std.sys.MemFs } {
+        let app = sample_app("# Hi", 80, 20)
+        app.home = "/home/me"
+        app.config = "/home/me/.config/bloodletter"
+        styled(mut app, "Ty")
+        assert !screen(mut app, 80, 20).plain().contains("coding agent") && app.copy is .None
+        app.has_guide = true
+        let shown = screen(mut app, 80, 20).plain()
+        assert shown.contains("Tell your coding agent") && shown.contains("Read ~/.config/bloodletter/AGENTS.md, then") && shown.contains("iron")
+        styled(mut app, "y")
+        assert app.copy == .Some("Read ~/.config/bloodletter/AGENTS.md, then make me a theme: ") && app.notice.starts_with("Copied")
+        assert app.mode == .Themes
+        let small = screen(mut app, 80, 9).plain()
+        assert small.contains("iron") && !small.contains("coding agent")
+        assert clipboard_code("hi there") == "\x1b]52;c;aGkgdGhlcmU=\x07"
+        assert fill("one two three", 7).len() == 2 && fill("", 7).is_empty()
+    }
+}
+
 test "an open reader follows the chosen theme" {
     provide { std.sys.MemFs, std.sys.Stdio.Null } {
         let app = sample_app("# Hi", 60, 14)

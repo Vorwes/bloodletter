@@ -44,6 +44,7 @@ pub fn run_reader(mut app: App) needs { std.sys.Fs, std.sys.Tty, std.sys.Stdio, 
                 .Redraw => { redraw = true }
                 .Continue => {}
             }
+            if std.mem.replace(mut app.copy, .None) is .Some(text) { std.sys.Stdio.write_out(clipboard_code(text))? }
             if std.mem.replace(mut app.request, .None) is .Some(r) { open_file(mut app, r.path, r.section) }
         }
         let now = std.sys.Clock.now()

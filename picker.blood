@@ -1,7 +1,7 @@
 namespace bloodletter
 
 /// The theme picker, and keeping the theme in use up to date with its file.
-const PICKER_WIDTH: u64 = 36
+const PICKER_WIDTH: u64 = 50
 
 /// Puts on the theme the reader chose last time. Says so if that isn't possible.
 pub fn start_theme(mut app: App) needs { std.sys.Fs } {
@@ -116,6 +116,11 @@ priv fn themes_key(mut app: App, key: str) -> batatui.Action {
         "k" | "\x1b[A" => move_theme(mut app, batatui.sub(app.theme_choice, 1))
         "g" | "\x1b[H" | "\x1b[1~" => move_theme(mut app, 0)
         "G" | "\x1b[F" | "\x1b[4~" => move_theme(mut app, app.themes.len())
+        "y" => {
+            if !app.has_guide { return .Continue }
+            app.copy = .Some(agent_line(app))
+            app.notice = "Copied. Paste it into your agent"
+        }
         "\r" | "\n" => {
             if !app.wearing.file.errors.is_empty() {
                 app.notice = "${app.wearing.name}: ${app.wearing.file.errors[0]}"
@@ -137,9 +142,19 @@ priv fn themes_key(mut app: App, key: str) -> batatui.Action {
 
 priv fn draw_themes(mut app: App, body: batatui.Rect, mut b: batatui.Buffer) {
     let w = batatui.min(body.w, PICKER_WIDTH)
-    let h = batatui.min(body.h, app.themes.len() + 2)
-    let inner = draw_box(app.theme, " Themes ", batatui.rect(body.right() - w, body.y, w, h), mut b)
-    if inner.empty() { return }
+    // How to get a new theme goes below the list, if there is room for both.
+    let ask = if !app.has_guide { [] } else { fill(agent_line(app), batatui.sub(w, 4)) }
+    let extra = if !ask.is_empty() && body.h >= app.themes.len() + ask.len() + 5 { ask.len() + 3 } else { 0 }
+    let h = batatui.min(body.h, app.themes.len() + 2 + extra)
+    let whole = draw_box(app.theme, " Themes ", batatui.rect(body.right() - w, body.y, w, h), mut b)
+    if whole.empty() { return }
+    let inner = batatui.rect(whole.x, whole.y, whole.w, whole.h - extra)
+    if extra > 0 {
+        let _ = b.write(whole.row(inner.h), std.text.repeat("─", whole.w), app.theme.divider_style())
+        let _ = b.write(whole.row(inner.h + 1), " Want your own? Tell your coding agent:", app.theme.page_style())
+        for i in 0..ask.len() { let _ = b.write(whole.row(inner.h + 2 + i), " ${ask[i]}", app.theme.count_style()) }
+        b.label(whole.row(inner.h + 1), "y copy ", .Right, app.theme.muted_style())
+    }
     if app.theme_choice < app.theme_top { app.theme_top = app.theme_choice }
     if app.theme_choice >= app.theme_top + inner.h { app.theme_top = app.theme_choice + 1 - inner.h }
     for y in 0..inner.h {

@@ -176,7 +176,7 @@ const HELP: [(str, str); 17] = [
     ("/", "search, or filter the files"),
     ("n N", "next or previous match"),
     ("esc", "clear the search"),
-    ("T", "choose a color theme"),
+    ("T", "choose a theme, or make one"),
     ("mouse", "scroll, or click links and contents"),
     ("q", "quit"),
 ]
