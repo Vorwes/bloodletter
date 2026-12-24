@@ -48,6 +48,19 @@ priv fn scroll_to(mut app: App, row: u64) {
     app.jumped = .None
 }
 
+/// A row as a block and an offset into it, which still means something after wrapping again.
+priv fn place(page: Page, row: u64) -> (u64, u64) {
+    if row >= page.rows.len() { return (0, 0) }
+    let block = page.rows[row].block
+    (block, batatui.sub(row, page.starts[block]))
+}
+
+priv fn row_at(page: Page, block: u64, offset: u64) -> u64 {
+    if block >= page.starts.len() { return 0 }
+    let end = if block + 1 < page.starts.len() { page.starts[block + 1] } else { page.rows.len() }
+    batatui.min(page.starts[block] + offset, batatui.max(page.starts[block], batatui.sub(end, 1)))
+}
+
 /// Wraps the page again after a resize and keeps the same paragraph at the top.
 priv fn fit(mut app: App, area: batatui.Rect) {
     let height = batatui.max(1, batatui.sub(area.h, bar_rows(area.h)))
@@ -56,19 +69,13 @@ priv fn fit(mut app: App, area: batatui.Rect) {
     app.width = area.w
     let width = batatui.max(1, batatui.min(MAX_WIDTH, batatui.sub(area.w, contents_width(app) + 4)))
     if width != app.page.width {
-        let block: u64 = 0
-        let offset: u64 = 0
-        if app.top < app.page.rows.len() {
-            block = app.page.rows[app.top].block
-            offset = batatui.sub(app.top, app.page.starts[block])
-        }
+        let (top_block, top_offset) = place(app.page, app.top)
+        let (origin_block, origin_offset) = place(app.page, app.origin)
         app.page = layout(app.doc, width)
         app.matches = search(app.page, app.query)
         app.current = batatui.min(app.current, batatui.sub(app.matches.hits.len(), 1))
-        if block < app.page.starts.len() {
-            let end = if block + 1 < app.page.starts.len() { app.page.starts[block + 1] } else { app.page.rows.len() }
-            app.top = batatui.min(app.page.starts[block] + offset, batatui.max(app.page.starts[block], batatui.sub(end, 1)))
-        }
+        app.top = row_at(app.page, top_block, top_offset)
+        app.origin = row_at(app.page, origin_block, origin_offset)
     }
     app.top = batatui.min(app.top, max_top(app))
 }

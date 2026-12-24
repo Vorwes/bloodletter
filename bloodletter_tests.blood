@@ -195,6 +195,17 @@ test "escape leaves the search and returns to the starting place" {
     assert app.top == 2 && app.mode == .Reading && app.query.is_empty()
 }
 
+test "escape finds the starting place even if the window was resized during the search" {
+    let words = std.text.repeat("many words to wrap ", 20)
+    let app = sample_app("$words\n\n${long_document()}", 100, 12)
+    press(mut app, "]]]")
+    let block = app.page.rows[app.top].block
+    press(mut app, "/part 25")
+    let _ = screen(mut app, 40, 12)
+    assert app.handle(.Key("\x1b")) == .Redraw
+    assert app.page.rows[app.top].block == block
+}
+
 test "the outline jumps to the chosen heading" {
     let app = sample_app(long_document(), 60, 10)
     press(mut app, "o")
