@@ -36,6 +36,8 @@ keeps the new place, and `esc` goes back to where you were.
 
 Links to other Markdown files and to sections (`guide.md`, `#keys`, `guide.md#keys`) open inside blt.
 
+When the file changes, blt shows the new version and keeps your place.
+
 ## Working on it
 
 ```sh
