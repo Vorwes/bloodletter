@@ -45,9 +45,12 @@ pub struct Explorer {
     turn: u64 = 0
     /// While filtering, `nodes` holds the matches from `found`, and the tree waits in `tree`.
     pub filter: str = ""
-    pub scan: bool = false
-    pub partial: bool = false
     found: Vec<Node> = []
+    /// How many of the matches have the typed words in the file name. They come first.
+    near: u64 = 0
+    /// The folders to look in for `found`, nearest first, and how many are done.
+    finding: Vec<str> = []
+    finding_at: u64 = 0
     tree: Vec<Node> = []
     tree_choice: u64 = 0
 }
@@ -98,13 +101,13 @@ pub fn kind_of(path: str) -> std.sys.FileKind needs { std.sys.Fs } {
 /// there is something new to draw.
 pub fn update_files(mut app: App) -> bool needs { std.sys.Fs, std.sys.Clock } {
     if !app.files { return false }
-    if app.explorer.scan {
-        app.explorer.scan = false
-        find_files(mut app.explorer)
-        apply_filter(mut app.explorer)
-        return true
+    if app.mode == .Filtering {
+        if !is_searching(app) { return false }
+        let first = app.explorer.finding_at == 0
+        let from = app.explorer.found.len()
+        find_files(mut app.explorer, std.sys.Clock.now() + (if first { SCAN_NS } else { SLICE_NS }))
+        return add_matches(mut app.explorer, from) || first || !is_searching(app)
     }
-    if app.mode == .Filtering { return false }
     if app.explorer.followed != app.path {
         app.explorer.followed = app.path.clone()
         if is_under(app.explorer.root, app.path) {
@@ -130,7 +133,9 @@ pub fn update_files(mut app: App) -> bool needs { std.sys.Fs, std.sys.Clock } {
 }
 
 /// Whether there are folders left to search, so the reader shouldn't wait long for a key.
-pub fn is_searching(app: App) -> bool { app.files && app.mode != .Filtering && !app.explorer.searches.is_empty() }
+pub fn is_searching(app: App) -> bool {
+    app.files && (if app.mode == .Filtering { app.explorer.finding_at < app.explorer.finding.len() } else { !app.explorer.searches.is_empty() })
+}
 
 /// Notices files that were added or removed in the folders on screen, and the first Markdown file in
 /// a hidden one.
@@ -224,17 +229,12 @@ priv fn search_step(mut s: Search) -> Found needs { std.sys.Fs } {
     .Unknown
 }
 
-/// Collects the Markdown files under the root, nearest first.
-priv fn find_files(mut x: Explorer) needs { std.sys.Fs, std.sys.Clock } {
-    let start = std.sys.Clock.now()
-    let folders: Vec<str> = [x.root.clone()]
-    let at: u64 = 0
-    x.found = []
-    x.partial = false
-    while at < folders.len() {
-        if std.sys.Clock.now() - start > SCAN_NS { x.partial = true; return }
-        let folder = folders[at].clone()
-        at += 1
+/// Collects the Markdown files under the root, nearest first, until the time is up.
+priv fn find_files(mut x: Explorer, deadline: u64) needs { std.sys.Fs, std.sys.Clock } {
+    let root = with_slash(x.root).len()
+    while x.finding_at < x.finding.len() {
+        let folder = x.finding[x.finding_at].clone()
+        x.finding_at += 1
         let entries = read_folder(folder) catch {
             std.sys.IoError { .. } => { continue }
         }
@@ -242,34 +242,64 @@ priv fn find_files(mut x: Explorer) needs { std.sys.Fs, std.sys.Clock } {
             let path = std.path.join(folder, e.name)
             if e.folder {
                 // Links can lead in circles, and packages bring thousands of files of their own.
-                if !e.link && e.name != "node_modules" { folders.push(move path) }
+                if !e.link && e.name != "node_modules" { x.finding.push(move path) }
                 continue
             }
-            let from = with_slash(x.root).len()
-            let name = path[from..].clone()
+            let name = path[root..].clone()
             x.found.push(Node { path, name, folder: false, depth: 0, open: false })
         }
+        if std.sys.Clock.now() >= deadline { return }
     }
 }
 
 /// Shows the files that contain every typed word, first those that have them in the file name.
 priv fn apply_filter(mut x: Explorer) {
-    let words = std.text.split_whitespace(x.filter)
-    let near: Vec<Node> = []
-    let far: Vec<Node> = []
-    for n in x.found {
-        if has_words(last_part(n.name), words) { near.push(n.clone()) } else if has_words(n.name, words) { far.push(n.clone()) }
-    }
-    near.append_move(move far)
-    x.nodes = move near
+    x.nodes = []
+    x.near = 0
     x.choice = 0
     x.top = 0
     x.seen = .None
+    let _ = add_matches(mut x, 0)
 }
 
+/// Adds the matches among the files found since `from`. Returns whether there are any.
+priv fn add_matches(mut x: Explorer, from: u64) -> bool {
+    let words: Vec<str> = []
+    for w in std.text.split_whitespace(x.filter) { words.push(fold(w)) }
+    let near: Vec<Node> = []
+    let far: Vec<Node> = []
+    for i in from..x.found.len() {
+        let name = fold(x.found[i].name)
+        if has_words(last_part(name), words) { near.push(x.found[i].clone()) } else if has_words(name, words) { far.push(x.found[i].clone()) }
+    }
+    let added = near.len()
+    if added == 0 && far.is_empty() { return false }
+    if added > 0 {
+        let at: u64 = 0
+        let all: Vec<Node> = []
+        for n in std.mem.replace(mut x.nodes, []) {
+            if at == x.near { all.append_move(std.mem.replace(mut near, [])) }
+            all.push(n.clone())
+            at += 1
+        }
+        all.append_move(move near)
+        x.nodes = move all
+        // Someone who moved down the list keeps their choice in the same place on screen. At the top is
+        // always the best match.
+        if x.choice > 0 && x.choice >= x.near {
+            if x.seen == .Some(x.choice) { x.seen = .Some(x.choice + added) }
+            x.choice += added
+            x.top += added
+        }
+        x.near += added
+    }
+    x.nodes.append_move(move far)
+    true
+}
+
+/// Both have to be folded.
 priv fn has_words(name: str, words: Vec<str>) -> bool {
-    let folded = fold(name)
-    for w in words { if !folded.contains(fold(w)) { return false } }
+    for w in words { if !name.contains(w) { return false } }
     true
 }
 
@@ -277,7 +307,9 @@ priv fn start_filter(mut app: App) {
     app.explorer.tree = std.mem.replace(mut app.explorer.nodes, [])
     app.explorer.tree_choice = app.explorer.choice
     app.explorer.filter = ""
-    app.explorer.scan = true
+    apply_filter(mut app.explorer)
+    app.explorer.finding = [app.explorer.root.clone()]
+    app.explorer.finding_at = 0
     app.mode = .Filtering
 }
 
@@ -288,7 +320,7 @@ priv fn end_filter(mut app: App) {
     app.explorer.choice = app.explorer.tree_choice
     app.explorer.seen = .None
     app.explorer.found = []
-    app.explorer.scan = false
+    app.explorer.finding = []
     app.mode = .Files
 }
 

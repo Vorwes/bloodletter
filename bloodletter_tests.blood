@@ -1492,5 +1492,39 @@ test "search ignores case in every language" {
     // The small form of this letter has more bytes than the large one.
     let after = search(app.page, "B STR")
     assert after.hits.len() == 1 && after.spans[0].x == 23 && after.spans[0].cols == 5
-    assert has_words("Notizen/Ärzte.md", ["ärzte"]) && !has_words("Notizen/Ärzte.md", ["arzte"])
+    assert has_words(fold("Notizen/Ärzte.md"), [fold("ÄRZTE")]) && !has_words(fold("Notizen/Ärzte.md"), ["arzte"])
+}
+
+test "the file filter goes on until it has seen every folder, and the choice stays" {
+    provide { std.sys.MemFs, std.sys.Clock.Test } {
+        make_folders()?
+        std.sys.write_text("/w/notes/deep/zebra notes.md", "# Z")?
+        let app = reader_at("/w/zeta.md", 100)
+        explore(mut app, "e")
+        press(mut app, "/")
+        // No time at all still means one folder at a time.
+        find_files(mut app.explorer, 0)
+        assert add_matches(mut app.explorer, 0) && tree(app) == "Alpha.md beta.MARKDOWN zeta.md " && is_searching(app)
+        assert screen(mut app, 100, 14).plain().contains("Searching…")
+        press(mut app, "notes")
+        assert app.explorer.nodes.is_empty() && !screen(mut app, 100, 14).plain().contains("No matches")
+        let steps: u64 = 0
+        while !tree(app).contains("two.md") {
+            let from = app.explorer.found.len()
+            find_files(mut app.explorer, 0)
+            let _ = add_matches(mut app.explorer, from)
+            steps += 1
+        }
+        assert steps > 1 && tree(app) == "notes/deep/zebra notes.md notes/one.md notes/deep/two.md "
+        press(mut app, "\x1b[B")
+        let _ = screen(mut app, 100, 14)
+        assert chosen(app) == "notes/one.md"
+        // A better match that is found later comes first, but doesn't move the choice.
+        app.explorer.found.push(Node { path: "/w/x/notes.md", name: "x/notes.md", folder: false, depth: 0, open: false })
+        assert add_matches(mut app.explorer, app.explorer.found.len() - 1) && chosen(app) == "notes/one.md" && app.explorer.nodes[1].name == "x/notes.md"
+        let _ = update_files(mut app)
+        assert !is_searching(app) && !update_files(mut app) && !screen(mut app, 100, 14).plain().contains("Searching…")
+        press(mut app, "\x1b")
+        assert app.mode == .Files && !is_searching(app)
+    }
 }
