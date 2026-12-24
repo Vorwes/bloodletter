@@ -35,7 +35,9 @@ pub struct Finder {
     folders_done: u64 = 0
     waiting: Vec<str> = []
     waiting_done: u64 = 0
-    /// How many bytes of text are kept.
+    /// How many files were left out because of their size.
+    too_large: u64 = 0
+    /// How many bytes the kept text takes.
     kept: u64 = 0
     /// How many of `files` were searched for the query.
     checked: u64 = 0
@@ -54,6 +56,8 @@ pub struct Finder {
 const MAX_HITS: u64 = 5000
 /// Text beyond this is not kept or searched, so a huge folder can't fill the memory.
 const MAX_KEPT: u64 = 268435456
+/// A file is read in one go, and a larger one than this would keep the reader waiting.
+const MAX_FILE: u64 = 16777216
 /// The rows above the list.
 const FINDER_HEAD: u64 = 2
 
@@ -76,6 +80,7 @@ priv fn start_finder(mut app: App) {
     app.finder.waiting = []
     app.finder.waiting_done = 0
     app.finder.kept = 0
+    app.finder.too_large = 0
     search_again(mut app.finder)
 }
 
@@ -129,7 +134,7 @@ priv fn find_step(mut x: Finder) needs { std.sys.Fs } {
         x.waiting_done += 1
         let path = x.waiting[x.waiting_done - 1].clone()
         if read_text(mut x, path) is .Some(text) {
-            x.kept += text.folded.len()
+            x.kept += text_size(text)
             x.files.push(text)
         }
         return
@@ -152,6 +157,7 @@ priv fn read_text(mut x: Finder, path: str) -> Option<FileText> needs { std.sys.
     let stamp = stamp_of(path)
     let name = path[with_slash(x.root).len()..].clone()
     if x.old.remove(path) is .Some(before) && before.stamp == stamp && stamp is .Some(_) { return .Some(FileText { name, ..before }) }
+    if stamp is .Some(s) && s.size > MAX_FILE { x.too_large += 1; return .None }
     let bytes = std.sys.Fs.read(path) catch {
         std.sys.IoError { .. } => { return .None }
     }
@@ -163,6 +169,9 @@ priv fn read_text(mut x: Finder, path: str) -> Option<FileText> needs { std.sys.
     }
     .Some(FileText { path: path.clone(), name, stamp, lines, folded })
 }
+
+/// Every line is there twice, once folded, and has its place next to it.
+priv fn text_size(text: FileText) -> u64 { text.folded.len() * 2 + text.lines.len() * 40 }
 
 /// The numbers of the lines that contain `wanted`, up to `limit` of them.
 priv fn lines_with(folded: str, wanted: str, limit: u64) -> Vec<u64> {
@@ -288,7 +297,8 @@ priv fn finder_status(app: App) -> str {
     let last = if x.rows.is_empty() { 0 } else { x.rows.len() - count }
     let found = if count == 0 { "" } else { "${if count == 1 { "1 line" } else { "$count lines" }} in ${if last == 1 { "1 file" } else { "$last files" }}" }
     if is_finding(app) { return "Searching…  $found" }
-    if x.kept >= MAX_KEPT { "$found. The folder is too large to search all of it" } else { found }
+    let left_out = if x.kept >= MAX_KEPT { "The folder is too large to search all of it" } else if x.too_large == 1 { "1 file is too large to search" } else if x.too_large > 1 { "${x.too_large} files are too large to search" } else { "" }
+    if found.is_empty() || left_out.is_empty() { "$found$left_out" } else { "$found. $left_out" }
 }
 
 priv fn draw_finder(mut app: App, body: batatui.Rect, mut frame: batatui.Frame) {

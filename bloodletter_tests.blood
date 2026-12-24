@@ -1822,3 +1822,15 @@ test "a click in the search through all files clears an old error" {
         assert app.notice == ""
     }
 }
+
+test "the search through all files leaves out huge files and says so" {
+    provide { std.sys.MemFs, std.sys.Clock.Test } {
+        make_folders()?
+        std.sys.write_text("/w/huge.md", "fox ${std.text.repeat("0123456789abcde\n", 1048576)}")?
+        std.sys.write_text("/w/small.md", "fox")?
+        let app = reader_at("/w/Alpha.md", 100)
+        explore(mut app, "sfox")
+        assert found_list(app) == "small.md: *fox|"
+        assert screen(mut app, 100, 14).plain().contains("1 line in 1 file. 1 file is too large to search")
+    }
+}
