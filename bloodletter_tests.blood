@@ -1768,3 +1768,10 @@ test "a line found in another file is on the screen, also if the page gets narro
         assert row >= app.top && row < app.top + app.height
     }
 }
+
+test "the search through all files finds text with tabs and invisible characters as shown" {
+    let doc = parse("red\tfox and impor\u{200b}tant\n\n# red\tfox\n\n| red\tfox |\n|---|\n| a\u{200b}b |\n\n```\na\u{200b}b\n```\n")
+    let all = ""
+    for l in text_lines(doc) { all.push("${l.text}|") }
+    assert all == "red fox and important|red fox|red fox|ab|ab|"
+}

@@ -43,6 +43,20 @@ pub fn expand_tabs(line: str) -> str {
     out
 }
 
+/// Text as the page shows it: tabs are spaces, and characters without a width are left out.
+pub fn visible_text(text: str) -> str {
+    let plain = for i in 0..text.len() { if text.byte(i) >= 128 || text.byte(i) == '\t' { break false } } else { true }
+    if plain { return text.clone() }
+    let out = ""
+    let at: u64 = 0
+    while at < text.len() {
+        let cluster = std.text.cluster_at(text, at)
+        if text.byte(at) == '\t' { out.push(" ") } else if cluster.width > 0 { out.push(text[at..cluster.end]) }
+        at = cluster.end
+    }
+    out
+}
+
 /// The readable text inside a block of raw HTML, without tags, comments, scripts or styles.
 pub fn html_text(html: str) -> str {
     let out = ""

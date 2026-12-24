@@ -332,4 +332,7 @@ priv fn text_lines(doc: Document) -> Vec<TextLine> {
     lines
 }
 
-priv fn add_line(mut lines: Vec<TextLine>, move line: TextLine) { if !line.text.trim().is_empty() { lines.push(line) } }
+priv fn add_line(mut lines: Vec<TextLine>, line: TextLine) {
+    let text = visible_text(line.text)
+    if !text.trim().is_empty() { lines.push(TextLine { block: line.block, below: line.below, text }) }
+}
