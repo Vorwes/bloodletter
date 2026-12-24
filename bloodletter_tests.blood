@@ -1793,3 +1793,17 @@ test "with the explorer open, s searches the folder it shows" {
         assert app.finder.root == "/x" && app.finder.hits.len() == 1
     }
 }
+
+test "a match that is split in a narrow table doesn't select one at the start of the file" {
+    provide { std.sys.MemFs, std.sys.Clock.Test } {
+        std.sys.Fs.make_dir_all("/w")?
+        std.sys.write_text("/w/a.md", "a red fox\n\n${long_document()}\n\n| ${std.text.repeat("long ", 9)}| ${std.text.repeat("wide ", 9)}|\n|---|---|\n| 123456789 red fox | ${std.text.repeat("cell ", 9)}|\n\n${long_document()}\n\nthe last red fox\n")?
+        let app = App.new("", parse(""))
+        app.explorer.root = "/w"
+        app.files = true
+        app.mode = .Files
+        let _ = screen(mut app, 34, 14)
+        explore(mut app, "sred fox\x1b[B\r")
+        assert app.path == "/w/a.md" && app.matches.hits.len() == 2 && app.top > 3 && app.current == 1
+    }
+}

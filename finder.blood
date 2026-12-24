@@ -272,7 +272,11 @@ priv fn go_to_place(mut app: App, p: Place) {
     }
     // The match can be split over the lines of a narrow table cell, or the file changed.
     for r in 0..app.page.rows.len() {
-        if app.page.rows[r].block == p.block && app.page.rows[r].below >= p.below { return scroll_to(mut app, batatui.sub(r, app.height / 3)) }
+        if app.page.rows[r].block != p.block || app.page.rows[r].below < p.below { continue }
+        // The nearest match from here on, so that `n` doesn't jump back to the start of the file.
+        app.current = batatui.sub(app.matches.hits.len(), 1)
+        for i in 0..app.matches.hits.len() { if app.matches.hits[i] >= r { app.current = i; break } }
+        return scroll_to(mut app, batatui.sub(r, app.height / 3))
     }
 }
 
