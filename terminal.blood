@@ -4,6 +4,8 @@ const ENTER_SCREEN: str = "\x1b[?25l\x1b[?1049h\x1b[?1002h\x1b[?1006h\x1b[?2004h
 const LEAVE_SCREEN: str = "\x1b[0m\x1b[?25h\x1b[?1002l\x1b[?1006l\x1b[?2004l\x1b[?1049l"
 /// How long to wait for a key before looking at the window size and the file again.
 const WAIT_MS: i32 = 150
+/// The same while folders are being searched.
+const SHORT_WAIT_MS: i32 = 5
 const CHECK_NS: u64 = 250_000_000
 /// How long the status bar says that the file was updated.
 const UPDATED_NS: u64 = 2_000_000_000
@@ -37,7 +39,7 @@ pub fn run_reader(mut app: App) needs { std.sys.Fs, std.sys.Tty, std.sys.Stdio, 
             std.sys.Stdio.write_out(terminal.flush(move frame))?
             redraw = false
         }
-        for event in read_events()? {
+        for event in read_events(if is_searching(app) { SHORT_WAIT_MS } else { WAIT_MS })? {
             if event is .Key("\x03") || event is .Key("\x04") { return }
             match app.handle(event) {
                 .Quit => { return }
@@ -77,9 +79,9 @@ priv fn open_file(mut app: App, path: str, section: str) needs { std.sys.Fs } {
     app.stamp = stamp
 }
 
-/// Waits for input, but not longer than `WAIT_MS`. The end of the input counts as Ctrl-D.
-priv fn read_events() -> Vec<batatui.Event> needs { std.sys.Stdio, WinConsole, std.os.Libc } fails { std.sys.IoError } {
-    match wait_for_input(WAIT_MS) {
+/// Waits for input, but not longer than `wait` milliseconds. The end of the input counts as Ctrl-D.
+priv fn read_events(wait: i32) -> Vec<batatui.Event> needs { std.sys.Stdio, WinConsole, std.os.Libc } fails { std.sys.IoError } {
+    match wait_for_input(wait) {
         .Ready => {}
         .Nothing => { return [] }
         .Ended => { return [.Key("\x04")] }

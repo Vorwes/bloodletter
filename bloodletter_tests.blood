@@ -798,7 +798,53 @@ test "only folders with Markdown somewhere inside are shown" {
         assert tree(app) == "Art far notes Alpha.md beta.MARKDOWN zeta.md "
         explore(mut app, "jl")
         assert tree(app) == "Art far >a notes Alpha.md beta.MARKDOWN zeta.md "
-        assert !has_markdown("/w/src", std.u64.MAX) && has_markdown("/w/src", 0)
+    }
+}
+
+test "a folder is not shown before Markdown was found in it, however long that takes" {
+    provide { std.sys.MemFs, std.sys.Clock.Test } {
+        make_folders()?
+        for i in 10..60u64 { std.sys.Fs.make_dir_all("/w/Build/$i/obj")? }
+        let app = reader_at("/w/zeta.md", 100)
+        app.files = true
+        app.mode = .Files
+        read_tree(mut app)
+        // No time at all: only what is certain.
+        assert !search_folders(mut app.explorer, 0) && tree(app) == "Alpha.md beta.MARKDOWN zeta.md "
+        assert app.explorer.searches.len() == 3 && is_searching(app) && screen(mut app, 100, 14).plain().contains("Searching…")
+        // One turn each finds the near ones, although the large folder comes first.
+        let near = ""
+        for i in 0..3u64 { if search_step(mut app.explorer.searches[i]) is .Yes { near.push("${last_part(app.explorer.searches[i].path)} ") } }
+        assert near == "Art notes " && app.explorer.searches[1].path == "/w/Build"
+        app.explorer.searches = []
+        app.explorer.stale = true
+        assert update_files(mut app) && tree(app) == "Art notes Alpha.md beta.MARKDOWN zeta.md "
+        assert !is_searching(app) && app.explorer.useless.len() == 1 && !update_files(mut app)
+        assert !screen(mut app, 100, 14).plain().contains("Searching…")
+    }
+}
+
+test "going up shows the old folder at once and keeps it chosen" {
+    provide { std.sys.MemFs, std.sys.Clock.Test } {
+        make_folders()?
+        let app = reader_at("/w/zeta.md", 100)
+        app.explorer.root = "/w/notes"
+        explore(mut app, "e")
+        app.explorer.root = "/w/notes"
+        app.explorer.useful = Set.new<str>()
+        app.explorer.stale = true
+        let _ = update_files(mut app)
+        go_up(mut app)
+        app.explorer.stale = false
+        read_tree(mut app)
+        assert tree(app).contains("notes") && chosen(app) == "notes"
+        // A choice that isn't there yet waits for its folder, unless the reader moves on.
+        app.explorer.select = "/w/Art"
+        read_tree(mut app)
+        assert app.explorer.select == "/w/Art" && chosen(app) != "Art"
+        let _ = app.explorer.useful.insert("/w/Art")
+        read_tree(mut app)
+        assert chosen(app) == "Art" && app.explorer.select.is_empty()
     }
 }
 
