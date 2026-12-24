@@ -33,6 +33,8 @@ pub fn stamp_of(path: str) -> Option<Stamp> needs { std.sys.Fs } {
 
 /// Returns whether there is something new to draw.
 priv fn reload_if_changed(mut app: App, mut watch: Watch) -> bool needs { std.sys.Fs } {
+    // Text from a pipe has no file.
+    if last_part(app.path) == PIPE_NAME { return false }
     let now = stamp_of(app.path)
     if !watch.ready(app.stamp, now) { return false }
     let bytes = std.sys.Fs.read(app.path) catch {

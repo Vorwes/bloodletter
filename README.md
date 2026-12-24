@@ -50,6 +50,8 @@ blood build -o blt
 blt README.md    # read a file
 blt              # pick a file from this folder
 blt notes/       # pick a file from another folder
+
+git show v1.0:README.md | blt    # read what another program prints
 ```
 
 Press `?` for the keys and `q` to quit. When the output is a pipe, blt prints the page as plain text.
@@ -132,7 +134,7 @@ When the file changes, blt shows the new version, keeps your place and says `Upd
 - Images show as their description. Footnotes and math show as plain text.
 - Web links open with your terminal's own link support, if it has any. Links to other kinds of local
   files don't open.
-- It can't read from a pipe yet, because standard input is the keyboard.
+- Text from a pipe shows once all of it has arrived.
 - Search ignores case for A to Z only.
 
 ## Development

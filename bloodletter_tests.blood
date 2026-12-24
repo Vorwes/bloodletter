@@ -1245,3 +1245,22 @@ test "Windows key events become text" {
     push_typed([key_event(1, 0, 1, 0xde00), key_event(1, 0, 1, 0xde00), key_event(1, 0, 1, 0x1b)], mut half, mut bytes)
     assert bytes.to_str()? == "jjé😀\x1b"
 }
+
+test "text from a pipe has links from the current folder and never reloads" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/w")?
+        std.sys.write_text("/w/a.md", "# A")?
+        let app = App.new("", parse(""))
+        app.open(path_from("/w", PIPE_NAME), parse("# Piped\n\n[a](a.md)"), "")
+        let _ = screen(mut app, 60, 14)
+        press(mut app, "l\r")
+        assert app.request is .Some(r) && r.path == "/w/a.md"
+        open_file(mut app, "/w/a.md", "")
+        press(mut app, "\x7f")
+        assert last_part(app.path) == PIPE_NAME && app.doc.headings[0].title == "Piped"
+        // Even if there really is a file with this name.
+        std.sys.write_text("/w/$PIPE_NAME", "# Other")?
+        let w = Watch {}
+        for _ in 0..6u64 { assert !reload_if_changed(mut app, mut w) }
+    }
+}

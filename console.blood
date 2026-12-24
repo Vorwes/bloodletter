@@ -25,6 +25,30 @@ priv extern service WinConsole {
     fn get_mode(handle: u64, mut mode: u32) -> i32 = "GetConsoleMode";
     fn set_mode(handle: u64, mode: u32) -> i32 = "SetConsoleMode";
     fn get_screen(handle: u64, mut info: std.sys.WinConsoleScreenBufferInfo) -> i32 = "GetConsoleScreenBufferInfo";
+    fn open(mut name: WinName, access: u32, share: u32, security: u64, create: u32, flags: u32, template: u64) -> u64 = "CreateFileW";
+    fn set_std_handle(id: i32, handle: u64) -> i32 = "SetStdHandle";
+}
+
+@target(os: "linux", os: "macos")
+priv extern service UnixInput {
+    fn dup2(from: i32, to: i32) -> i32 = "dup2";
+}
+
+/// `CONIN$` in the letters of Windows, with a zero at the end.
+@derive(Copy)
+@repr(C)
+priv struct WinName { units: [u16; 7] }
+
+/// Connects the keyboard as the input, after the input was a pipe. Returns whether that worked.
+pub fn use_keyboard() -> bool needs { WinConsole, UnixInput, std.sys.Stdio } {
+    if std.os.target() is .Windows {
+        let name = WinName { units: ['C', 'O', 'N', 'I', 'N', '$', 0] }
+        // Reading and writing, shared with others, and only if it exists.
+        let keyboard = WinConsole.open(mut name, 0xc000_0000, 3, 0, 3, 0, 0)
+        return keyboard != std.u64.MAX && WinConsole.set_std_handle(WIN_INPUT, keyboard) != 0 && std.sys.Stdio.is_tty(0)
+    }
+    // The output is the same terminal. /dev/tty would do on Linux, but macOS can't wait for keys from it.
+    UnixInput.dup2(1, 0) == 0 && std.sys.Stdio.is_tty(0)
 }
 
 @derive(Copy)
