@@ -1,6 +1,6 @@
 namespace bloodletter
 
-priv fn shown(source: str, width: u64) -> str { layout(parse(source), width).to_text() }
+priv fn shown(source: str, width: u64) -> str { layout(parse(source), width, Theme {}).to_text() }
 
 priv fn sample_app(source: str, w: u64, h: u64) -> App {
     let app = App.new("test.md", parse(source))
@@ -113,10 +113,10 @@ test "nested emphasis keeps the outer style" {
 }
 
 test "code blocks are highlighted" {
-    let page = layout(parse("```rust\nlet x = 1;\n```\n"), 40)
+    let page = layout(parse("```rust\nlet x = 1;\n```\n"), 40, Theme {})
     let colored = false
     for s in page.rows[0].line.spans {
-        if s.content == "let" { colored = s.style.fg == tone_style(.Keyword).fg }
+        if s.content == "let" { colored = s.style.fg == Theme {}.tone_style(.Keyword).fg }
     }
     assert colored
 }
@@ -163,7 +163,7 @@ test "resizing keeps the same part on screen" {
 }
 
 test "search ignores case, finds wrapped phrases and wraps around" {
-    let page = layout(parse("alpha beta gamma\n\nBETA"), 10)
+    let page = layout(parse("alpha beta gamma\n\nBETA"), 10, Theme {})
     assert search(page, "beta").hits.len() == 2
     let wrapped = search(page, "Beta Gamma")
     assert wrapped.hits.len() == 1 && wrapped.spans.len() == 2
@@ -320,7 +320,7 @@ test "tab moves to the contents, where j and k take the page along" {
     press(mut app, "\tjj")
     assert app.mode == .Contents && app.page.rows[app.top].text == "Part 3"
     let b = screen(mut app, 100, 12)
-    assert b.cells[b.index(3, 2)].style.bg == choice_style().bg
+    assert b.cells[b.index(3, 2)].style.bg == Theme {}.choice_style().bg
     press(mut app, "k\r")
     assert app.mode == .Reading && app.page.rows[app.top].text == "Part 2"
     press(mut app, "j")
@@ -419,7 +419,7 @@ test "a wrapped link counts once and is painted on both rows" {
     press(mut app, "l")
     let b = screen(mut app, 16, 10)
     press(mut app, "l")
-    assert b.cells[b.index(2, 0)].style.bg == picked_style().bg && b.cells[b.index(2, 1)].style.bg == picked_style().bg
+    assert b.cells[b.index(2, 0)].style.bg == Theme {}.picked_style().bg && b.cells[b.index(2, 1)].style.bg == Theme {}.picked_style().bg
     assert picked_url(app) == .Some("z.md")
 }
 
@@ -917,8 +917,8 @@ test "matches are painted and the status bar counts them" {
     let b = screen(mut app, 60, 6)
     assert b.plain().contains("1/2")
     let left = (60 - app.page.width) / 2
-    assert b.cells[left + 4].style.bg == current_match_style().bg
-    assert b.cells[left + 12].style.bg == match_style().bg
+    assert b.cells[left + 4].style.bg == Theme {}.current_match_style().bg
+    assert b.cells[left + 12].style.bg == Theme {}.match_style().bg
 }
 
 test "links carry their address and relative ones do not" {

@@ -1,60 +1,85 @@
 namespace bloodletter
 
-priv const INK: batatui.Color = .Rgb(0x14, 0x09, 0x0e)
-priv const WINE: batatui.Color = .Rgb(0x24, 0x10, 0x18)
-priv const GARNET: batatui.Color = .Rgb(0x81, 0x13, 0x31)
-priv const SCARLET: batatui.Color = .Rgb(0xf0, 0x3a, 0x57)
-priv const CORAL: batatui.Color = .Rgb(0xff, 0x7d, 0x87)
-priv const PEACH: batatui.Color = .Rgb(0xff, 0xb4, 0x9b)
-priv const SHADE: batatui.Color = .Rgb(0x4d, 0x27, 0x33)
-priv const MUTED: batatui.Color = .Rgb(0xb0, 0x82, 0x8b)
-priv const CREAM: batatui.Color = .Rgb(0xf7, 0xe6, 0xdc)
-priv const GOLD: batatui.Color = .Rgb(0xf2, 0xc1, 0x66)
-priv const SAGE: batatui.Color = .Rgb(0xa9, 0xc9, 0x8f)
-priv const SKY: batatui.Color = .Rgb(0x93, 0xc5, 0xe0)
+/// The colors of the reader. The defaults are the `blood` theme.
+@derive(Eq)
+pub struct Theme {
+    pub background: batatui.Color = .Rgb(0x14, 0x09, 0x0e)
+    pub text: batatui.Color = .Rgb(0xf7, 0xe6, 0xdc)
+    pub muted: batatui.Color = .Rgb(0xb0, 0x82, 0x8b)
+    pub accent: batatui.Color = .Rgb(0xf0, 0x3a, 0x57)
+    pub line: batatui.Color = .Rgb(0x4d, 0x27, 0x33)
+    pub scrollbar: batatui.Color = .Rgb(0x81, 0x13, 0x31)
+    pub notice: batatui.Color = .Rgb(0xf2, 0xc1, 0x66)
+    pub link: batatui.Color = .Rgb(0x93, 0xc5, 0xe0)
+    pub heading1_text: batatui.Color = .Rgb(0xf7, 0xe6, 0xdc)
+    pub heading1_background: batatui.Color = .Rgb(0x81, 0x13, 0x31)
+    pub heading2: batatui.Color = .Rgb(0xf0, 0x3a, 0x57)
+    pub heading3: batatui.Color = .Rgb(0xff, 0x7d, 0x87)
+    pub heading4: batatui.Color = .Rgb(0xff, 0xb4, 0x9b)
+    pub selection_text: batatui.Color = .Rgb(0xf7, 0xe6, 0xdc)
+    pub selection_background: batatui.Color = .Rgb(0x81, 0x13, 0x31)
+    pub match_text: batatui.Color = .Rgb(0x14, 0x09, 0x0e)
+    pub match_background: batatui.Color = .Rgb(0xff, 0xb4, 0x9b)
+    pub current_match_background: batatui.Color = .Rgb(0xf2, 0xc1, 0x66)
+    pub code_text: batatui.Color = .Rgb(0xf7, 0xe6, 0xdc)
+    pub code_background: batatui.Color = .Rgb(0x24, 0x10, 0x18)
+    pub inline_code: batatui.Color = .Rgb(0xff, 0xb4, 0x9b)
+    pub keyword: batatui.Color = .Rgb(0xff, 0x7d, 0x87)
+    pub string: batatui.Color = .Rgb(0xa9, 0xc9, 0x8f)
+    pub comment: batatui.Color = .Rgb(0xb0, 0x82, 0x8b)
+    pub number: batatui.Color = .Rgb(0xf2, 0xc1, 0x66)
+    pub type_name: batatui.Color = .Rgb(0xff, 0xb4, 0x9b)
+    pub function: batatui.Color = .Rgb(0x93, 0xc5, 0xe0)
+    pub added: batatui.Color = .Rgb(0xa9, 0xc9, 0x8f)
+    pub removed: batatui.Color = .Rgb(0xf0, 0x3a, 0x57)
+}
 
-pub fn page_style() -> batatui.Style { batatui.Style { fg: CREAM, bg: INK } }
-pub fn code_style() -> batatui.Style { batatui.Style { fg: CREAM, bg: WINE } }
-pub fn muted_style() -> batatui.Style { batatui.fg(MUTED) }
-pub fn marker_style() -> batatui.Style { batatui.fg(SCARLET) }
-pub fn choice_style() -> batatui.Style { batatui.Style { fg: CREAM, bg: GARNET } }
-pub fn here_style() -> batatui.Style { batatui.Style { fg: CREAM, add: batatui.BOLD } }
-pub fn divider_style() -> batatui.Style { batatui.fg(SHADE) }
-pub fn count_style() -> batatui.Style { batatui.fg(GOLD) }
-pub fn match_style() -> batatui.Style { batatui.Style { fg: INK, bg: PEACH } }
-pub fn picked_style() -> batatui.Style { batatui.Style { fg: INK, bg: SKY, add: batatui.BOLD } }
-pub fn current_match_style() -> batatui.Style { batatui.Style { fg: INK, bg: GOLD, add: batatui.BOLD } }
+pub fn Theme.page_style(t: Theme) -> batatui.Style { batatui.Style { fg: t.text, bg: t.background } }
+pub fn Theme.code_style(t: Theme) -> batatui.Style { batatui.Style { fg: t.code_text, bg: t.code_background } }
+pub fn Theme.muted_style(t: Theme) -> batatui.Style { batatui.fg(t.muted) }
+pub fn Theme.marker_style(t: Theme) -> batatui.Style { batatui.fg(t.accent) }
+pub fn Theme.choice_style(t: Theme) -> batatui.Style { batatui.Style { fg: t.selection_text, bg: t.selection_background } }
+pub fn Theme.here_style(t: Theme) -> batatui.Style { batatui.Style { fg: t.text, add: batatui.BOLD } }
+pub fn Theme.divider_style(t: Theme) -> batatui.Style { batatui.fg(t.line) }
+pub fn Theme.scrollbar_style(t: Theme) -> batatui.Style { batatui.fg(t.scrollbar) }
+pub fn Theme.count_style(t: Theme) -> batatui.Style { batatui.fg(t.notice) }
+pub fn Theme.match_style(t: Theme) -> batatui.Style { batatui.Style { fg: t.match_text, bg: t.match_background } }
+pub fn Theme.picked_style(t: Theme) -> batatui.Style { batatui.Style { fg: t.background, bg: t.link, add: batatui.BOLD } }
+pub fn Theme.current_match_style(t: Theme) -> batatui.Style {
+    batatui.Style { fg: t.match_text, bg: t.current_match_background, add: batatui.BOLD }
+}
 
-pub fn heading_style(level: u64) -> batatui.Style {
+pub fn Theme.heading_style(t: Theme, level: u64) -> batatui.Style {
     match level {
-        1 => batatui.Style { fg: CREAM, bg: GARNET, add: batatui.BOLD }
-        2 => batatui.Style { fg: SCARLET, add: batatui.BOLD }
-        3 => batatui.Style { fg: CORAL, add: batatui.BOLD }
-        _ => batatui.Style { fg: PEACH, add: batatui.BOLD }
+        1 => batatui.Style { fg: t.heading1_text, bg: t.heading1_background, add: batatui.BOLD }
+        2 => batatui.Style { fg: t.heading2, add: batatui.BOLD }
+        3 => batatui.Style { fg: t.heading3, add: batatui.BOLD }
+        _ => batatui.Style { fg: t.heading4, add: batatui.BOLD }
     }
 }
 
-pub fn piece_style(piece: Piece, base: batatui.Style) -> batatui.Style {
+pub fn Theme.piece_style(t: Theme, piece: Piece, base: batatui.Style) -> batatui.Style {
     let style = base
     if piece.bold { style.add |= batatui.BOLD }
     if piece.italic { style.add |= batatui.ITALIC }
     if piece.strike { style.add |= batatui.CROSSED_OUT }
-    if piece.code { style = style.patch(batatui.Style { fg: PEACH, bg: WINE }) }
-    if piece.note { style = style.patch(muted_style()) }
-    if !piece.link.is_empty() { style = style.patch(batatui.Style { fg: SKY, add: batatui.UNDERLINED }) }
+    if piece.code { style = style.patch(batatui.Style { fg: t.inline_code, bg: t.code_background }) }
+    if piece.note { style = style.patch(t.muted_style()) }
+    if !piece.link.is_empty() { style = style.patch(batatui.Style { fg: t.link, add: batatui.UNDERLINED }) }
     style
 }
 
-pub fn tone_style(tone: syntax.Tone) -> batatui.Style {
+pub fn Theme.tone_style(t: Theme, tone: syntax.Tone) -> batatui.Style {
     let color = match tone {
-        .Keyword | .Operator => CORAL
-        .StringLit | .Addition => SAGE
-        .Comment => MUTED
-        .Number | .Constant => GOLD
-        .Type | .Info => PEACH
-        .Function | .Property => SKY
-        .Deletion => SCARLET
-        _ => CREAM
+        .Keyword | .Operator => t.keyword
+        .StringLit => t.string
+        .Addition => t.added
+        .Comment => t.comment
+        .Number | .Constant => t.number
+        .Type | .Info => t.type_name
+        .Function | .Property => t.function
+        .Deletion => t.removed
+        _ => t.code_text
     }
-    batatui.Style { fg: color, bg: WINE }
+    batatui.Style { fg: color, bg: t.code_background }
 }

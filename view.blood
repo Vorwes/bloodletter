@@ -4,10 +4,10 @@ pub fn App.draw(mut app: App, mut frame: batatui.Frame) {
     let area = frame.buffer.area
     if area.empty() { return }
     fit(mut app, area)
-    frame.buffer.paint(area, page_style())
+    frame.buffer.paint(area, app.theme.page_style())
     let body = batatui.rect(area.x, area.y, area.w, batatui.sub(area.h, bar_rows(area.h)))
     let side = side_width(app)
-    if app.path.is_empty() { draw_welcome(beside(body, side), mut frame.buffer) } else { draw_page(app, beside(body, side), mut frame.buffer) }
+    if app.path.is_empty() { draw_welcome(app.theme, beside(body, side), mut frame.buffer) } else { draw_page(app, beside(body, side), mut frame.buffer) }
     draw_status(app, beside(area, side), mut frame)
     let left = batatui.rect(body.x, body.y, side, body.h)
     if files_whole(app) { draw_files(mut app, body, false, mut frame) }
@@ -15,7 +15,7 @@ pub fn App.draw(mut app: App, mut frame: batatui.Frame) {
     else { draw_contents(mut app, left, mut frame.buffer) }
     match app.mode {
         .Outline => draw_outline(mut app, body, mut frame.buffer)
-        .Help => draw_help(body, mut frame.buffer)
+        .Help => draw_help(app.theme, body, mut frame.buffer)
         _ => {}
     }
 }
@@ -31,32 +31,32 @@ priv fn draw_page(app: App, body: batatui.Rect, mut b: batatui.Buffer) {
         let r = app.top + y
         if r >= app.page.rows.len() { break }
         let line = batatui.rect(left, body.y + y, app.page.width, 1).intersection(body)
-        draw_row(app.page.rows[r], line, mut b)
+        draw_row(app.theme, app.page.rows[r], line, mut b)
     }
     for m in app.matches.spans {
         if m.row < app.top || m.row >= app.top + body.h { continue }
-        let style = if m.hit == app.current { current_match_style() } else { match_style() }
+        let style = if m.hit == app.current { app.theme.current_match_style() } else { app.theme.match_style() }
         b.paint(batatui.rect(left + m.x, body.y + m.row - app.top, m.cols, 1), style)
     }
     if app.picked is .Some(link) {
         for s in link.spots {
-            if on_screen(app, s) { b.paint(batatui.rect(left + s.x, body.y + s.row - app.top, s.cols, 1), picked_style()) }
+            if on_screen(app, s) { b.paint(batatui.rect(left + s.x, body.y + s.row - app.top, s.cols, 1), app.theme.picked_style()) }
         }
     }
     if app.page.rows.len() > body.h {
         let bar = batatui.Scrollbar {
             begin: batatui.plain(""), end: batatui.plain("")
-            thumb: batatui.span("┃", marker_style()), track: batatui.span("│", batatui.fg(GARNET))
+            thumb: batatui.span("┃", app.theme.marker_style()), track: batatui.span("│", app.theme.scrollbar_style())
         }
         let state = batatui.ScrollbarState { length: max_top(app) + 1, position: app.top, viewport: body.h }
         bar.render(body, mut b, state)
     }
 }
 
-priv fn draw_row(row: Row, area: batatui.Rect, mut b: batatui.Buffer) {
+priv fn draw_row(theme: Theme, row: Row, area: batatui.Rect, mut b: batatui.Buffer) {
     if row.panel is .Some(edge) {
         let panel = batatui.rect(area.x + edge, area.y, batatui.sub(area.w, edge), 1)
-        b.paint(panel, code_style())
+        b.paint(panel, theme.code_style())
     }
     row.line.render(area, mut b)
     for link in row.links {
@@ -76,23 +76,23 @@ priv fn draw_status(app: App, area: batatui.Rect, mut frame: batatui.Frame) {
     let x = page_left(app, area)
     let bar = batatui.rect(x, area.bottom() - 1, batatui.min(app.page.width, area.right() - x), 1)
     if bar_rows(area.h) == 2 {
-        draw_divider(bar.y - 1, mut frame.buffer)
-        if area.x > frame.buffer.area.x { let _ = frame.buffer.write(batatui.rect(area.x - 1, bar.y - 1, 1, 1), "┴", divider_style()) }
+        draw_divider(app.theme, bar.y - 1, mut frame.buffer)
+        if area.x > frame.buffer.area.x { let _ = frame.buffer.write(batatui.rect(area.x - 1, bar.y - 1, 1, 1), "┴", app.theme.divider_style()) }
     }
     if app.mode == .Searching {
-        let used = frame.buffer.write(bar, "/", marker_style())
-        used += frame.buffer.write(batatui.rect(bar.x + used, bar.y, batatui.sub(bar.w, used), 1), app.query, page_style())
+        let used = frame.buffer.write(bar, "/", app.theme.marker_style())
+        used += frame.buffer.write(batatui.rect(bar.x + used, bar.y, batatui.sub(bar.w, used), 1), app.query, app.theme.page_style())
         frame.cursor = .Some((batatui.min(bar.x + used, batatui.sub(bar.right(), 1)), bar.y))
-        if !app.query.is_empty() { frame.buffer.label(bar, match_count(app), .Right, count_style()) }
+        if !app.query.is_empty() { frame.buffer.label(bar, match_count(app), .Right, app.theme.count_style()) }
         return
     }
     let right = batatui.Line { alignment: .Some(.Right) }
-    if !app.query.is_empty() { right.spans.push(batatui.span("${app.query}  ${match_count(app)}   ", count_style())) }
+    if !app.query.is_empty() { right.spans.push(batatui.span("${app.query}  ${match_count(app)}   ", app.theme.count_style())) }
     if app.path.is_empty() {
-        right.spans.push(batatui.span(if app.mode == .Filtering { "↵ open  esc back" } else { "/ filter  ? help  q quit" }, muted_style()))
-        let left = batatui.span("No file open", muted_style())
-        if app.mode == .Filtering && app.explorer.partial { left = batatui.span(PARTIAL, count_style()) }
-        if !app.notice.is_empty() { left = batatui.span(app.notice, count_style()) }
+        right.spans.push(batatui.span(if app.mode == .Filtering { "↵ open  esc back" } else { "/ filter  ? help  q quit" }, app.theme.muted_style()))
+        let left = batatui.span("No file open", app.theme.muted_style())
+        if app.mode == .Filtering && app.explorer.partial { left = batatui.span(PARTIAL, app.theme.count_style()) }
+        if !app.notice.is_empty() { left = batatui.span(app.notice, app.theme.count_style()) }
         draw_bar(bar, batatui.rich([left]), right, mut frame.buffer)
         return
     }
@@ -102,22 +102,22 @@ priv fn draw_status(app: App, area: batatui.Rect, mut frame: batatui.Frame) {
     let hint = if app.mode == .Contents { "   ↵ read  esc back" } else if app.mode == .Files { "   / filter  esc back" } else if app.mode == .Filtering { "   ↵ open  esc back" } else if picked_url(app) is .Some(_) { "   ↵ open" } else if app.query.is_empty() { "   ? help" } else { "" }
     // The note stands in for the hint, so nothing else in the bar has to move or hide.
     if app.updated {
-        right.spans.push(batatui.span("$percent%", muted_style()))
-        right.spans.push(batatui.span("   Updated", count_style()))
-    } else { right.spans.push(batatui.span("$percent%$hint", muted_style())) }
-    let left = batatui.rich([batatui.span(last_part(app.name), page_style())])
-    if section(app) is .Some(i) { left.spans.push(batatui.span("  ${app.doc.headings[i].title}", muted_style())) }
-    if picked_url(app) is .Some(url) { left = batatui.rich([batatui.span("→ $url", page_style())]) }
-    if app.mode == .Filtering && app.explorer.partial { left = batatui.rich([batatui.span(PARTIAL, count_style())]) }
-    if !app.notice.is_empty() { left = batatui.rich([batatui.span(app.notice, count_style())]) }
+        right.spans.push(batatui.span("$percent%", app.theme.muted_style()))
+        right.spans.push(batatui.span("   Updated", app.theme.count_style()))
+    } else { right.spans.push(batatui.span("$percent%$hint", app.theme.muted_style())) }
+    let left = batatui.rich([batatui.span(last_part(app.name), app.theme.page_style())])
+    if section(app) is .Some(i) { left.spans.push(batatui.span("  ${app.doc.headings[i].title}", app.theme.muted_style())) }
+    if picked_url(app) is .Some(url) { left = batatui.rich([batatui.span("→ $url", app.theme.page_style())]) }
+    if app.mode == .Filtering && app.explorer.partial { left = batatui.rich([batatui.span(PARTIAL, app.theme.count_style())]) }
+    if !app.notice.is_empty() { left = batatui.rich([batatui.span(app.notice, app.theme.count_style())]) }
     draw_bar(bar, left, right, mut frame.buffer)
 }
 
 /// The line above the status bar. It runs across the whole window, so it can't be mistaken for a line
 /// in the document.
-priv fn draw_divider(y: u64, mut b: batatui.Buffer) {
+priv fn draw_divider(theme: Theme, y: u64, mut b: batatui.Buffer) {
     let line = std.text.repeat("─", b.area.w)
-    let _ = b.write(batatui.rect(b.area.x, y, b.area.w, 1), line, divider_style())
+    let _ = b.write(batatui.rect(b.area.x, y, b.area.w, 1), line, theme.divider_style())
 }
 
 priv fn draw_bar(bar: batatui.Rect, left: batatui.Line, right: batatui.Line, mut b: batatui.Buffer) {
@@ -133,17 +133,17 @@ priv fn match_count(app: App) -> str {
     if count == 0 { "no matches" } else { "${app.current + 1}/$count" }
 }
 
-priv fn draw_box(title: str, area: batatui.Rect, mut b: batatui.Buffer) -> batatui.Rect {
+priv fn draw_box(theme: Theme, title: str, area: batatui.Rect, mut b: batatui.Buffer) -> batatui.Rect {
     b.clear(area)
-    b.paint(area, page_style())
-    let block = batatui.Block { title: title.clone(), kind: .Rounded, border_style: marker_style() }
+    b.paint(area, theme.page_style())
+    let block = batatui.Block { title: title.clone(), kind: .Rounded, border_style: theme.marker_style() }
     block.render(area, mut b)
     block.inner(area)
 }
 
 priv fn draw_outline(mut app: App, body: batatui.Rect, mut b: batatui.Buffer) {
     let w = batatui.min(body.w, 48)
-    let inner = draw_box(" Outline ", batatui.rect(body.right() - w, body.y, w, body.h), mut b)
+    let inner = draw_box(app.theme, " Outline ", batatui.rect(body.right() - w, body.y, w, body.h), mut b)
     if inner.empty() { return }
     if app.choice < app.choice_top { app.choice_top = app.choice }
     if app.choice >= app.choice_top + inner.h { app.choice_top = app.choice + 1 - inner.h }
@@ -152,10 +152,10 @@ priv fn draw_outline(mut app: App, body: batatui.Rect, mut b: batatui.Buffer) {
         if i >= app.doc.headings.len() { break }
         let line = inner.row(y)
         let chosen = i == app.choice
-        if chosen { b.paint(line, choice_style()) }
+        if chosen { b.paint(line, app.theme.choice_style()) }
         let level = app.doc.headings[i].level
         let indent = std.text.repeat("  ", batatui.sub(level, 1))
-        let style = if chosen { choice_style() } else if level <= 2 { heading_style(4) } else { page_style() }
+        let style = if chosen { app.theme.choice_style() } else if level <= 2 { app.theme.heading_style(4) } else { app.theme.page_style() }
         let _ = b.write(line, " $indent${app.doc.headings[i].title}", style)
     }
 }
@@ -179,11 +179,11 @@ const HELP: [(str, str); 16] = [
     ("q", "quit"),
 ]
 
-priv fn draw_help(body: batatui.Rect, mut b: batatui.Buffer) {
-    let inner = draw_box(" Keys ", body.centered(50, HELP.len() + 2), mut b)
+priv fn draw_help(theme: Theme, body: batatui.Rect, mut b: batatui.Buffer) {
+    let inner = draw_box(theme, " Keys ", body.centered(50, HELP.len() + 2), mut b)
     for i in 0..batatui.min(HELP.len(), inner.h) {
         let line = inner.row(i)
-        let _ = b.write(batatui.rect(line.x + 1, line.y, batatui.sub(line.w, 1), 1), HELP[i].0, marker_style())
-        let _ = b.write(batatui.rect(line.x + 13, line.y, batatui.sub(line.w, 13), 1), HELP[i].1, page_style())
+        let _ = b.write(batatui.rect(line.x + 1, line.y, batatui.sub(line.w, 1), 1), HELP[i].0, theme.marker_style())
+        let _ = b.write(batatui.rect(line.x + 13, line.y, batatui.sub(line.w, 13), 1), HELP[i].1, theme.page_style())
     }
 }

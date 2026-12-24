@@ -39,7 +39,7 @@ priv fn run(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Tty, std.sys.Stdio
         let stamp = stamp_of(given)
         let doc = parse(clean(std.sys.Fs.read(given)?))
         if printing {
-            std.sys.Stdio.write_out_or_broken_pipe(layout(doc, PIPE_WIDTH).to_text())?
+            std.sys.Stdio.write_out_or_broken_pipe(layout(doc, PIPE_WIDTH, Theme {}).to_text())?
             return 0
         }
         app.explorer.root = full_path(".") ?? ""

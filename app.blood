@@ -14,6 +14,7 @@ pub struct App {
     /// What the file looked like when `doc` was read, to notice changes.
     pub stamp: Option<Stamp> = .None
     pub page: Page
+    pub theme: Theme = Theme {}
     /// The first visible row, and how many rows fit on screen.
     pub top: u64 = 0
     pub height: u64 = 1
@@ -52,7 +53,7 @@ pub struct App {
 }
 
 pub fn App.new(path: str, move doc: Document) -> App {
-    let page = layout(doc, 80)
+    let page = layout(doc, 80, Theme {})
     App { path: path.clone(), name: clean(path), doc, page }
 }
 
@@ -92,7 +93,7 @@ priv fn fit(mut app: App, area: batatui.Rect) {
     if width != app.page.width {
         let (top_block, top_offset) = place(app.page, app.top)
         let (origin_block, origin_offset) = place(app.page, app.origin)
-        app.page = layout(app.doc, width)
+        app.page = layout(app.doc, width, app.theme)
         app.matches = search(app.page, app.query)
         app.current = batatui.min(app.current, batatui.sub(app.matches.hits.len(), 1))
         app.top = row_at(app.page, top_block, top_offset)

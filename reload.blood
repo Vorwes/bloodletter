@@ -69,7 +69,7 @@ priv fn moved_to(c: Change, block: u64) -> u64 {
 pub fn App.reload(mut app: App, move doc: Document) -> bool {
     let change = compare(app.doc, doc)
     if change.from == app.doc.blocks.len() && change.from == doc.blocks.len() { return false }
-    let page = layout(doc, app.page.width)
+    let page = layout(doc, app.page.width, app.theme)
     let top = moved_row(app.page, page, change, app.top)
     app.origin = moved_row(app.page, page, change, app.origin)
     // Entries from the end up to the last change of file are places in this document.

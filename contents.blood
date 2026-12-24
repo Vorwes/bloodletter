@@ -96,17 +96,17 @@ priv fn draw_contents(mut app: App, area: batatui.Rect, mut b: batatui.Buffer) {
     follow_section(mut app, area.h)
     let current = section(app)
     let active = app.mode == .Contents
-    let border = if active { marker_style() } else { divider_style() }
+    let border = if active { app.theme.marker_style() } else { app.theme.divider_style() }
     for y in 0..area.h {
         let line = area.row(y)
         let _ = b.write(batatui.rect(area.right() - 1, line.y, 1, 1), "│", border)
         let i = app.contents_top + y
         if i >= app.doc.headings.len() { continue }
         let here = current == .Some(i)
-        if here && active { b.paint(batatui.rect(line.x, line.y, area.w - 1, 1), choice_style()) }
-        if here { let _ = b.write(line, "▌", marker_style()) }
+        if here && active { b.paint(batatui.rect(line.x, line.y, area.w - 1, 1), app.theme.choice_style()) }
+        if here { let _ = b.write(line, "▌", app.theme.marker_style()) }
         let room = batatui.sub(area.w, 4)
-        let style = if here { here_style() } else { muted_style() }
+        let style = if here { app.theme.here_style() } else { app.theme.muted_style() }
         let _ = b.write(batatui.rect(line.x + 2, line.y, room, 1), shorten(contents_label(app, i), room), style)
     }
 }

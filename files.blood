@@ -459,20 +459,20 @@ priv fn draw_files(mut app: App, area: batatui.Rect, border: bool, mut frame: ba
 
 priv fn draw_tree(mut app: App, area: batatui.Rect, border: bool, mut b: batatui.Buffer) {
     b.clear(area)
-    b.paint(area, page_style())
+    b.paint(area, app.theme.page_style())
     let filtering = app.mode == .Filtering
     let active = using_files(app.mode)
     let w = if border { area.w - 1 } else { area.w }
     if border {
-        for y in 0..area.h { let _ = b.write(batatui.rect(area.x + w, area.y + y, 1, 1), "│", if active { marker_style() } else { divider_style() }) }
+        for y in 0..area.h { let _ = b.write(batatui.rect(area.x + w, area.y + y, 1, 1), "│", if active { app.theme.marker_style() } else { app.theme.divider_style() }) }
     }
     let room = batatui.sub(w, 3)
     let top = batatui.rect(area.x + 2, area.y, room, 1)
     if filtering {
-        let used = b.write(top, "/", marker_style())
+        let used = b.write(top, "/", app.theme.marker_style())
         let typed = shorten_start(app.explorer.filter, batatui.sub(area.w, 5))
-        let _ = b.write(batatui.rect(top.x + used, top.y, batatui.sub(room, used), 1), typed, page_style())
-    } else { let _ = b.write(top, shorten_start(home_path(app, app.explorer.root), room), muted_style()) }
+        let _ = b.write(batatui.rect(top.x + used, top.y, batatui.sub(room, used), 1), typed, app.theme.page_style())
+    } else { let _ = b.write(top, shorten_start(home_path(app, app.explorer.root), room), app.theme.muted_style()) }
     let height = area.h - 1
     if height == 0 { return }
     if app.explorer.seen != .Some(app.explorer.choice) {
@@ -488,23 +488,23 @@ priv fn draw_tree(mut app: App, area: batatui.Rect, border: bool, mut b: batatui
         let node = app.explorer.nodes[i].clone()
         let here = node.path == app.path
         let chosen = active && i == app.explorer.choice
-        if chosen { b.paint(line, choice_style()) }
-        if here { let _ = b.write(line, "▌", marker_style()) }
+        if chosen { b.paint(line, app.theme.choice_style()) }
+        if here { let _ = b.write(line, "▌", app.theme.marker_style()) }
         let fold = if !node.folder { "  " } else if node.open { "▾ " } else { "▸ " }
         let label = "${std.text.repeat("  ", node.depth)}$fold${clean(node.name)}"
-        let style = if chosen { choice_style() } else if here { here_style() } else if node.folder { heading_style(4) } else { page_style() }
+        let style = if chosen { app.theme.choice_style() } else if here { app.theme.here_style() } else if node.folder { app.theme.heading_style(4) } else { app.theme.page_style() }
         // The end of a match says more than its start, which is the folder.
         let shown = if filtering { shorten_start(clean(node.name), room) } else { shorten(label, room) }
         let _ = b.write(batatui.rect(line.x + 2, line.y, room, 1), shown, style)
     }
-    if app.explorer.nodes.is_empty() { let _ = b.write(batatui.rect(area.x + 2, area.y + 1, room, 1), if filtering { "No matches" } else { "No Markdown files" }, muted_style()) }
+    if app.explorer.nodes.is_empty() { let _ = b.write(batatui.rect(area.x + 2, area.y + 1, room, 1), if filtering { "No matches" } else { "No Markdown files" }, app.theme.muted_style()) }
 }
 
 /// What the page shows before a file is open.
-priv fn draw_welcome(area: batatui.Rect, mut b: batatui.Buffer) {
+priv fn draw_welcome(theme: Theme, area: batatui.Rect, mut b: batatui.Buffer) {
     let text = "Choose a file on the left"
     let w = batatui.min(area.w, batatui.width(text))
-    let _ = b.write(batatui.rect(area.x + (area.w - w) / 2, area.y + area.h / 2, w, 1), text, muted_style())
+    let _ = b.write(batatui.rect(area.x + (area.w - w) / 2, area.y + area.h / 2, w, 1), text, theme.muted_style())
 }
 
 /// A folder as shown to the reader, with `~` for the home folder.

@@ -182,7 +182,7 @@ pub fn App.open(mut app: App, path: str, move doc: Document, section: str) {
 priv fn show(mut app: App, path: str, move doc: Document) -> Document {
     clear_search(mut app)
     end_filter(mut app)
-    app.page = layout(doc, app.page.width)
+    app.page = layout(doc, app.page.width, app.theme)
     app.path = path.clone()
     app.name = clean(path)
     app.mode = .Reading

@@ -24,6 +24,7 @@ pub struct Row {
 /// A document wrapped to a width.
 pub struct Page {
     pub width: u64
+    pub theme: Theme
     pub rows: Vec<Row> = []
     /// The first row of each block.
     pub starts: Vec<u64> = []
@@ -31,12 +32,12 @@ pub struct Page {
 
 const MIN_ROOM: u64 = 8
 
-pub fn layout(doc: Document, width: u64) -> Page {
-    let page = Page { width }
+pub fn layout(doc: Document, width: u64, theme: Theme) -> Page {
+    let page = Page { width, theme: theme.clone() }
     let group: u64 = 0
     for index in 0..doc.blocks.len() {
         if doc.blocks[index].gap {
-            let row = Row { line: batatui.rich([batatui.span(doc.blocks[index].gap_prefix, marker_style())]), block: index }
+            let row = Row { line: batatui.rich([batatui.span(doc.blocks[index].gap_prefix, page.theme.marker_style())]), block: index }
             page.rows.push(row)
         }
         page.starts.push(page.rows.len())
@@ -49,10 +50,10 @@ pub fn layout(doc: Document, width: u64) -> Page {
 priv fn lay_block(mut page: Page, block: Block, index: u64, mut group: u64) {
     let room = batatui.max(MIN_ROOM, batatui.sub(page.width, batatui.width(block.rest)))
     match block.kind {
-        .Paragraph => { lay_text(mut page, block, index, group, glyphs(block.pieces, batatui.Style {}), room) }
+        .Paragraph => { lay_text(mut page, block, index, group, glyphs(page.theme, block.pieces, batatui.Style {}), room) }
         .Heading { level } => {
-            let style = heading_style(level)
-            let gs = glyphs(block.pieces, style)
+            let style = page.theme.heading_style(level)
+            let gs = glyphs(page.theme, block.pieces, style)
             if level == 1 {
                 let padded: Vec<Glyph> = [space(style)]
                 padded.append_move(move gs)
@@ -71,7 +72,7 @@ priv fn lay_block(mut page: Page, block: Block, index: u64, mut group: u64) {
 priv fn decoration(mut page: Page, block: Block, index: u64, symbol: str, room: u64) {
     let prefix = prefix_for(page, block, index)
     let line = batatui.rich([
-        batatui.span(prefix, marker_style()), batatui.span(std.text.repeat(symbol, room), muted_style()),
+        batatui.span(prefix, page.theme.marker_style()), batatui.span(std.text.repeat(symbol, room), page.theme.muted_style()),
     ])
     page.rows.push(Row { line, block: index })
 }
@@ -98,9 +99,9 @@ priv fn push_glyphs(mut out: Vec<Glyph>, text: str, style: batatui.Style, link: 
     }
 }
 
-priv fn glyphs(pieces: Vec<Piece>, base: batatui.Style) -> Vec<Glyph> {
+priv fn glyphs(theme: Theme, pieces: Vec<Piece>, base: batatui.Style) -> Vec<Glyph> {
     let out: Vec<Glyph> = []
-    for p in pieces { push_glyphs(mut out, p.text, piece_style(p, base), p.link) }
+    for p in pieces { push_glyphs(mut out, p.text, theme.piece_style(p, base), p.link) }
     out
 }
 
@@ -163,12 +164,12 @@ priv fn push_row(mut page: Page, block: Block, index: u64, group: u64, gs: Vec<G
     let edge = batatui.width(prefix)
     let indent = edge + batatui.width(margin)
     let row = Row {
-        line: batatui.rich([batatui.span(prefix, marker_style())])
+        line: batatui.rich([batatui.span(prefix, page.theme.marker_style())])
         indent, group, glue: cut.glue, block: index
     }
     if !margin.is_empty() {
         row.panel = .Some(edge)
-        row.line.spans.push(batatui.span(margin, code_style().patch(muted_style())))
+        row.line.spans.push(batatui.span(margin, page.theme.code_style().patch(page.theme.muted_style())))
     }
     let x = indent
     let run = ""
@@ -206,11 +207,11 @@ priv fn lay_code(mut page: Page, block: Block, index: u64, mut group: u64, langu
         let gs: Vec<Glyph> = []
         let at: u64 = 0
         for t in tones {
-            if t.start > at { push_glyphs(mut gs, line[at..t.start], code_style(), "") }
-            push_glyphs(mut gs, line[t.start..t.end], tone_style(t.tone), "")
+            if t.start > at { push_glyphs(mut gs, line[at..t.start], page.theme.code_style(), "") }
+            push_glyphs(mut gs, line[t.start..t.end], page.theme.tone_style(t.tone), "")
             at = t.end
         }
-        if at < line.len() { push_glyphs(mut gs, line[at..], code_style(), "") }
+        if at < line.len() { push_glyphs(mut gs, line[at..], page.theme.code_style(), "") }
         group += 1
         for cut in wrap(gs, room - 2, false) {
             push_row(mut page, block, index, group, gs, cut, if cut.start == 0 { " " } else { "↪" })
@@ -223,9 +224,9 @@ const COLUMN_GAP: str = " │ "
 priv fn lay_table(mut page: Page, block: Block, index: u64, mut group: u64, rows: Vec<Vec<Cell>>, room: u64) {
     let cells: Vec<Vec<Vec<Glyph>>> = []
     for r in 0..rows.len() {
-        let base = if r == 0 { heading_style(3) } else { batatui.Style {} }
+        let base = if r == 0 { page.theme.heading_style(3) } else { batatui.Style {} }
         let row: Vec<Vec<Glyph>> = []
-        for cell in rows[r] { row.push(glyphs(cell.pieces, base)) }
+        for cell in rows[r] { row.push(glyphs(page.theme, cell.pieces, base)) }
         cells.push(row)
     }
     let widths = column_widths(cells, room)
@@ -283,7 +284,7 @@ priv fn lay_table_row(
     for y in 0..height {
         let gs: Vec<Glyph> = []
         for c in 0..widths.len() {
-            if c > 0 { push_glyphs(mut gs, COLUMN_GAP, muted_style(), "") }
+            if c > 0 { push_glyphs(mut gs, COLUMN_GAP, page.theme.muted_style(), "") }
             let cut = if y < cuts[c].len() { cuts[c][y] } else { Cut { start: 0, end: 0, glue: false } }
             let cols: u64 = 0
             for i in cut.start..cut.end { cols += content[c][i].cols }
