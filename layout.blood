@@ -228,6 +228,8 @@ priv fn set_below(mut page: Page, from: u64, lines: u64) {
 }
 
 const COLUMN_GAP: str = " │ "
+/// Columns with longer text than this don't get narrower.
+const MIN_COLUMN: u64 = 6
 
 priv fn lay_table(mut page: Page, block: Block, index: u64, mut group: u64, rows: Vec<Vec<Cell>>, room: u64) {
     let cells: Vec<Vec<Vec<Glyph>>> = []
@@ -238,6 +240,7 @@ priv fn lay_table(mut page: Page, block: Block, index: u64, mut group: u64, rows
         cells.push(row)
     }
     let widths = column_widths(cells, room)
+    if widths.is_empty() { return lay_table_list(mut page, block, index, mut group, cells, room) }
     for r in 0..cells.len() {
         let from = page.rows.len()
         lay_table_row(mut page, block, index, mut group, rows[r], cells[r], widths)
@@ -254,7 +257,29 @@ priv fn lay_table(mut page: Page, block: Block, index: u64, mut group: u64, rows
     }
 }
 
-/// Natural column widths, with the widest columns narrowed until the table fits.
+/// Shows a table that is too wide as one `header: value` line for each cell, with a line between the rows.
+priv fn lay_table_list(mut page: Page, block: Block, index: u64, mut group: u64, cells: Vec<Vec<Vec<Glyph>>>, room: u64) {
+    for r in 0..cells.len() {
+        // The header is in every row already, unless there are none.
+        if r == 0 && cells.len() > 1 { continue }
+        let from = page.rows.len()
+        if r > 1 { decoration(mut page, block, index, "─", room) }
+        for c in 0..cells[r].len() {
+            let gs = cells[0][c].clone()
+            if r > 0 {
+                if !gs.is_empty() { push_glyphs(mut gs, ": ", page.theme.muted_style(), "") }
+                for g in cells[r][c] { gs.push(g.clone()) }
+            }
+            if gs.is_empty() { continue }
+            group += 1
+            lay_text(mut page, block, index, group, gs, room)
+        }
+        set_below(mut page, from, if r == 0 { 0 } else { r + 1 })
+    }
+}
+
+/// Natural column widths, with the widest columns narrowed until the table fits. Nothing if they would get
+/// too narrow to read.
 priv fn column_widths(cells: Vec<Vec<Vec<Glyph>>>, room: u64) -> Vec<u64> {
     let widths: Vec<u64> = []
     for _ in cells[0] { widths.push(1) }
@@ -270,6 +295,7 @@ priv fn column_widths(cells: Vec<Vec<Vec<Glyph>>>, room: u64) -> Vec<u64> {
         }
     }
     let available = batatui.sub(room, batatui.width(COLUMN_GAP) * batatui.sub(widths.len(), 1))
+    if capped_total(widths, MIN_COLUMN) > available { return [] }
     let cap = widest
     while cap > 1 && capped_total(widths, cap) > available { cap -= 1 }
     for w in mut widths { w = batatui.min(w, cap) }

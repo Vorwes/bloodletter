@@ -1385,3 +1385,18 @@ test "`..` after a link to a folder is the folder around the real one" {
         assert go_through_links("/w/lnk/x.md") == "/w/lnk/x.md" && go_through_links("/no/../x.md") == "/no/../x.md"
     }
 }
+
+test "tables too wide for the window become lists, with nothing missing" {
+    let source = "- | id | name | place | [note](a.md) |  |\n  |---|---|---|---|---|\n  | 1 | Robin Redbreast | northern garden | sings early | z |\n  | 2 | Wren | hedge | | |\n"
+    let doc = parse(source)
+    let page = layout(doc, 30, Theme {})
+    let out = page.to_text()
+    assert out.starts_with("• id: 1\n  name: Robin Redbreast\n  place: northern garden\n  note: sings early\n  z\n  ───")
+    assert out.contains("─\n  id: 2\n  name: Wren\n  place: hedge\n  note:\n") && page.rows[3].links.len() == 1
+    assert page.rows[0].below == 2 && page.rows[page.rows.len() - 1].below == 3
+    assert layout(doc, 60, Theme {}).to_text().starts_with("• id │ name")
+    // Many short columns, and a table with only a header.
+    let wide = "| a | b | c | d | e | f | g | h | i | j | k | l |\n|-|-|-|-|-|-|-|-|-|-|-|-|\n"
+    assert layout(parse("${wide}| 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | Z |"), 36, Theme {}).to_text().contains("l: Z")
+    assert layout(parse(wide), 36, Theme {}).to_text().ends_with("k\nl\n")
+}
