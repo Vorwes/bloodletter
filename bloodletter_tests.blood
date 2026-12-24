@@ -1751,3 +1751,20 @@ test "a smaller window still shows the chosen line of the search through all fil
         assert row >= app.finder.top && row < app.finder.top + finder_height(app)
     }
 }
+
+test "a line found in another file is on the screen, also if the page gets narrower there" {
+    provide { std.sys.MemFs, std.sys.Clock.Test } {
+        std.sys.Fs.make_dir_all("/w")?
+        std.sys.write_text("/w/a.md", "# A\n\ntext")?
+        std.sys.write_text("/w/b.md", "# A title that is so long that the contents get as wide as they can\n\n${std.text.repeat("word ", 125)}\n\nthe needle\n\n${long_document()}")?
+        let app = App.new("/w/a.md", parse("# A\n\ntext"))
+        app.explorer.root = "/w"
+        app.contents = true
+        let _ = screen(mut app, 100, 14)
+        let wide = app.page.width
+        explore(mut app, "sneedle\r")
+        assert app.path == "/w/b.md" && app.page.width < wide
+        let row = app.matches.hits[app.current]
+        assert row >= app.top && row < app.top + app.height
+    }
+}

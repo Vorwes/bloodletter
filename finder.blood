@@ -260,6 +260,8 @@ priv fn open_hit(mut app: App) {
 
 /// Shows a line that was found in another file, and selects its match as if it was searched for here.
 priv fn go_to_place(mut app: App, p: Place) {
+    // The table of contents can be wider here, and a page that is wrapped later would move the match away.
+    wrap_page(mut app)
     app.picked = .None
     app.query = p.query.clone()
     app.matches = search(app.page, app.query)

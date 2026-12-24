@@ -115,7 +115,14 @@ priv fn fit(mut app: App, area: batatui.Rect) {
     }
     app.height = height
     app.width = area.w
-    let width = batatui.max(1, batatui.min(MAX_WIDTH, batatui.sub(area.w, side_width(app) + 4)))
+    wrap_page(mut app)
+    app.top = batatui.min(app.top, max_top(app))
+    if app.mode == .Contents && contents_width(app) == 0 { app.mode = .Reading }
+}
+
+/// Lays the page out again if the window or the sidebar left it another width.
+priv fn wrap_page(mut app: App) {
+    let width = batatui.max(1, batatui.min(MAX_WIDTH, batatui.sub(app.width, side_width(app) + 4)))
     if width != app.page.width {
         let (top_block, top_offset) = place(app.page, app.top)
         let (origin_block, origin_offset) = place(app.page, app.origin)
@@ -126,8 +133,6 @@ priv fn fit(mut app: App, area: batatui.Rect) {
         app.origin = row_at(app.page, origin_block, origin_offset)
         app.picked = .None
     }
-    app.top = batatui.min(app.top, max_top(app))
-    if app.mode == .Contents && contents_width(app) == 0 { app.mode = .Reading }
 }
 
 /// The columns the open sidebar takes from the page.
