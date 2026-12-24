@@ -10,8 +10,8 @@ pub fn App.draw(mut app: App, mut frame: batatui.Frame) {
     if app.path.is_empty() { draw_welcome(beside(body, side), mut frame.buffer) } else { draw_page(app, beside(body, side), mut frame.buffer) }
     draw_status(app, beside(area, side), mut frame)
     let left = batatui.rect(body.x, body.y, side, body.h)
-    if files_whole(app) { draw_files(mut app, body, false, mut frame.buffer) }
-    else if app.files { draw_files(mut app, left, true, mut frame.buffer) }
+    if files_whole(app) { draw_files(mut app, body, false, mut frame) }
+    else if app.files { draw_files(mut app, left, true, mut frame) }
     else { draw_contents(mut app, left, mut frame.buffer) }
     match app.mode {
         .Outline => draw_outline(mut app, body, mut frame.buffer)
@@ -69,6 +69,8 @@ priv fn draw_row(row: Row, area: batatui.Rect, mut b: batatui.Buffer) {
     }
 }
 
+const PARTIAL: str = "Large folder, searched part of it"
+
 /// The file and section on the left, search and position on the right, in line with the page.
 priv fn draw_status(app: App, area: batatui.Rect, mut frame: batatui.Frame) {
     let x = page_left(app, area)
@@ -87,15 +89,17 @@ priv fn draw_status(app: App, area: batatui.Rect, mut frame: batatui.Frame) {
     let right = batatui.Line { alignment: .Some(.Right) }
     if !app.query.is_empty() { right.spans.push(batatui.span("${app.query}  ${match_count(app)}   ", count_style())) }
     if app.path.is_empty() {
-        right.spans.push(batatui.span("? help   q quit", muted_style()))
-        let left = if app.notice.is_empty() { batatui.span("No file open", muted_style()) } else { batatui.span(app.notice, count_style()) }
+        right.spans.push(batatui.span(if app.mode == .Filtering { "↵ open  esc back" } else { "/ filter  ? help  q quit" }, muted_style()))
+        let left = batatui.span("No file open", muted_style())
+        if app.mode == .Filtering && app.explorer.partial { left = batatui.span(PARTIAL, count_style()) }
+        if !app.notice.is_empty() { left = batatui.span(app.notice, count_style()) }
         draw_bar(bar, batatui.rich([left]), right, mut frame.buffer)
         return
     }
     let bottom = max_top(app)
     let percent = if bottom == 0 { 100 } else { app.top * 100 / bottom }
     // The search takes the place of the hint, so the file name still fits in a narrow window.
-    let hint = if app.mode == .Contents { "   ↵ read  esc back" } else if app.mode == .Files { "   esc back" } else if picked_url(app) is .Some(_) { "   ↵ open" } else if app.query.is_empty() { "   ? help" } else { "" }
+    let hint = if app.mode == .Contents { "   ↵ read  esc back" } else if app.mode == .Files { "   / filter  esc back" } else if app.mode == .Filtering { "   ↵ open  esc back" } else if picked_url(app) is .Some(_) { "   ↵ open" } else if app.query.is_empty() { "   ? help" } else { "" }
     // The note stands in for the hint, so nothing else in the bar has to move or hide.
     if app.updated {
         right.spans.push(batatui.span("$percent%", muted_style()))
@@ -104,6 +108,7 @@ priv fn draw_status(app: App, area: batatui.Rect, mut frame: batatui.Frame) {
     let left = batatui.rich([batatui.span(last_part(app.name), page_style())])
     if section(app) is .Some(i) { left.spans.push(batatui.span("  ${app.doc.headings[i].title}", muted_style())) }
     if picked_url(app) is .Some(url) { left = batatui.rich([batatui.span("→ $url", page_style())]) }
+    if app.mode == .Filtering && app.explorer.partial { left = batatui.rich([batatui.span(PARTIAL, count_style())]) }
     if !app.notice.is_empty() { left = batatui.rich([batatui.span(app.notice, count_style())]) }
     draw_bar(bar, left, right, mut frame.buffer)
 }
@@ -167,7 +172,7 @@ const HELP: [(str, str); 16] = [
     ("l L", "next or previous link"),
     ("enter", "open the link"),
     ("backspace", "go back"),
-    ("/", "search"),
+    ("/", "search, or filter the files"),
     ("n N", "next or previous match"),
     ("esc", "clear the search"),
     ("mouse", "scroll, or click links and contents"),

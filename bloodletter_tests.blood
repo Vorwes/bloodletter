@@ -577,7 +577,7 @@ priv fn make_folders() needs { std.sys.Fs } fails { std.sys.IoError } {
 }
 
 /// Sends keys the way `run_reader` does, and draws after each one.
-priv fn explore(mut app: App, keys: str) needs { std.sys.Fs } {
+priv fn explore(mut app: App, keys: str) needs { std.sys.Fs, std.sys.Clock } {
     for event in batatui.decode_events(keys) {
         let _ = app.handle(event)
         if std.mem.replace(mut app.request, .None) is .Some(r) { open_file(mut app, r.path, r.section) }
@@ -603,7 +603,7 @@ priv fn reader_at(path: str, width: u64) -> App {
 }
 
 test "a folder lists folders first, then Markdown files, without hidden or other files" {
-    provide { std.sys.MemFs } {
+    provide { std.sys.MemFs, std.sys.Clock.Test } {
         make_folders()?
         let names = ""
         for e in read_folder("/w")? { names.push("${e.name} ") }
@@ -612,7 +612,7 @@ test "a folder lists folders first, then Markdown files, without hidden or other
 }
 
 test "e shows the files on the left with the open file chosen, and hides them again" {
-    provide { std.sys.MemFs } {
+    provide { std.sys.MemFs, std.sys.Clock.Test } {
         make_folders()?
         let app = reader_at("/w/notes/one.md", 100)
         press(mut app, "jjj")
@@ -633,7 +633,7 @@ test "e shows the files on the left with the open file chosen, and hides them ag
 }
 
 test "folders unfold in place, fold again, and h goes out" {
-    provide { std.sys.MemFs } {
+    provide { std.sys.MemFs, std.sys.Clock.Test } {
         make_folders()?
         let app = reader_at("/w/zeta.md", 100)
         explore(mut app, "egj\r")
@@ -652,7 +652,7 @@ test "folders unfold in place, fold again, and h goes out" {
 }
 
 test "opening a file keeps the tree open and moves to the page" {
-    provide { std.sys.MemFs } {
+    provide { std.sys.MemFs, std.sys.Clock.Test } {
         make_folders()?
         let app = reader_at("/w/zeta.md", 100)
         explore(mut app, "egj\rjj\r")
@@ -666,7 +666,7 @@ test "opening a file keeps the tree open and moves to the page" {
 }
 
 test "opening a linked file unfolds its folder" {
-    provide { std.sys.MemFs } {
+    provide { std.sys.MemFs, std.sys.Clock.Test } {
         make_folders()?
         let app = reader_at("/w/zeta.md", 100)
         explore(mut app, "e\x1b")
@@ -677,7 +677,7 @@ test "opening a linked file unfolds its folder" {
 }
 
 test "a file outside the starting folder shows its own folder" {
-    provide { std.sys.MemFs } {
+    provide { std.sys.MemFs, std.sys.Clock.Test } {
         make_folders()?
         let app = reader_at("/w/notes/one.md", 100)
         app.explorer.root = "/w/Art"
@@ -687,7 +687,7 @@ test "a file outside the starting folder shows its own folder" {
 }
 
 test "the mouse opens, folds and scrolls the files" {
-    provide { std.sys.MemFs } {
+    provide { std.sys.MemFs, std.sys.Clock.Test } {
         make_folders()?
         let app = reader_at("/w/zeta.md", 100)
         explore(mut app, "e\x1b\x1b[<0;5;3M")
@@ -704,7 +704,7 @@ test "the mouse opens, folds and scrolls the files" {
 }
 
 test "the files and the contents take turns" {
-    provide { std.sys.MemFs } {
+    provide { std.sys.MemFs, std.sys.Clock.Test } {
         make_folders()?
         let app = reader_at("/w/zeta.md", 100)
         explore(mut app, "te")
@@ -717,7 +717,7 @@ test "the files and the contents take turns" {
 }
 
 test "in a narrow window the files take the whole window until one is opened" {
-    provide { std.sys.MemFs } {
+    provide { std.sys.MemFs, std.sys.Clock.Test } {
         make_folders()?
         let app = reader_at("/w/zeta.md", 50)
         explore(mut app, "e")
@@ -733,7 +733,7 @@ test "in a narrow window the files take the whole window until one is opened" {
 }
 
 test "without a document the explorer stays until a file is opened or the reader quits" {
-    provide { std.sys.MemFs } {
+    provide { std.sys.MemFs, std.sys.Clock.Test } {
         make_folders()?
         let app = App.new("", parse(""))
         app.explorer.root = "/w"
@@ -755,7 +755,7 @@ test "without a document the explorer stays until a file is opened or the reader
 }
 
 test "folders that can't be read keep the tree as it was" {
-    provide { std.sys.MemFs } {
+    provide { std.sys.MemFs, std.sys.Clock.Test } {
         make_folders()?
         let app = reader_at("/w/zeta.md", 100)
         explore(mut app, "e")
@@ -772,7 +772,7 @@ test "folders that can't be read keep the tree as it was" {
 }
 
 test "new files show up in unfolded folders and the choice stays" {
-    provide { std.sys.MemFs } {
+    provide { std.sys.MemFs, std.sys.Clock.Test } {
         make_folders()?
         let app = reader_at("/w/notes/one.md", 100)
         explore(mut app, "e")
@@ -796,8 +796,64 @@ test "the files draw at every window size, and long lists scroll" {
     }
     app.explorer.choice = 49
     for w in [1u64, 2, 3, 5, 9, 20, 40, 63, 64, 65, 90, 130] { for h in 1..9u64 { let _ = screen(mut app, w, h) } }
+    app.mode = .Filtering
+    app.explorer.filter = "a filter that is longer than the sidebar"
+    for w in [1u64, 2, 3, 5, 9, 40, 64, 90] { for h in 1..9u64 { let _ = screen(mut app, w, h) } }
+    app.mode = .Files
     let shown = screen(mut app, 100, 10).plain()
     assert shown.contains("file 59") && shown.contains("file 53") && !shown.contains("file 52") && shown.contains("not/fit") && shown.contains("…")
+}
+
+test "typing after / finds files in folded folders too, best matches first" {
+    provide { std.sys.MemFs, std.sys.Clock.Test } {
+        make_folders()?
+        std.sys.write_text("/w/notes/deep/zebra notes.md", "# Z")?
+        std.sys.Fs.make_dir_all("/w/node_modules/x")?
+        std.sys.write_text("/w/node_modules/x/note.md", "# X")?
+        let app = reader_at("/w/zeta.md", 100)
+        explore(mut app, "e/")
+        assert app.mode == .Filtering && tree(app) == "Alpha.md beta.MARKDOWN zeta.md notes/one.md notes/deep/zebra notes.md "
+        explore(mut app, "NOTE")
+        assert tree(app) == "notes/deep/zebra notes.md notes/one.md "
+        assert screen(mut app, 100, 14).plain().contains("  /NOTE")
+        explore(mut app, " on")
+        assert tree(app) == "notes/one.md "
+        explore(mut app, "\r")
+        assert app.path == "/w/notes/one.md" && app.mode == .Reading
+        assert tree(app) == "Art node_modules notes >deep >one.md Alpha.md beta.MARKDOWN zeta.md " && chosen(app) == "one.md"
+    }
+}
+
+test "leaving the filter brings the tree back as it was" {
+    provide { std.sys.MemFs, std.sys.Clock.Test } {
+        make_folders()?
+        let app = reader_at("/w/beta.MARKDOWN", 100)
+        explore(mut app, "e")
+        let before = tree(app)
+        explore(mut app, "/qx")
+        assert app.explorer.nodes.is_empty() && screen(mut app, 100, 14).plain().contains("No matches")
+        explore(mut app, "\r")
+        assert app.mode == .Filtering
+        explore(mut app, "\x1b")
+        assert app.mode == .Files && tree(app) == before && chosen(app) == "beta.MARKDOWN"
+        explore(mut app, "/a\x7f\x7f")
+        assert app.mode == .Files && tree(app) == before
+        explore(mut app, "/a\x1b[<0;60;3M")
+        assert app.mode == .Reading && tree(app) == before
+    }
+}
+
+test "arrows and clicks choose a match, and the open file just gets the page back" {
+    provide { std.sys.MemFs, std.sys.Clock.Test } {
+        make_folders()?
+        let app = reader_at("/w/zeta.md", 100)
+        explore(mut app, "e/\x1b[B\x1b[B\r")
+        assert app.path == "/w/zeta.md" && app.mode == .Reading && app.history.is_empty()
+        explore(mut app, "\t/\x1b[<0;5;2M")
+        assert app.path == "/w/Alpha.md" && app.mode == .Reading
+        explore(mut app, "\t/\x1b[200~one\x1b[201~")
+        assert tree(app) == "notes/one.md "
+    }
 }
 
 test "paths in the home folder are shortened" {

@@ -4,7 +4,7 @@ const MAX_WIDTH: u64 = 100
 const WHEEL_ROWS: u64 = 3
 
 @derive(Copy, Eq)
-pub enum Mode { Reading, Searching, Contents, Outline, Files, Help }
+pub enum Mode { Reading, Searching, Contents, Outline, Files, Filtering, Help }
 
 pub struct App {
     /// The file as given, and the same without characters that could harm the terminal.
@@ -173,7 +173,7 @@ pub fn App.handle(mut app: App, event: batatui.Event) -> batatui.Action {
     match event {
         .Tick => .Continue
         .Mouse { button, x, y, released } => {
-            let on_side = files_whole(app) || ((app.mode == .Reading || app.mode == .Contents || app.mode == .Files) && x < side_width(app))
+            let on_side = files_whole(app) || ((app.mode == .Reading || app.mode == .Contents || using_files(app.mode)) && x < side_width(app))
             if button == 0 && !released {
                 app.notice = ""
                 if on_side {
@@ -181,6 +181,7 @@ pub fn App.handle(mut app: App, event: batatui.Event) -> batatui.Action {
                     return .Redraw
                 }
                 if app.path.is_empty() { return .Continue }
+                end_filter(mut app)
                 if app.mode == .Contents || app.mode == .Files { app.mode = .Reading }
                 if app.mode == .Reading && link_at(app, x, y) is .Some(url) { return follow(mut app, url) }
                 return .Redraw
@@ -188,8 +189,10 @@ pub fn App.handle(mut app: App, event: batatui.Event) -> batatui.Action {
             wheel(mut app, button, on_side)
         }
         .Paste(text) => {
+            let line = clean(text).replace("\n", " ").replace("\t", " ")
+            if app.mode == .Filtering { return filter_key(mut app, line) }
             if app.mode != .Searching { return .Continue }
-            app.query.push(clean(text).replace("\n", " ").replace("\t", " "))
+            app.query.push(line)
             refresh_search(mut app)
             .Redraw
         }
@@ -201,6 +204,7 @@ pub fn App.handle(mut app: App, event: batatui.Event) -> batatui.Action {
                 .Contents => contents_key(mut app, key)
                 .Outline => outline_key(mut app, key)
                 .Files => files_key(mut app, key)
+                .Filtering => filter_key(mut app, key)
                 .Help => { app.mode = app.behind; .Redraw }
             }
         }

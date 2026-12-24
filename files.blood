@@ -1,7 +1,7 @@
 namespace bloodletter
 
 @derive(Eq)
-pub struct Entry { pub name: str, pub folder: bool }
+pub struct Entry { pub name: str, pub folder: bool, pub link: bool = false }
 
 /// One line of the tree.
 @derive(Eq)
@@ -29,9 +29,18 @@ pub struct Explorer {
     /// The open file that was last shown in the tree.
     followed: str = ""
     watched: Vec<Watched> = []
+    /// While filtering, `nodes` holds the matches from `found`, and the tree waits in `tree`.
+    pub filter: str = ""
+    pub scan: bool = false
+    pub partial: bool = false
+    found: Vec<Node> = []
+    tree: Vec<Node> = []
+    tree_choice: u64 = 0
 }
 
 const FILES_WIDTH: u64 = 32
+/// The longest a search through the folders may take, so a huge folder doesn't freeze the reader.
+const SCAN_NS: u64 = 300_000_000
 
 pub fn is_markdown(name: str) -> bool {
     let lower = std.text.ascii_lower_str(name)
@@ -44,7 +53,7 @@ pub fn read_folder(path: str) -> Vec<Entry> needs { std.sys.Fs } fails { std.sys
     for e in std.sys.Fs.list_lossless(path)?.entries {
         if e.hidden || e.name.starts_with(".") { continue }
         let kind = if e.kind == .Symlink { kind_of(std.path.join(path, e.name)) } else { e.kind }
-        if kind == .Dir { entries.push(Entry { name: e.name.clone(), folder: true }) }
+        if kind == .Dir { entries.push(Entry { name: e.name.clone(), folder: true, link: e.kind == .Symlink }) }
         if kind == .File && is_markdown(e.name) { entries.push(Entry { name: e.name.clone(), folder: false }) }
     }
     entries.sort_by { a, b => sort_key(a).cmp(sort_key(b)) }
@@ -66,8 +75,15 @@ pub fn kind_of(path: str) -> std.sys.FileKind needs { std.sys.Fs } {
 
 /// Reads the tree again if something asked for it, or if another file was opened. Returns whether
 /// there is something new to draw.
-pub fn update_files(mut app: App) -> bool needs { std.sys.Fs } {
+pub fn update_files(mut app: App) -> bool needs { std.sys.Fs, std.sys.Clock } {
     if !app.files { return false }
+    if app.explorer.scan {
+        app.explorer.scan = false
+        find_files(mut app.explorer)
+        apply_filter(mut app.explorer)
+        return true
+    }
+    if app.mode == .Filtering { return false }
     if app.explorer.followed != app.path {
         app.explorer.followed = app.path.clone()
         if is_under(app.explorer.root, app.path) {
@@ -84,10 +100,108 @@ pub fn update_files(mut app: App) -> bool needs { std.sys.Fs } {
 
 /// Notices files that were added or removed in the folders on screen.
 pub fn check_files(mut app: App) needs { std.sys.Fs } {
-    if !app.files { return }
+    if !app.files || app.mode == .Filtering { return }
     for w in app.explorer.watched {
         if stamp_of(w.path) != w.stamp { app.explorer.stale = true; return }
     }
+}
+
+/// Collects the Markdown files under the root, nearest first.
+priv fn find_files(mut x: Explorer) needs { std.sys.Fs, std.sys.Clock } {
+    let start = std.sys.Clock.now()
+    let folders: Vec<str> = [x.root.clone()]
+    let at: u64 = 0
+    x.found = []
+    x.partial = false
+    while at < folders.len() {
+        if std.sys.Clock.now() - start > SCAN_NS { x.partial = true; return }
+        let folder = folders[at].clone()
+        at += 1
+        let entries = read_folder(folder) catch {
+            std.sys.IoError { .. } => { continue }
+        }
+        for e in entries {
+            let path = std.path.join(folder, e.name)
+            if e.folder {
+                // Links can lead in circles, and packages bring thousands of files of their own.
+                if !e.link && e.name != "node_modules" { folders.push(move path) }
+                continue
+            }
+            let from = if x.root == "/" { 1 } else { x.root.len() + 1 }
+            let name = path[from..].clone()
+            x.found.push(Node { path, name, folder: false, depth: 0, open: false })
+        }
+    }
+}
+
+/// Shows the files that contain every typed word, first those that have them in the file name.
+priv fn apply_filter(mut x: Explorer) {
+    let words = std.text.split_whitespace(x.filter)
+    let near: Vec<Node> = []
+    let far: Vec<Node> = []
+    for n in x.found {
+        if has_words(last_part(n.name), words) { near.push(n.clone()) } else if has_words(n.name, words) { far.push(n.clone()) }
+    }
+    near.append_move(move far)
+    x.nodes = move near
+    x.choice = 0
+    x.top = 0
+    x.seen = .None
+}
+
+priv fn has_words(name: str, words: Vec<str>) -> bool {
+    let lower = std.text.ascii_lower_str(name)
+    for w in words { if !lower.contains(std.text.ascii_lower_str(w)) { return false } }
+    true
+}
+
+priv fn start_filter(mut app: App) {
+    app.explorer.tree = std.mem.replace(mut app.explorer.nodes, [])
+    app.explorer.tree_choice = app.explorer.choice
+    app.explorer.filter = ""
+    app.explorer.scan = true
+    app.mode = .Filtering
+}
+
+/// Brings the tree back.
+priv fn end_filter(mut app: App) {
+    if app.mode != .Filtering { return }
+    app.explorer.nodes = std.mem.replace(mut app.explorer.tree, [])
+    app.explorer.choice = app.explorer.tree_choice
+    app.explorer.seen = .None
+    app.explorer.found = []
+    app.explorer.scan = false
+    app.mode = .Files
+}
+
+priv fn open_match(mut app: App) {
+    if app.explorer.choice >= app.explorer.nodes.len() { return }
+    let path = app.explorer.nodes[app.explorer.choice].path.clone()
+    end_filter(mut app)
+    if path == app.path {
+        app.explorer.followed = ""
+        app.mode = .Reading
+    } else { app.request = .Some(Request { path, section: "" }) }
+}
+
+priv fn filter_key(mut app: App, key: str) -> batatui.Action {
+    match key {
+        "\r" | "\n" => open_match(mut app)
+        "\x1b" => end_filter(mut app)
+        "\x1b[B" | "\x0e" => move_file_choice(mut app, true, 1)
+        "\x1b[A" | "\x10" => move_file_choice(mut app, false, 1)
+        "\x7f" | "\x08" => {
+            if app.explorer.filter.is_empty() { end_filter(mut app); return .Redraw }
+            app.explorer.filter = drop_last(app.explorer.filter)
+            apply_filter(mut app.explorer)
+        }
+        _ => {
+            if key.is_empty() || key.byte(0) < 32 { return .Continue }
+            app.explorer.filter.push(key)
+            apply_filter(mut app.explorer)
+        }
+    }
+    .Redraw
 }
 
 priv fn read_tree(mut app: App) needs { std.sys.Fs } {
@@ -144,9 +258,11 @@ priv fn open_parents(mut x: Explorer, path: str) {
     }
 }
 
+priv fn using_files(mode: Mode) -> bool { mode == .Files || mode == .Filtering }
+
 /// A narrow window has no room for a sidebar, so the explorer takes all of it while in use.
 priv fn files_whole(app: App) -> bool {
-    app.files && app.width < SIDEBAR_MIN_WINDOW && (app.mode == .Files || (app.mode == .Help && app.behind == .Files))
+    app.files && app.width < SIDEBAR_MIN_WINDOW && (using_files(app.mode) || (app.mode == .Help && app.behind == .Files))
 }
 
 /// The columns the explorer takes from the page, including its border.
@@ -224,11 +340,15 @@ priv fn scroll_files(mut app: App, down: bool) {
 }
 
 priv fn click_files(mut app: App, y: u64) {
-    app.mode = .Files
-    if y == 0 { return go_up(mut app) }
+    if app.mode != .Filtering { app.mode = .Files }
+    if y == 0 {
+        if app.mode == .Files { go_up(mut app) }
+        return
+    }
     let i = app.explorer.top + y - 1
     if y >= app.height || i >= app.explorer.nodes.len() { return }
     app.explorer.choice = i
+    if app.mode == .Filtering { return open_match(mut app) }
     open_choice(mut app)
 }
 
@@ -244,6 +364,7 @@ priv fn files_key(mut app: App, key: str) -> batatui.Action {
         "\r" | "\n" | "l" | "\x1b[C" => open_choice(mut app)
         "h" | "\x1b[D" | "\x7f" | "\x08" => go_out(mut app)
         "-" => go_up(mut app)
+        "/" => start_filter(mut app)
         "?" => show_help(mut app)
         "t" => toggle_contents(mut app)
         "e" => close_files(mut app)
@@ -260,17 +381,31 @@ priv fn files_key(mut app: App, key: str) -> batatui.Action {
 }
 
 /// Draws the tree. `area` includes the border on the right, if there is one.
-priv fn draw_files(mut app: App, area: batatui.Rect, border: bool, mut b: batatui.Buffer) {
+priv fn draw_files(mut app: App, area: batatui.Rect, border: bool, mut frame: batatui.Frame) {
     if area.empty() { return }
+    draw_tree(mut app, area, border, mut frame.buffer)
+    if app.mode == .Filtering {
+        let typed = shorten_start(app.explorer.filter, batatui.sub(area.w, 5))
+        frame.cursor = .Some((batatui.min(area.x + 3 + batatui.width(typed), area.right() - 1), area.y))
+    }
+}
+
+priv fn draw_tree(mut app: App, area: batatui.Rect, border: bool, mut b: batatui.Buffer) {
     b.clear(area)
     b.paint(area, page_style())
-    let active = app.mode == .Files
+    let filtering = app.mode == .Filtering
+    let active = using_files(app.mode)
     let w = if border { area.w - 1 } else { area.w }
     if border {
         for y in 0..area.h { let _ = b.write(batatui.rect(area.x + w, area.y + y, 1, 1), "│", if active { marker_style() } else { divider_style() }) }
     }
     let room = batatui.sub(w, 3)
-    let _ = b.write(batatui.rect(area.x + 2, area.y, room, 1), shorten_start(home_path(app, app.explorer.root), room), muted_style())
+    let top = batatui.rect(area.x + 2, area.y, room, 1)
+    if filtering {
+        let used = b.write(top, "/", marker_style())
+        let typed = shorten_start(app.explorer.filter, batatui.sub(area.w, 5))
+        let _ = b.write(batatui.rect(top.x + used, top.y, batatui.sub(room, used), 1), typed, page_style())
+    } else { let _ = b.write(top, shorten_start(home_path(app, app.explorer.root), room), muted_style()) }
     let height = area.h - 1
     if height == 0 { return }
     if app.explorer.seen != .Some(app.explorer.choice) {
@@ -291,9 +426,11 @@ priv fn draw_files(mut app: App, area: batatui.Rect, border: bool, mut b: batatu
         let fold = if !node.folder { "  " } else if node.open { "▾ " } else { "▸ " }
         let label = "${std.text.repeat("  ", node.depth)}$fold${clean(node.name)}"
         let style = if chosen { choice_style() } else if here { here_style() } else if node.folder { heading_style(4) } else { page_style() }
-        let _ = b.write(batatui.rect(line.x + 2, line.y, room, 1), shorten(label, room), style)
+        // The end of a match says more than its start, which is the folder.
+        let shown = if filtering { shorten_start(clean(node.name), room) } else { shorten(label, room) }
+        let _ = b.write(batatui.rect(line.x + 2, line.y, room, 1), shown, style)
     }
-    if app.explorer.nodes.is_empty() { let _ = b.write(batatui.rect(area.x + 2, area.y + 1, room, 1), "No Markdown files", muted_style()) }
+    if app.explorer.nodes.is_empty() { let _ = b.write(batatui.rect(area.x + 2, area.y + 1, room, 1), if filtering { "No matches" } else { "No Markdown files" }, muted_style()) }
 }
 
 /// What the page shows before a file is open.
