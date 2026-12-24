@@ -1,4 +1,5 @@
-.blood/
+/.blood/
+/target/
 *.exe
 *.dll
 *.pdb
@@ -6,5 +7,5 @@
 *.exp
 *.o
 *.obj
+# Where `blood build` puts the program without `-o`.
 /bloodletter
-/blt

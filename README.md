@@ -42,7 +42,7 @@ You need [Blood](https://github.com/anomalyco/blood).
 ```sh
 git clone https://github.com/Vorwes/bloodletter.git
 cd bloodletter
-blood build -o blt
+blood build -o target/release/blt
 ```
 
 ## Use
@@ -166,6 +166,7 @@ When the file changes, blt shows the new version, keeps your place and says `Upd
 ```sh
 blood test src/tests/bloodletter_tests.blood
 blood check src/main.blood src/tests/bloodletter_tests.blood
+blood build --dev -o target/debug/blt    # builds faster, runs slower
 ```
 
 Name the files when you run `blood check`. On its own it also checks batatui's demo program, which
