@@ -135,7 +135,9 @@ priv fn front_matter(mut b: Builder, source: str) -> str {
 /// starts with a `name:` right away.
 priv fn starts_header(text: str) -> bool {
     let line = text.split("\n")[0].clone()
-    if line.is_empty() || !std.text.find_byte_in("#-*>+[|` \t", 0, 10, line.byte(0)).eq(10) { return text.is_empty() }
+    if line.is_empty() { return text.is_empty() }
+    // Markdown can have a colon too, but not after a name at the very start.
+    for mark in ["#", "-", "*", ">", "+", "[", "|", "`", " ", "\t"] { if line.starts_with(mark) { return false } }
     line.ends_with(":") || line.contains(": ")
 }
 
