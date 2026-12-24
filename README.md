@@ -50,7 +50,8 @@ keeps the new place, and `esc` goes back to where you were.
 | `esc` or `tab` | Go to the page. `tab` comes back |
 | `e` | Close the tree |
 
-Hidden files are left out, and `/` skips `node_modules`.
+Only folders with Markdown files somewhere inside are shown. Hidden files are left out, and `/` skips
+`node_modules`.
 
 ## Links and changes
 
