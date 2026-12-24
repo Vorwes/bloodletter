@@ -7,7 +7,8 @@ A Markdown reader for the terminal. The command is `blt`.
 - Headings, lists, tables, callouts and highlighted code, wrapped to your window
 - A file tree, a table of contents, and search
 - Links between Markdown files open inside blt, and `backspace` goes back
-- The page updates when the file changes
+- The page updates when the file changes, and `E` opens it in your editor
+- Reads from a pipe, and copies code blocks
 - Four color themes, and your coding agent can make you more
 
 It is written in [Blood](https://blood-lang.org) with [batatui](https://github.com/orhun/batatui).
