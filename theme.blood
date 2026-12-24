@@ -1,0 +1,55 @@
+namespace bloodletter
+
+priv const INK: batatui.Color = .Rgb(0x14, 0x09, 0x0e)
+priv const WINE: batatui.Color = .Rgb(0x24, 0x10, 0x18)
+priv const GARNET: batatui.Color = .Rgb(0x81, 0x13, 0x31)
+priv const SCARLET: batatui.Color = .Rgb(0xf0, 0x3a, 0x57)
+priv const CORAL: batatui.Color = .Rgb(0xff, 0x7d, 0x87)
+priv const PEACH: batatui.Color = .Rgb(0xff, 0xb4, 0x9b)
+priv const MUTED: batatui.Color = .Rgb(0xb0, 0x82, 0x8b)
+priv const CREAM: batatui.Color = .Rgb(0xf7, 0xe6, 0xdc)
+priv const GOLD: batatui.Color = .Rgb(0xf2, 0xc1, 0x66)
+priv const SAGE: batatui.Color = .Rgb(0xa9, 0xc9, 0x8f)
+priv const SKY: batatui.Color = .Rgb(0x93, 0xc5, 0xe0)
+
+pub fn page_style() -> batatui.Style { batatui.Style { fg: CREAM, bg: INK } }
+pub fn code_style() -> batatui.Style { batatui.Style { fg: CREAM, bg: WINE } }
+pub fn muted_style() -> batatui.Style { batatui.fg(MUTED) }
+pub fn marker_style() -> batatui.Style { batatui.fg(SCARLET) }
+pub fn bar_style() -> batatui.Style { batatui.Style { fg: CREAM, bg: GARNET } }
+pub fn match_style() -> batatui.Style { batatui.Style { fg: INK, bg: PEACH } }
+pub fn current_match_style() -> batatui.Style { batatui.Style { fg: INK, bg: GOLD, add: batatui.BOLD } }
+
+pub fn heading_style(level: u64) -> batatui.Style {
+    match level {
+        1 => batatui.Style { fg: CREAM, bg: GARNET, add: batatui.BOLD }
+        2 => batatui.Style { fg: SCARLET, add: batatui.BOLD }
+        3 => batatui.Style { fg: CORAL, add: batatui.BOLD }
+        _ => batatui.Style { fg: PEACH, add: batatui.BOLD }
+    }
+}
+
+pub fn piece_style(piece: Piece, base: batatui.Style) -> batatui.Style {
+    let style = base
+    if piece.bold { style.add |= batatui.BOLD }
+    if piece.italic { style.add |= batatui.ITALIC }
+    if piece.strike { style.add |= batatui.CROSSED_OUT }
+    if piece.code { style = style.patch(batatui.Style { fg: PEACH, bg: WINE }) }
+    if piece.note { style = style.patch(muted_style()) }
+    if !piece.link.is_empty() { style = style.patch(batatui.Style { fg: SKY, add: batatui.UNDERLINED }) }
+    style
+}
+
+pub fn tone_style(tone: syntax.Tone) -> batatui.Style {
+    let color = match tone {
+        .Keyword | .Operator => CORAL
+        .StringLit | .Addition => SAGE
+        .Comment => MUTED
+        .Number | .Constant => GOLD
+        .Type | .Info => PEACH
+        .Function | .Property => SKY
+        .Deletion => SCARLET
+        _ => CREAM
+    }
+    batatui.Style { fg: color, bg: WINE }
+}
