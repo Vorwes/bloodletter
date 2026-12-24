@@ -1,0 +1,106 @@
+namespace bloodletter
+
+/// The console on Windows. There the keyboard isn't a file that can be waited for, but a list of events, and
+/// key presses are only some of them.
+const WIN_INPUT: i32 = -10
+const WIN_OUTPUT: i32 = -11
+const WIN_WAIT_FAILED: u32 = 0xffff_ffff
+const WIN_MOUSE_INPUT: u32 = 0x10
+const WIN_ALT_KEY: u32 = 0x12
+const WIN_EVENTS: u64 = 64
+
+@derive(Copy)
+@repr(transparent)
+priv struct WinHandle { priv addr: u64 }
+
+@repr(C)
+priv struct WinEvents { items: [std.sys.WinInputRecord; 64] }
+
+@target(os: "windows")
+priv extern service WinConsole {
+    fn get_std_handle(id: i32) -> Option<WinHandle> = "GetStdHandle";
+    fn wait(handle: u64, ms: u32) -> u32 = "WaitForSingleObject";
+    fn count_events(handle: u64, mut count: u32) -> i32 = "GetNumberOfConsoleInputEvents";
+    fn read_events(handle: u64, mut events: WinEvents, len: u32, mut count: u32) -> i32 = "ReadConsoleInputW";
+    fn get_mode(handle: u64, mut mode: u32) -> i32 = "GetConsoleMode";
+    fn set_mode(handle: u64, mode: u32) -> i32 = "SetConsoleMode";
+    fn get_screen(handle: u64, mut info: std.sys.WinConsoleScreenBufferInfo) -> i32 = "GetConsoleScreenBufferInfo";
+}
+
+@derive(Copy)
+priv enum Waited { Ready, Nothing, Ended }
+
+/// Waits for input, but not longer than `ms`.
+priv fn wait_for_input(ms: i32) -> Waited needs { WinConsole, std.os.Libc } {
+    if std.os.target() is .Windows {
+        let result = WinConsole.wait(win_input(), ms.to_u32())
+        return if result == 0 { .Ready } else if result == WIN_WAIT_FAILED { .Ended } else { .Nothing }
+    }
+    let ready = std.os.term_poll(0, std.os.POLLIN, ms)
+    if ready == 0 || ready == -std.os.EINTR { .Nothing } else if ready < 0 { .Ended } else { .Ready }
+}
+
+/// Reads what has been typed. It can be nothing, as after letting go of a key. Returns false at the
+/// end of the input.
+priv fn read_input(mut bytes: std.bytes.Bytes) -> bool needs { WinConsole, std.sys.Stdio } fails { std.sys.IoError } {
+    if !(std.os.target() is .Windows) { return std.sys.Stdio.read_in(mut bytes)? > 0 }
+    let input = win_input()
+    let half: u16 = 0
+    loop {
+        let count: u32 = 0
+        if WinConsole.count_events(input, mut count) == 0 { return false }
+        if count == 0 { return true }
+        let events = WinEvents { items: [std.sys.WinInputRecord { event_type: 0, pad: 0, d0: 0, d1: 0, d2: 0, d3: 0 }; 64] }
+        if WinConsole.read_events(input, mut events, WIN_EVENTS.to_u32(), mut count) == 0 { return false }
+        push_typed(events.items[0..batatui.min(count.to_u64(), WIN_EVENTS)], mut half, mut bytes)
+    }
+}
+
+/// The size of the window. Blood 0.0.22 can't tell on Windows.
+priv fn window_size(fd: std.os.Fd) -> batatui.Rect needs { WinConsole, std.sys.Tty } fails { std.sys.IoError } {
+    if !(std.os.target() is .Windows) {
+        let size = std.sys.Tty.winsize(fd)?
+        return batatui.rect(0, 0, size.cols.to_u64(), size.rows.to_u64())
+    }
+    let s = std.sys.WinConsoleScreenBufferInfo {
+        size_x: 0, size_y: 0, cur_x: 0, cur_y: 0, attrs: 0
+        win_left: 0, win_top: 0, win_right: 0, win_bottom: 0, max_x: 0, max_y: 0
+    }
+    if WinConsole.get_screen(win_handle(WIN_OUTPUT), mut s) == 0 { fail std.sys.io_of(std.os.ENOTTY, "<stdout>") }
+    let cols = s.win_right.to_i64() - s.win_left.to_i64() + 1
+    let rows = s.win_bottom.to_i64() - s.win_top.to_i64() + 1
+    batatui.rect(0, 0, if cols > 0 { cols.to_u64() } else { 0 }, if rows > 0 { rows.to_u64() } else { 0 })
+}
+
+/// Gives mouse clicks to blt. Without this, old console windows use them to select text.
+priv fn take_mouse() needs { WinConsole } {
+    if !(std.os.target() is .Windows) { return }
+    let mode: u32 = 0
+    if WinConsole.get_mode(win_input(), mut mode) == 0 { return }
+    let _ = WinConsole.set_mode(win_input(), (mode & ~std.sys.WIN_ENABLE_QUICK_EDIT_MODE) | std.sys.WIN_ENABLE_EXTENDED_FLAGS | WIN_MOUSE_INPUT)
+}
+
+priv fn win_input() -> u64 needs { WinConsole } { win_handle(WIN_INPUT) }
+
+priv fn win_handle(id: i32) -> u64 needs { WinConsole } {
+    if WinConsole.get_std_handle(id) is .Some(h) { h.addr } else { 0 }
+}
+
+/// Adds the text of key presses to `bytes`. Windows sends letters outside the basic set in two halves,
+/// and `half` keeps the first one.
+priv fn push_typed(events: [std.sys.WinInputRecord], mut half: u16, mut bytes: std.bytes.Bytes) {
+    for e in events {
+        if e.event_type != std.sys.WIN_KEY_EVENT { continue }
+        let unit = (e.d2 >> 16).to_u16()
+        // Letting go of Alt enters a letter that was typed by its number. Other releases say nothing.
+        if unit == 0 || (e.d0 == 0 && (e.d1 >> 16) != WIN_ALT_KEY) { continue }
+        if std.utf16.is_high_surrogate(unit) { half = unit; continue }
+        let letter = unit.to_u32()
+        if std.utf16.is_low_surrogate(unit) {
+            if half == 0 { continue }
+            letter = std.utf16.surrogate_scalar(half, unit)
+        }
+        half = 0
+        for _ in 0..batatui.max((e.d1 & 0xffff).to_u64(), 1) { let _ = bytes.push_scalar(letter) }
+    }
+}

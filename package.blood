@@ -3,8 +3,14 @@ Package {
     version: "0.1.0"
     entry: "bloodletter.main"
     toolchain: "0.0.22"
-    // Lets `main` wire `std.os.Libc`, which batatui uses to poll the terminal. No C code of our own.
-    ffi: Ffi {}
+    // Lets `main` wire `std.os.Libc`, which batatui uses to poll the terminal. The names are Windows
+    // functions for the console. No C code of our own.
+    ffi: Ffi {
+        symbols: [
+            "GetStdHandle", "WaitForSingleObject", "GetNumberOfConsoleInputEvents", "ReadConsoleInputW"
+            "GetConsoleMode", "SetConsoleMode", "GetConsoleScreenBufferInfo"
+        ]
+    }
     deps: [
         Dep { name: "md", source: .Blood }
         Dep { name: "syntax", source: .Blood }

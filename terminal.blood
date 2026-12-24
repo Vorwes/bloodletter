@@ -10,11 +10,12 @@ const UPDATED_NS: u64 = 2_000_000_000
 
 /// Runs the reader until the user quits. This is the only place that touches the terminal and files
 /// while reading: the app handles events and draws, and asks here for the files it wants.
-pub fn run_reader(mut app: App) needs { std.sys.Fs, std.sys.Tty, std.sys.Stdio, std.sys.Clock, std.os.Libc } fails { std.sys.IoError } {
+pub fn run_reader(mut app: App) needs { std.sys.Fs, std.sys.Tty, std.sys.Stdio, std.sys.Clock, WinConsole, std.os.Libc } fails { std.sys.IoError } {
     let fd = std.os.from_raw(0)
     defer { let _ = std.os.into_raw(move fd) }
     let saved = std.sys.Tty.raw_mode(fd)?
     defer { std.sys.Tty.restore(fd, saved) ?? () }
+    take_mouse()
     std.sys.Stdio.write_out(ENTER_SCREEN)?
     defer { std.sys.Stdio.write_out(LEAVE_SCREEN) ?? () }
     let terminal = batatui.Terminal {}
@@ -26,8 +27,7 @@ pub fn run_reader(mut app: App) needs { std.sys.Fs, std.sys.Tty, std.sys.Stdio, 
     let updated = checked
     let redraw = true
     loop {
-        let size = std.sys.Tty.winsize(fd)?
-        let window = batatui.rect(0, 0, size.cols.to_u64(), size.rows.to_u64())
+        let window = window_size(fd)?
         if window != screen { screen = window; redraw = true }
         if update_files(mut app) { redraw = true }
         if update_themes(mut app) { redraw = true }
@@ -78,18 +78,20 @@ priv fn open_file(mut app: App, path: str, section: str) needs { std.sys.Fs } {
 }
 
 /// Waits for input, but not longer than `WAIT_MS`. The end of the input counts as Ctrl-D.
-priv fn read_events() -> Vec<batatui.Event> needs { std.sys.Stdio, std.os.Libc } fails { std.sys.IoError } {
-    let ready = std.os.term_poll(0, std.os.POLLIN, WAIT_MS)
-    if ready == 0 || ready == -std.os.EINTR { return [] }
-    if ready < 0 { return [.Key("\x04")] }
+priv fn read_events() -> Vec<batatui.Event> needs { std.sys.Stdio, WinConsole, std.os.Libc } fails { std.sys.IoError } {
+    match wait_for_input(WAIT_MS) {
+        .Ready => {}
+        .Nothing => { return [] }
+        .Ended => { return [.Key("\x04")] }
+    }
     let bytes = std.bytes.Bytes.new()
     loop {
-        if std.sys.Stdio.read_in(mut bytes)? == 0 { return [.Key("\x04")] }
+        if !read_input(mut bytes)? { return [.Key("\x04")] }
         // A key or a paste can arrive in parts. Text that isn't valid yet was cut inside a letter.
         let input = bytes.to_str() ?? ""
         let partial = input.is_empty() || input.ends_with("\x1b") || input.ends_with("\x1b[") || input.ends_with("\x1bO")
             || (input.contains("\x1b[200~") && !input.contains("\x1b[201~"))
-        if !partial || bytes.len() > MAX_INPUT || std.os.term_poll(0, std.os.POLLIN, 25) <= 0 { return batatui.decode_events(input) }
+        if !partial || bytes.len() > MAX_INPUT || !(wait_for_input(25) is .Ready) { return batatui.decode_events(input) }
     }
 }
 

@@ -1184,3 +1184,18 @@ test "Windows paths become paths with slashes" {
     assert folder_of_in(.Posix, "/a") == "/" && folder_of_in(.Posix, "/") == "" && folder_of_in(.Posix, "a.md") == ""
     assert is_under("C:/", "C:/Users") && !is_under("C:/", "C:/") && is_under("/", "/a") && !is_under("/a", "/ab")
 }
+
+priv fn key_event(down: u32, key: u32, repeat: u32, unit: u32) -> std.sys.WinInputRecord {
+    std.sys.WinInputRecord { event_type: std.sys.WIN_KEY_EVENT, pad: 0, d0: down, d1: repeat | (key << 16), d2: unit << 16, d3: 0 }
+}
+
+test "Windows key events become text" {
+    let half: u16 = 0
+    let bytes = std.bytes.Bytes.new()
+    let resize = std.sys.WinInputRecord { event_type: 4, pad: 0, d0: 1, d1: 1, d2: 65 << 16, d3: 0 }
+    push_typed([key_event(1, 0x4a, 2, 'j'), key_event(0, 0x4a, 1, 'j'), resize, key_event(1, 0x10, 1, 0), key_event(0, 0x12, 1, 0xe9)], mut half, mut bytes)
+    // An emoji in two halves, which can arrive separately.
+    push_typed([key_event(1, 0, 1, 0xd83d)], mut half, mut bytes)
+    push_typed([key_event(1, 0, 1, 0xde00), key_event(1, 0, 1, 0xde00), key_event(1, 0, 1, 0x1b)], mut half, mut bytes)
+    assert bytes.to_str()? == "jjé😀\x1b"
+}
