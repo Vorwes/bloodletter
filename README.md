@@ -92,7 +92,8 @@ up while you type. Move with the arrows, and press Enter or click to open the fi
 match marked. `s` again brings the list back.
 
 It finds the text as you read it, so `very important` also finds `very **important**`, or the two words on
-separate lines. Hidden files and `node_modules` are skipped.
+separate lines. Hidden files, `node_modules` and
+files over 16 MB are skipped.
 
 ## Editing
 
