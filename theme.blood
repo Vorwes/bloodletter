@@ -6,6 +6,7 @@ priv const GARNET: batatui.Color = .Rgb(0x81, 0x13, 0x31)
 priv const SCARLET: batatui.Color = .Rgb(0xf0, 0x3a, 0x57)
 priv const CORAL: batatui.Color = .Rgb(0xff, 0x7d, 0x87)
 priv const PEACH: batatui.Color = .Rgb(0xff, 0xb4, 0x9b)
+priv const SHADE: batatui.Color = .Rgb(0x4d, 0x27, 0x33)
 priv const MUTED: batatui.Color = .Rgb(0xb0, 0x82, 0x8b)
 priv const CREAM: batatui.Color = .Rgb(0xf7, 0xe6, 0xdc)
 priv const GOLD: batatui.Color = .Rgb(0xf2, 0xc1, 0x66)
@@ -16,7 +17,9 @@ pub fn page_style() -> batatui.Style { batatui.Style { fg: CREAM, bg: INK } }
 pub fn code_style() -> batatui.Style { batatui.Style { fg: CREAM, bg: WINE } }
 pub fn muted_style() -> batatui.Style { batatui.fg(MUTED) }
 pub fn marker_style() -> batatui.Style { batatui.fg(SCARLET) }
-pub fn bar_style() -> batatui.Style { batatui.Style { fg: CREAM, bg: GARNET } }
+pub fn choice_style() -> batatui.Style { batatui.Style { fg: CREAM, bg: GARNET } }
+pub fn divider_style() -> batatui.Style { batatui.fg(SHADE) }
+pub fn count_style() -> batatui.Style { batatui.fg(GOLD) }
 pub fn match_style() -> batatui.Style { batatui.Style { fg: INK, bg: PEACH } }
 pub fn current_match_style() -> batatui.Style { batatui.Style { fg: INK, bg: GOLD, add: batatui.BOLD } }
 

@@ -5,10 +5,9 @@ pub fn App.draw(mut app: App, mut frame: batatui.Frame) {
     if area.empty() { return }
     fit(mut app, area)
     frame.buffer.paint(area, page_style())
-    let body = batatui.rect(area.x, area.y, area.w, batatui.sub(area.h, 1))
-    let bar = area.row(area.h - 1)
+    let body = batatui.rect(area.x, area.y, area.w, batatui.sub(area.h, bar_rows(area.h)))
     draw_page(app, body, mut frame.buffer)
-    draw_status(app, bar, mut frame)
+    draw_status(app, area, mut frame)
     match app.mode {
         .Outline => draw_outline(mut app, body, mut frame.buffer)
         .Help => draw_help(body, mut frame.buffer)
@@ -17,7 +16,7 @@ pub fn App.draw(mut app: App, mut frame: batatui.Frame) {
 }
 
 priv fn draw_page(app: App, body: batatui.Rect, mut b: batatui.Buffer) {
-    let left = body.x + batatui.sub(body.w, app.page.width) / 2
+    let left = page_left(app, body)
     for y in 0..body.h {
         let r = app.top + y
         if r >= app.page.rows.len() { break }
@@ -55,27 +54,39 @@ priv fn draw_row(row: Row, area: batatui.Rect, mut b: batatui.Buffer) {
     }
 }
 
-priv fn draw_status(app: App, bar: batatui.Rect, mut frame: batatui.Frame) {
-    frame.buffer.paint(bar, bar_style())
+/// The file and section on the left, search and position on the right, in line with the page.
+priv fn draw_status(app: App, area: batatui.Rect, mut frame: batatui.Frame) {
+    let x = page_left(app, area)
+    let bar = batatui.rect(x, area.bottom() - 1, batatui.min(app.page.width, area.right() - x), 1)
+    if bar_rows(area.h) == 2 {
+        let line = std.text.repeat("─", bar.w)
+        let _ = frame.buffer.write(batatui.rect(bar.x, bar.y - 1, bar.w, 1), line, divider_style())
+    }
     if app.mode == .Searching {
-        let prompt = " /${app.query}"
-        let used = frame.buffer.write(bar, prompt, bar_style())
+        let used = frame.buffer.write(bar, "/", marker_style())
+        used += frame.buffer.write(batatui.rect(bar.x + used, bar.y, batatui.sub(bar.w, used), 1), app.query, page_style())
         frame.cursor = .Some((batatui.min(bar.x + used, batatui.sub(bar.right(), 1)), bar.y))
-        if !app.query.is_empty() { frame.buffer.label(bar, "${match_count(app)} ", .Right, bar_style()) }
+        if !app.query.is_empty() { frame.buffer.label(bar, match_count(app), .Right, count_style()) }
         return
     }
+    let right = batatui.Line { alignment: .Some(.Right) }
+    if !app.query.is_empty() { right.spans.push(batatui.span("${app.query}  ${match_count(app)}   ", count_style())) }
     let bottom = max_top(app)
     let percent = if bottom == 0 { 100 } else { app.top * 100 / bottom }
-    let right = " $percent%  ? help "
-    if !app.query.is_empty() { right = " \"${app.query}\" ${match_count(app)} $right" }
+    // The search takes the place of the hint, so the file name still fits in a narrow window.
+    let hint = if app.query.is_empty() { "   ? help" } else { "" }
+    right.spans.push(batatui.span("$percent%$hint", muted_style()))
     let slash = std.text.rfind(app.name, "/") ?? std.u64.MAX
-    let file: view str = if slash == std.u64.MAX { app.name[0..] } else { app.name[slash + 1..] }
-    let place = " $file"
-    if section(app) is .Some(i) { place.push(" › ${app.doc.headings[i].title}") }
-    let room = batatui.sub(bar.w, batatui.width(right))
-    let _ = frame.buffer.write(batatui.rect(bar.x, bar.y, room, 1), place, bar_style())
-    frame.buffer.label(bar, right, .Right, bar_style())
+    let file = if slash == std.u64.MAX { app.name.clone() } else { app.name[slash + 1..].clone() }
+    let left = batatui.rich([batatui.span(file, page_style())])
+    if section(app) is .Some(i) { left.spans.push(batatui.span("  ${app.doc.headings[i].title}", muted_style())) }
+    let room = batatui.sub(bar.w, right.width() + 2)
+    left.render(batatui.rect(bar.x, bar.y, room, 1), mut frame.buffer)
+    right.render(bar, mut frame.buffer)
 }
+
+/// The column where the centered page starts.
+priv fn page_left(app: App, area: batatui.Rect) -> u64 { area.x + batatui.sub(area.w, app.page.width) / 2 }
 
 priv fn match_count(app: App) -> str {
     let count = app.matches.hits.len()
@@ -101,10 +112,10 @@ priv fn draw_outline(mut app: App, body: batatui.Rect, mut b: batatui.Buffer) {
         if i >= app.doc.headings.len() { break }
         let line = inner.row(y)
         let chosen = i == app.choice
-        if chosen { b.paint(line, bar_style()) }
+        if chosen { b.paint(line, choice_style()) }
         let level = app.doc.headings[i].level
         let indent = std.text.repeat("  ", batatui.sub(level, 1))
-        let style = if chosen { bar_style() } else if level <= 2 { heading_style(4) } else { page_style() }
+        let style = if chosen { choice_style() } else if level <= 2 { heading_style(4) } else { page_style() }
         let _ = b.write(line, " $indent${app.doc.headings[i].title}", style)
     }
 }

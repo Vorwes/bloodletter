@@ -74,7 +74,7 @@ test "the status bar shows the file name and the current section" {
     let _ = screen(mut app, 60, 10)
     press(mut app, "]")
     let text = screen(mut app, 60, 10).plain()
-    assert text.contains(" notes.md › Part 2") && !text.contains("/very")
+    assert text.contains("notes.md  Part 2") && !text.contains("/very")
 }
 
 test "tables align their columns" {
@@ -132,7 +132,7 @@ test "scrolling stops at both ends" {
     assert app.top == 0
     press(mut app, "G")
     let bottom = app.top
-    assert bottom == app.page.rows.len() - 9
+    assert bottom == app.page.rows.len() - 8
     press(mut app, "jjj f")
     assert app.top == bottom
     press(mut app, "g")

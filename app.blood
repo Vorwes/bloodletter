@@ -28,13 +28,16 @@ pub fn App.new(name: str, move doc: Document) -> App {
     App { name: name.clone(), doc, page }
 }
 
+/// The status bar is a line and a row of text. Very short windows drop the line.
+priv fn bar_rows(height: u64) -> u64 { if height < 6 { 1 } else { 2 } }
+
 priv fn max_top(app: App) -> u64 { batatui.sub(app.page.rows.len(), app.height) }
 
 priv fn scroll_to(mut app: App, row: u64) { app.top = batatui.min(row, max_top(app)) }
 
 /// Wraps the page again after a resize and keeps the same paragraph at the top.
 priv fn fit(mut app: App, area: batatui.Rect) {
-    app.height = batatui.max(1, batatui.sub(area.h, 1))
+    app.height = batatui.max(1, batatui.sub(area.h, bar_rows(area.h)))
     let width = batatui.max(1, batatui.min(MAX_WIDTH, batatui.sub(area.w, 4)))
     if width != app.page.width {
         let block: u64 = 0
