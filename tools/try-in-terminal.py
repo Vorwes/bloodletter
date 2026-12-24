@@ -12,12 +12,16 @@ with open(page, "w") as f:
 with open(os.path.join(folder, "other.md"), "w") as f:
     f.write("# Second page\n")
 
-pid, terminal = pty.fork()
-if pid == 0:
-    os.environ.update(TERM="xterm-256color", XDG_CONFIG_HOME=os.path.join(folder, "config"))
-    time.sleep(0.5)  # until the window has its size
-    os.execv(blt, [blt, page])
-fcntl.ioctl(terminal, termios.TIOCSWINSZ, struct.pack("HHHH", 30, 100, 0, 0))
+
+def start(*command):
+    global pid, terminal
+    pid, terminal = pty.fork()
+    if pid == 0:
+        os.environ.update(TERM="xterm-256color", XDG_CONFIG_HOME=os.path.join(folder, "config"))
+        os.chdir(folder)
+        time.sleep(0.5)  # until the window has its size
+        os.execvp(command[0], command)
+    fcntl.ioctl(terminal, termios.TIOCSWINSZ, struct.pack("HHHH", 30, 100, 0, 0))
 
 
 def expect(what, text, limit=10):
@@ -41,6 +45,15 @@ def press(keys):
     os.write(terminal, keys.encode())
 
 
+def quit():
+    press("q"); expect("leaves the screen as it was", "\x1b[?1049l")
+    status = os.waitstatus_to_exitcode(os.waitpid(pid, 0)[1])
+    if status:
+        sys.exit(f"failed: quit with {status}")
+    print("ok: quits")
+
+
+start(blt, page)
 expect("opens a file", "First page")
 press("G"); expect("goes to the end", "The end")
 press("g"); expect("goes back up", "First page")
@@ -52,8 +65,13 @@ press("\x1b"); time.sleep(0.5)
 with open(page, "a") as f:
     f.write("\nOne more line.\n")
 expect("shows changes", "Updated")
-press("q"); expect("leaves the screen as it was", "\x1b[?1049l")
-status = os.waitstatus_to_exitcode(os.waitpid(pid, 0)[1])
-if status:
-    sys.exit(f"failed: quit with {status}")
-print("ok: quits")
+quit()
+
+start("sh", "-c", 'cat page.md | "$0"', blt)
+expect("reads from a pipe", "First page")
+press("G"); expect("still has the keyboard", "The end")
+press("g"); expect("goes back up", "First page")
+press("l"); expect("finds a link", "other.md")
+press("\r"); expect("opens the link", "Second page")
+press("\x7f"); expect("goes back to the piped text", "First page")
+quit()
