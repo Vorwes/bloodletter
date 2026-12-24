@@ -300,8 +300,3 @@ priv fn outline_key(mut app: App, key: str) -> batatui.Action {
     }
     .Redraw
 }
-
-impl batatui.Application for App {
-    fn view(mut app: Self, mut frame: batatui.Frame, _now: std.time.Timestamp) { app.draw(mut frame) }
-    fn on_event(mut app: Self, event: batatui.Event, _area: batatui.Rect) -> batatui.Action { app.handle(event) }
-}

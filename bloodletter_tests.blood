@@ -427,7 +427,7 @@ test "enter asks for the linked file and scrolls when no link is chosen" {
     let app = App.new("docs/test.md", parse("[a](a.md#keys)\n\n${long_document()}"))
     let _ = screen(mut app, 60, 10)
     press(mut app, "l")
-    assert app.handle(.Key("\r")) == .Quit
+    assert app.handle(.Key("\r")) == .Redraw
     assert app.request is .Some(r) && r.path == "docs/a.md" && r.section == "keys"
     app.request = .None
     press(mut app, "jjjj")

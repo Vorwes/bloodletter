@@ -1,0 +1,69 @@
+namespace bloodletter
+
+const ENTER_SCREEN: str = "\x1b[?25l\x1b[?1049h\x1b[?1002h\x1b[?1006h\x1b[?2004h"
+const LEAVE_SCREEN: str = "\x1b[0m\x1b[?25h\x1b[?1002l\x1b[?1006l\x1b[?2004l\x1b[?1049l"
+/// How long to wait for a key before looking at the window size again.
+const WAIT_MS: i32 = 150
+
+/// Runs the reader until the user quits. This is the only place that touches the terminal and files
+/// while reading: the app handles events and draws, and asks here for the files it wants.
+pub fn run_reader(mut app: App) needs { std.sys.Fs, std.sys.Tty, std.sys.Stdio, std.os.Libc } fails { std.sys.IoError } {
+    let fd = std.os.from_raw(0)
+    defer { let _ = std.os.into_raw(move fd) }
+    let saved = std.sys.Tty.raw_mode(fd)?
+    defer { std.sys.Tty.restore(fd, saved) ?? () }
+    std.sys.Stdio.write_out(ENTER_SCREEN)?
+    defer { std.sys.Stdio.write_out(LEAVE_SCREEN) ?? () }
+    let terminal = batatui.Terminal {}
+    let screen = batatui.rect(0, 0, 0, 0)
+    let redraw = true
+    loop {
+        let size = std.sys.Tty.winsize(fd)?
+        let window = batatui.rect(0, 0, size.cols.to_u64(), size.rows.to_u64())
+        if window != screen { screen = window; redraw = true }
+        if redraw {
+            let frame = terminal.frame(screen)
+            app.draw(mut frame)
+            std.sys.Stdio.write_out(terminal.flush(move frame))?
+            redraw = false
+        }
+        for event in read_events()? {
+            if event is .Key("\x03") || event is .Key("\x04") { return }
+            match app.handle(event) {
+                .Quit => { return }
+                .Redraw => { redraw = true }
+                .Continue => {}
+            }
+            if std.mem.replace(mut app.request, .None) is .Some(request) { open_file(mut app, request) }
+        }
+    }
+}
+
+/// Opens a linked file. If that fails, the reader stays where they are and sees why.
+priv fn open_file(mut app: App, request: Request) needs { std.sys.Fs } {
+    let bytes = std.sys.Fs.read(request.path) catch {
+        std.sys.IoError { kind, .. } => {
+            app.notice = "Can't open ${clean(request.path)}: ${kind.message()}"
+            return
+        }
+    }
+    app.open(request.path, parse(clean(bytes)), request.section)
+}
+
+/// Waits for input, but not longer than `WAIT_MS`. The end of the input counts as Ctrl-D.
+priv fn read_events() -> Vec<batatui.Event> needs { std.sys.Stdio, std.os.Libc } fails { std.sys.IoError } {
+    let ready = std.os.term_poll(0, std.os.POLLIN, WAIT_MS)
+    if ready == 0 || ready == -std.os.EINTR { return [] }
+    if ready < 0 { return [.Key("\x04")] }
+    let bytes = std.bytes.Bytes.new()
+    loop {
+        if std.sys.Stdio.read_in(mut bytes)? == 0 { return [.Key("\x04")] }
+        // A key or a paste can arrive in parts. Text that isn't valid yet was cut inside a letter.
+        let input = bytes.to_str() ?? ""
+        let partial = input.is_empty() || input.ends_with("\x1b") || input.ends_with("\x1b[") || input.ends_with("\x1bO")
+            || (input.contains("\x1b[200~") && !input.contains("\x1b[201~"))
+        if !partial || bytes.len() > MAX_INPUT || std.os.term_poll(0, std.os.POLLIN, 25) <= 0 { return batatui.decode_events(input) }
+    }
+}
+
+const MAX_INPUT: u64 = 1048576

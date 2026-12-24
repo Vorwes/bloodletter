@@ -10,7 +10,7 @@ pub struct Link { pub url: str, pub spots: Vec<Spot> }
 @derive(Eq)
 pub enum Target { Section(str), File { path: str, section: str }, Web, Other }
 
-/// A file the reader asked for. `main` opens it, because the app itself can't read files.
+/// A file the reader asked for. `run_reader` opens it, because the app itself can't read files.
 pub struct Request { pub path: str, pub section: str }
 
 /// A document that was left through a link.
@@ -147,7 +147,7 @@ priv fn link_at(app: App, x: u64, y: u64) -> Option<str> {
     .None
 }
 
-/// Goes where a link leads. For another file this ends the event loop, so `main` can open it.
+/// Goes where a link leads. Another file is only asked for here, and `run_reader` opens it.
 priv fn follow(mut app: App, url: str) -> batatui.Action {
     match target(url) {
         .Section(name) => visit_section(mut app, name)
@@ -155,9 +155,7 @@ priv fn follow(mut app: App, url: str) -> batatui.Action {
             let full = resolve(app.path, path)
             if full != app.path {
                 app.request = .Some(Request { path: full, section })
-                return .Quit
-            }
-            visit_section(mut app, section)
+            } else { visit_section(mut app, section) }
         }
         .Web => { app.notice = "Web link: $url" }
         .Other => { app.notice = "Not a Markdown file: $url" }
