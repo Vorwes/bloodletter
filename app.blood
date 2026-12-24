@@ -4,7 +4,7 @@ const MAX_WIDTH: u64 = 100
 const WHEEL_ROWS: u64 = 3
 
 @derive(Copy, Eq)
-pub enum Mode { Reading, Searching, Outline, Help }
+pub enum Mode { Reading, Searching, Contents, Outline, Help }
 
 pub struct App {
     pub name: str
@@ -19,7 +19,7 @@ pub struct App {
     pub query: str = ""
     pub matches: Matches = Matches {}
     pub current: u64 = 0
-    /// Where the reader was when the search began, to return to on Escape.
+    /// Where the reader was before searching or moving to the contents, to return to on Escape.
     pub origin: u64 = 0
     /// The heading just jumped to, until the reader scrolls. Headings near the end of a file
     /// can't reach the top row, so the position alone doesn't say which one was chosen.
@@ -78,6 +78,7 @@ priv fn fit(mut app: App, area: batatui.Rect) {
         app.origin = row_at(app.page, origin_block, origin_offset)
     }
     app.top = batatui.min(app.top, max_top(app))
+    if app.mode == .Contents && contents_width(app) == 0 { app.mode = .Reading }
 }
 
 /// The heading the reader is under: the one they jumped to, or the last one above the top row.
@@ -147,8 +148,11 @@ pub fn App.handle(mut app: App, event: batatui.Event) -> batatui.Action {
     match event {
         .Tick => .Continue
         .Mouse { button, x, y, released } => {
-            let on_contents = app.mode == .Reading && x < contents_width(app)
-            if on_contents && button == 0 && !released { click_contents(mut app, y); return .Redraw }
+            let on_contents = (app.mode == .Reading || app.mode == .Contents) && x < contents_width(app)
+            if button == 0 && !released {
+                if on_contents { click_contents(mut app, y) } else if app.mode == .Contents { app.mode = .Reading }
+                return .Redraw
+            }
             wheel(mut app, button, on_contents)
         }
         .Paste(text) => {
@@ -161,6 +165,7 @@ pub fn App.handle(mut app: App, event: batatui.Event) -> batatui.Action {
             match app.mode {
                 .Reading => reading_key(mut app, key)
                 .Searching => searching_key(mut app, key)
+                .Contents => contents_key(mut app, key)
                 .Outline => outline_key(mut app, key)
                 .Help => { app.mode = .Reading; .Redraw }
             }
@@ -202,11 +207,16 @@ priv fn reading_key(mut app: App, key: str) -> batatui.Action {
             app.origin = app.top
             app.mode = .Searching
         }
-        "o" | "\t" => {
+        "o" => {
             if app.doc.headings.is_empty() { return .Continue }
             open_outline(mut app)
         }
         "t" => toggle_contents(mut app)
+        "\t" => enter_contents(mut app)
+        "h" | "\x1b[D" => {
+            if contents_width(app) == 0 { return .Continue }
+            enter_contents(mut app)
+        }
         _ => { return .Continue }
     }
     .Redraw

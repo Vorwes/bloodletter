@@ -313,6 +313,70 @@ test "the contents draw at every window size" {
     assert app.contents
 }
 
+test "tab moves to the contents, where j and k take the page along" {
+    let app = sample_app(long_document(), 100, 12)
+    press(mut app, "t")
+    let _ = screen(mut app, 100, 12)
+    press(mut app, "\tjj")
+    assert app.mode == .Contents && app.page.rows[app.top].text == "Part 3"
+    let b = screen(mut app, 100, 12)
+    assert b.cells[b.index(3, 2)].style.bg == choice_style().bg
+    press(mut app, "k\r")
+    assert app.mode == .Reading && app.page.rows[app.top].text == "Part 2"
+    press(mut app, "j")
+    assert app.page.rows[app.top].text != "Part 2" && section(app) == .Some(1)
+    press(mut app, "\tGj")
+    assert section(app) == .Some(29)
+    press(mut app, "gk\t")
+    assert section(app) == .Some(0) && app.mode == .Reading
+}
+
+test "escape in the contents returns to where the reader was" {
+    let words = std.text.repeat("many words to wrap ", 30)
+    let app = sample_app("# Start\n\n$words\n\n${long_document()}", 100, 12)
+    press(mut app, "]]]j")
+    let block = app.page.rows[app.top].block
+    press(mut app, "\t")
+    let _ = screen(mut app, 100, 12)
+    assert app.contents && app.mode == .Contents
+    press(mut app, "jjjjj")
+    assert app.handle(.Key("\x1b")) == .Redraw
+    assert app.mode == .Reading && app.contents && app.page.rows[app.top].block == block
+}
+
+test "h and l move between the sides only when the contents are open" {
+    let app = sample_app(long_document(), 100, 12)
+    press(mut app, "h")
+    assert app.mode == .Reading && !app.contents
+    press(mut app, "th")
+    assert app.mode == .Contents
+    press(mut app, "l")
+    assert app.mode == .Reading
+}
+
+test "page keys still work from the contents" {
+    let app = sample_app(long_document(), 100, 12)
+    press(mut app, "\t ")
+    assert app.top > 0 && app.mode == .Contents
+    press(mut app, "/part 9\r")
+    assert app.mode == .Reading && app.query == "part 9"
+    press(mut app, "\tt")
+    assert app.mode == .Reading && !app.contents
+    press(mut app, "\t")
+    assert app.handle(.Key("q")) == .Quit
+}
+
+test "clicking the page or shrinking the window leaves the contents" {
+    let app = sample_app(long_document(), 100, 12)
+    press(mut app, "\t")
+    let _ = screen(mut app, 100, 12)
+    press(mut app, "\x1b[<0;60;2M")
+    assert app.mode == .Reading
+    press(mut app, "\t")
+    let _ = screen(mut app, 40, 12)
+    assert app.mode == .Reading
+}
+
 test "the outline keeps the choice visible in a long list" {
     let app = sample_app(long_document(), 60, 10)
     press(mut app, "oG")

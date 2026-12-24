@@ -84,7 +84,7 @@ priv fn draw_status(app: App, area: batatui.Rect, mut frame: batatui.Frame) {
     let bottom = max_top(app)
     let percent = if bottom == 0 { 100 } else { app.top * 100 / bottom }
     // The search takes the place of the hint, so the file name still fits in a narrow window.
-    let hint = if app.query.is_empty() { "   ? help" } else { "" }
+    let hint = if app.mode == .Contents { "   ↵ read  esc back" } else if app.query.is_empty() { "   ? help" } else { "" }
     right.spans.push(batatui.span("$percent%$hint", muted_style()))
     let slash = std.text.rfind(app.name, "/") ?? std.u64.MAX
     let file = if slash == std.u64.MAX { app.name.clone() } else { app.name[slash + 1..].clone() }
@@ -132,12 +132,12 @@ priv fn draw_outline(mut app: App, body: batatui.Rect, mut b: batatui.Buffer) {
 
 const HELP: [(str, str); 12] = [
     ("j k  ↓ ↑", "scroll a line"),
-    ("space b", "scroll a page"),
-    ("d u", "scroll half a page"),
+    ("space b d u", "scroll a page, or half a page"),
     ("g G", "go to the start or the end"),
     ("[ ]", "previous or next heading"),
     ("t", "show or hide the contents"),
-    ("o  tab", "pick a heading from a list"),
+    ("tab", "move to the contents and back"),
+    ("o", "pick a heading from a list"),
     ("/", "search"),
     ("n N", "next or previous match"),
     ("esc", "clear the search"),
