@@ -29,6 +29,9 @@ pub struct Explorer {
     /// The open file that was last shown in the tree.
     followed: str = ""
     watched: Vec<Watched> = []
+    /// Folders known to have Markdown files somewhere inside, and the ones without, which are hidden.
+    useful: Set<str> = Set.new<str>()
+    useless: Vec<Watched> = []
     /// While filtering, `nodes` holds the matches from `found`, and the tree waits in `tree`.
     pub filter: str = ""
     pub scan: bool = false
@@ -98,12 +101,72 @@ pub fn update_files(mut app: App) -> bool needs { std.sys.Fs, std.sys.Clock } {
     true
 }
 
-/// Notices files that were added or removed in the folders on screen.
+/// Notices files that were added or removed in the folders on screen, and the first Markdown file in
+/// a hidden one.
 pub fn check_files(mut app: App) needs { std.sys.Fs } {
     if !app.files || app.mode == .Filtering { return }
-    for w in app.explorer.watched {
-        if stamp_of(w.path) != w.stamp { app.explorer.stale = true; return }
+    let changed: Vec<str> = []
+    for w in app.explorer.watched { if stamp_of(w.path) != w.stamp { changed.push(w.path.clone()) } }
+    for i in 0..app.explorer.useless.len() {
+        let now = stamp_of(app.explorer.useless[i].path)
+        if now == app.explorer.useless[i].stamp { continue }
+        app.explorer.useless[i].stamp = now
+        let entries = read_folder(app.explorer.useless[i].path) catch {
+            std.sys.IoError { .. } => { continue }
+        }
+        // Only a look at the folder itself, because a build can change a large one all the time.
+        for e in entries { if !e.folder { changed.push(app.explorer.useless[i].path.clone()); break } }
     }
+    for path in changed {
+        // It may have lost its last Markdown file, and then the folders around it did too.
+        forget_folder(mut app.explorer, path)
+        app.explorer.stale = true
+    }
+}
+
+/// Makes the next reading look again whether a folder and the ones around it have Markdown files.
+priv fn forget_folder(mut x: Explorer, path: str) {
+    let _ = x.useful.remove(path)
+    let keep: Vec<Watched> = []
+    for w in std.mem.replace(mut x.useless, []) {
+        if w.path != path && !is_under(w.path, path) { keep.push(Watched { path: w.path.clone(), stamp: w.stamp }) }
+    }
+    x.useless = move keep
+    let folder = std.path.parent(path) ?? ""
+    while is_under(x.root, folder) {
+        let _ = x.useful.remove(folder)
+        folder = std.path.parent(folder) ?? ""
+    }
+}
+
+/// Whether to show a folder: only if there is a Markdown file somewhere inside.
+priv fn is_useful(mut x: Explorer, path: str, deadline: u64) -> bool needs { std.sys.Fs, std.sys.Clock } {
+    if x.useful.contains(path) { return true }
+    for w in x.useless { if w.path == path { return false } }
+    let stamp = stamp_of(path)
+    if has_markdown(path, deadline) { let _ = x.useful.insert(path.clone()); return true }
+    x.useless.push(Watched { path: path.clone(), stamp })
+    false
+}
+
+/// Looks for one Markdown file, nearest folders first. When time runs out the answer is yes, because
+/// showing a folder too many is better than hiding a file.
+priv fn has_markdown(path: str, deadline: u64) -> bool needs { std.sys.Fs, std.sys.Clock } {
+    let folders: Vec<str> = [path.clone()]
+    let at: u64 = 0
+    while at < folders.len() {
+        if std.sys.Clock.now() >= deadline { return true }
+        let folder = folders[at].clone()
+        at += 1
+        let entries = read_folder(folder) catch {
+            std.sys.IoError { .. } => { continue }
+        }
+        for e in entries {
+            if !e.folder { return true }
+            if !e.link { folders.push(std.path.join(folder, e.name)) }
+        }
+    }
+    false
 }
 
 /// Collects the Markdown files under the root, nearest first.
@@ -204,13 +267,14 @@ priv fn filter_key(mut app: App, key: str) -> batatui.Action {
     .Redraw
 }
 
-priv fn read_tree(mut app: App) needs { std.sys.Fs } {
+priv fn read_tree(mut app: App) needs { std.sys.Fs, std.sys.Clock } {
+    let deadline = std.sys.Clock.now() + SCAN_NS
     let select = std.mem.replace(mut app.explorer.select, "")
     if select.is_empty() && app.explorer.choice < app.explorer.nodes.len() { select = app.explorer.nodes[app.explorer.choice].path.clone() }
     let root = app.explorer.root.clone()
     let nodes: Vec<Node> = []
     app.explorer.watched = []
-    if !add_folder(mut app, mut nodes, root, 0) {
+    if !add_folder(mut app, mut nodes, root, 0, deadline) {
         app.explorer.root = app.explorer.loaded.clone()
         return
     }
@@ -222,7 +286,7 @@ priv fn read_tree(mut app: App) needs { std.sys.Fs } {
 }
 
 /// Adds what is in a folder, and in the unfolded folders inside it. Returns false if it can't be read.
-priv fn add_folder(mut app: App, mut nodes: Vec<Node>, path: str, depth: u64) -> bool needs { std.sys.Fs } {
+priv fn add_folder(mut app: App, mut nodes: Vec<Node>, path: str, depth: u64, deadline: u64) -> bool needs { std.sys.Fs, std.sys.Clock } {
     let stamp = stamp_of(path)
     let entries = read_folder(path) catch {
         std.sys.IoError { kind, .. } => {
@@ -233,10 +297,11 @@ priv fn add_folder(mut app: App, mut nodes: Vec<Node>, path: str, depth: u64) ->
     app.explorer.watched.push(Watched { path: path.clone(), stamp })
     for e in entries {
         let full = std.path.join(path, e.name)
+        if e.folder && !is_useful(mut app.explorer, full, deadline) { continue }
         let at = nodes.len()
         let open = e.folder && app.explorer.open.contains(full)
         nodes.push(Node { path: full.clone(), name: e.name.clone(), folder: e.folder, depth, open })
-        if open && !add_folder(mut app, mut nodes, full, depth + 1) {
+        if open && !add_folder(mut app, mut nodes, full, depth + 1, deadline) {
             nodes[at].open = false
             let _ = app.explorer.open.remove(full)
         }
@@ -279,6 +344,8 @@ priv fn toggle_files(mut app: App) {
     app.files = true
     app.contents = false
     app.mode = .Files
+    app.explorer.useful = Set.new<str>()
+    app.explorer.useless = []
     // Shows the open file again, even if its folder was folded.
     app.explorer.followed = ""
     app.explorer.stale = true

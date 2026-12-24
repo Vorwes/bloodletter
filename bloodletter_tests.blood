@@ -571,7 +571,7 @@ priv fn make_folders() needs { std.sys.Fs } fails { std.sys.IoError } {
     std.sys.Fs.make_dir_all("/w/notes/deep")?
     std.sys.Fs.make_dir_all("/w/Art")?
     std.sys.Fs.make_dir_all("/w/.git")?
-    for name in ["zeta.md", "Alpha.md", "photo.png", ".hidden.md", "beta.MARKDOWN", "notes/one.md"] {
+    for name in ["zeta.md", "Alpha.md", "photo.png", ".hidden.md", "beta.MARKDOWN", "notes/one.md", "notes/deep/two.md", "Art/cat.md"] {
         std.sys.write_text("/w/$name", "# $name")?
     }
 }
@@ -785,6 +785,48 @@ test "new files show up in unfolded folders and the choice stays" {
     }
 }
 
+test "only folders with Markdown somewhere inside are shown" {
+    provide { std.sys.MemFs, std.sys.Clock.Test } {
+        make_folders()?
+        std.sys.Fs.make_dir_all("/w/src/lib/empty")?
+        std.sys.write_text("/w/src/lib/main.c", "x")?
+        std.sys.Fs.make_dir_all("/w/far/a/b/c")?
+        std.sys.write_text("/w/far/a/b/c/found.md", "# F")?
+        std.sys.Fs.make_dir_all("/w/far/bare")?
+        let app = reader_at("/w/zeta.md", 100)
+        explore(mut app, "eg")
+        assert tree(app) == "Art far notes Alpha.md beta.MARKDOWN zeta.md "
+        explore(mut app, "jl")
+        assert tree(app) == "Art far >a notes Alpha.md beta.MARKDOWN zeta.md "
+        assert !has_markdown("/w/src", std.u64.MAX) && has_markdown("/w/src", 0)
+    }
+}
+
+test "folders appear with their first Markdown file and go with their last" {
+    provide { std.sys.MemFs, std.sys.Clock.Test } {
+        make_folders()?
+        std.sys.Fs.make_dir_all("/w/src")?
+        let app = reader_at("/w/zeta.md", 100)
+        explore(mut app, "e")
+        assert app.explorer.useless.len() == 1 && !tree(app).contains("src")
+        std.sys.write_text("/w/src/main.c", "x")?
+        app.explorer.useless[0].stamp = stamp(7)
+        check_files(mut app)
+        assert !update_files(mut app)
+        std.sys.write_text("/w/src/new.md", "# N")?
+        app.explorer.useless[0].stamp = stamp(7)
+        check_files(mut app)
+        assert update_files(mut app) && tree(app).contains("notes src Alpha.md") && chosen(app) == "zeta.md"
+        explore(mut app, "gjljl")
+        assert tree(app).contains(">deep >>two.md >one.md")
+        std.sys.Fs.remove("/w/notes/deep/two.md")?
+        std.sys.Fs.remove("/w/notes/one.md")?
+        for i in 0..app.explorer.watched.len() { app.explorer.watched[i].stamp = stamp(7) }
+        check_files(mut app)
+        assert update_files(mut app) && !tree(app).contains("notes") && !tree(app).contains("deep")
+    }
+}
+
 test "the files draw at every window size, and long lists scroll" {
     let app = App.new("/x/file 59 with a rather long name.md", parse("# T"))
     app.files = true
@@ -812,9 +854,9 @@ test "typing after / finds files in folded folders too, best matches first" {
         std.sys.write_text("/w/node_modules/x/note.md", "# X")?
         let app = reader_at("/w/zeta.md", 100)
         explore(mut app, "e/")
-        assert app.mode == .Filtering && tree(app) == "Alpha.md beta.MARKDOWN zeta.md notes/one.md notes/deep/zebra notes.md "
+        assert app.mode == .Filtering && tree(app) == "Alpha.md beta.MARKDOWN zeta.md Art/cat.md notes/one.md notes/deep/two.md notes/deep/zebra notes.md "
         explore(mut app, "NOTE")
-        assert tree(app) == "notes/deep/zebra notes.md notes/one.md "
+        assert tree(app) == "notes/deep/zebra notes.md notes/one.md notes/deep/two.md "
         assert screen(mut app, 100, 14).plain().contains("  /NOTE")
         explore(mut app, " on")
         assert tree(app) == "notes/one.md "
