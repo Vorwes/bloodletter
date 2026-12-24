@@ -12,12 +12,18 @@ with open(page, "w") as f:
 with open(os.path.join(folder, "other.md"), "w") as f:
     f.write("# Second page\n")
 
+# Stands in for an editor: takes a line from the keyboard and writes it to the file.
+editor = os.path.join(folder, "nano")
+with open(editor, "w") as f:
+    f.write('#!/bin/sh\nprintf "EDITOR %s" "$1"\nread typed\nprintf "\\n# %s\\n" "$typed" >> "$2"\n')
+os.chmod(editor, 0o755)
+
 
 def start(*command):
     global pid, terminal
     pid, terminal = pty.fork()
     if pid == 0:
-        os.environ.update(TERM="xterm-256color", XDG_CONFIG_HOME=os.path.join(folder, "config"))
+        os.environ.update(TERM="xterm-256color", VISUAL="", EDITOR=editor, XDG_CONFIG_HOME=os.path.join(folder, "config"))
         os.chdir(folder)
         time.sleep(0.5)  # until the window has its size
         os.execvp(command[0], command)
@@ -65,6 +71,14 @@ press("\x1b"); time.sleep(0.5)
 with open(page, "a") as f:
     f.write("\nOne more line.\n")
 expect("shows changes", "Updated")
+quit()
+
+start(blt, page)
+expect("opens a file again", "First page")
+press("E"); expect("opens the editor at the line", "EDITOR +1")
+press("Written there\r"); expect("comes back and shows the edit", "\x1b[?1049h")
+press("G"); expect("goes to the new end", "Written there")
+press("g"); expect("still has the keyboard", "First page")
 quit()
 
 start("sh", "-c", 'cat page.md | "$0"', blt)
