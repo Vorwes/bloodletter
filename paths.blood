@@ -25,6 +25,24 @@ priv fn path_from_in(flavor: std.path.PathFlavor, base: str, path: str) -> str {
     own_path_in(flavor, std.path.normalize_in(flavor, std.path.join_in(flavor, base, path)))
 }
 
+/// `path` without `..`, by asking the system what they mean. After a link to a folder, `..` is the folder
+/// around the real one, not around the link. Windows works it out from the text alone.
+pub fn go_through_links(path: str) -> str needs { std.sys.Fs } {
+    if std.os.target() is .Windows { return path.clone() }
+    // Everything up to the last `..`, and what comes after it.
+    let (up, rest, so_far) = ("", "", "")
+    for part in path.split("/") {
+        so_far.push(part)
+        if part == ".." { up = so_far.clone(); rest = "" } else if !up.is_empty() { rest.push("/$part") }
+        so_far.push("/")
+    }
+    if up.is_empty() { return path.clone() }
+    let folder = std.sys.Fs.resolve(up) catch {
+        std.sys.IoError { .. } => { return path.clone() }
+    }
+    "$folder$rest"
+}
+
 /// The folder a path is in, or nothing for the top one.
 pub fn folder_of(path: str) -> str { folder_of_in(std.path.host_flavor(), path) }
 

@@ -93,6 +93,6 @@ priv fn wrong_usage() -> u8 needs { std.sys.Stdio } {
 }
 
 /// The whole path from the root, so the explorer can go up and the same file always has one name.
-priv fn full_path(path: str) -> str needs { std.sys.FsSys } fails { std.sys.IoError } {
-    path_from(std.sys.cwd()?, path)
+priv fn full_path(path: str) -> str needs { std.sys.Fs, std.sys.FsSys } fails { std.sys.IoError } {
+    path_from(std.sys.cwd()?, go_through_links(path))
 }

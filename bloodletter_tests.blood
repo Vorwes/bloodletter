@@ -1374,3 +1374,14 @@ test "the tree still notices new files after a folder couldn't be opened" {
         assert tree(app).contains("newer.md")
     }
 }
+
+test "`..` after a link to a folder is the folder around the real one" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/w/real/deep/dir")?
+        std.sys.Fs.symlink("/w/real/deep/dir", "/w/lnk")?
+        if !(std.os.target() is .Windows) {
+            assert go_through_links("/w/lnk/../x.md") == "/w/real/deep/x.md" && go_through_links("/w/lnk/..") == "/w/real/deep"
+        }
+        assert go_through_links("/w/lnk/x.md") == "/w/lnk/x.md" && go_through_links("/no/../x.md") == "/no/../x.md"
+    }
+}

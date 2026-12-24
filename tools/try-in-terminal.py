@@ -81,6 +81,20 @@ press("G"); expect("goes to the new end", "Written there")
 press("g"); expect("still has the keyboard", "First page")
 quit()
 
+os.makedirs(os.path.join(folder, "real", "inside"))
+os.symlink(os.path.join("real", "inside"), os.path.join(folder, "link"))
+with open(os.path.join(folder, "real", "page.md"), "w") as f:
+    f.write("# The real one\n\ntext\n")
+start(blt, "link/../page.md")
+expect("goes through a link to a folder", "The real one")
+time.sleep(1)
+press("E"); expect("still has the same file", "EDITOR +1")
+press("Added here\r"); expect("shows the edit", "Added here")
+with open(os.path.join(folder, "real", "page.md")) as f:
+    if "Added here" not in f.read():
+        sys.exit("failed: edited another file")
+quit()
+
 start("sh", "-c", 'cat page.md | "$0"', blt)
 expect("reads from a pipe", "First page")
 press("G"); expect("still has the keyboard", "The end")
