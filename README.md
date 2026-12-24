@@ -56,20 +56,21 @@ Only folders with Markdown files somewhere inside are shown. Hidden files are le
 
 ## Themes
 
-`T` lists the themes and shows each one as you move. Enter keeps it for next time.
+Press `T` to choose a theme. The page shows each one as you move.
 
-To make your own:
+To get your own, tell your coding agent what you want:
 
-```sh
-blt --new-theme moss      # creates ~/.config/bloodletter/themes/moss.toml
-blt --check-theme moss    # finds mistakes, and text that is hard to read
+```
+Read ~/.config/bloodletter/AGENTS.md, then make me a theme: dark green, like a forest
 ```
 
-While you use a theme, blt shows changes to its file as soon as you save it.
+It makes the theme and switches to it, and an open blt changes colors in front of you. Keep talking to it
+until you like the result. To add a theme someone shared, give your agent the link. `y` in the theme list
+copies the first part of that line.
 
-[themes/AGENTS.md](themes/AGENTS.md) explains every color, for people and for coding agents. `--new-theme`
-puts a copy next to your theme, so you can start an agent in that folder and tell it what you want. It
-also works as a skill: copy it to `~/.claude/skills/blt-theme/SKILL.md`.
+blt puts the `AGENTS.md` there the first time you open it. A theme is a small file with named colors, so you
+can also make one by hand: the [same instructions](themes/AGENTS.md) explain every color and the commands
+`--new-theme`, `--check-theme` and `--use-theme`.
 
 ## Links and changes
 
