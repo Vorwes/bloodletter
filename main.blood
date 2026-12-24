@@ -1,6 +1,6 @@
 namespace bloodletter
 
-const VERSION: str = "0.1.1"
+const VERSION: str = "0.2.0"
 const USAGE: str = "Usage: blt [FILE.md | FOLDER | -]\n\nRead a Markdown file in the terminal. Press ? inside for the keys.\nWithout a file, starts in the file explorer, or reads what comes through a pipe.\nWhen the output is a pipe, prints the page as plain text.\n\n  --use-theme NAME          Switch to a color theme\n  --new-theme NAME [FROM]   Create a theme to change, as a copy of another one\n  --check-theme NAME        Find mistakes and hard to read colors in a theme\n  -h, --help                Show this help\n  -V, --version             Show the version\n"
 const PIPE_WIDTH: u64 = 80
 /// What the status bar calls text from a pipe.

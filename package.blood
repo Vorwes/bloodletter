@@ -1,6 +1,6 @@
 Package {
     name: "bloodletter"
-    version: "0.1.1"
+    version: "0.2.0"
     entry: "bloodletter.main"
     toolchain: "0.0.22"
     // Lets `main` wire `std.os.Libc`, which batatui uses to poll the terminal. The names are
