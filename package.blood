@@ -1,0 +1,13 @@
+Package {
+    name: "bloodletter"
+    version: "0.1.0"
+    entry: "bloodletter.main"
+    toolchain: "0.0.22"
+    // Lets `main` wire `std.os.Libc`, which batatui uses to poll the terminal. No C code of our own.
+    ffi: Ffi {}
+    deps: [
+        Dep { name: "md", source: .Blood }
+        Dep { name: "syntax", source: .Blood }
+        Dep { name: "batatui", source: .Git { url: "https://github.com/orhun/batatui.git", tag: "v0.1.0" }, caps: [.Stdio, .Tty, .Clock], allow_ffi: true }
+    ]
+}
