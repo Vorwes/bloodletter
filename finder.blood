@@ -1,0 +1,360 @@
+namespace bloodletter
+
+/// The text of a file, kept so that every typed letter can search it again.
+priv struct FileText {
+    path: str
+    /// The path as seen from the searched folder.
+    name: str
+    stamp: Option<Stamp>
+    lines: Vec<TextLine>
+    /// All lines, folded, each with a line break after it.
+    folded: str
+}
+
+/// A line with a match: the file and the line in it.
+@derive(Copy)
+priv struct Hit { file: u64, line: u64 }
+
+/// A row of the list: the name of a file, or one of its hits below it.
+@derive(Copy)
+priv struct FinderRow { file: u64, hit: Option<u64> }
+
+/// A place in a file, to find it again after the file was read or laid out anew.
+pub struct Place { pub query: str, pub block: u64, pub below: u64 }
+
+/// Searches the text of every Markdown file in a folder. Like the explorer, the app only changes what is
+/// wanted, and `update_finder` reads the files.
+pub struct Finder {
+    pub query: str = ""
+    root: str = ""
+    files: Vec<FileText> = []
+    /// Files from the last time. Those that didn't change don't have to be read again.
+    old: Map<str, FileText> = Map.new<str, FileText>()
+    /// Folders and files to read, and how many are done.
+    folders: Vec<str> = []
+    folders_done: u64 = 0
+    waiting: Vec<str> = []
+    waiting_done: u64 = 0
+    /// How many bytes of text are kept.
+    kept: u64 = 0
+    /// How many of `files` were searched for the query.
+    checked: u64 = 0
+    hits: Vec<Hit> = []
+    rows: Vec<FinderRow> = []
+    /// Where each hit is in `rows`.
+    hit_rows: Vec<u64> = []
+    choice: u64 = 0
+    /// The hit to choose when it's found again: its file, block and line in the block.
+    again: Option<(str, u64, u64)> = .None
+    top: u64 = 0
+    seen: Option<u64> = .None
+}
+
+/// More lines than this help nobody, and the reader can type more to narrow it down.
+const MAX_HITS: u64 = 5000
+/// Text beyond this is not kept or searched, so a huge folder can't fill the memory.
+const MAX_KEPT: u64 = 268435456
+/// The rows above the list.
+const FINDER_HEAD: u64 = 2
+
+priv fn start_finder(mut app: App) {
+    // The same folder as in the explorer, or the one around the open file.
+    let root = app.explorer.root.clone()
+    if !app.path.is_empty() && !is_under(root, app.path) { root = folder_of(app.path) }
+    app.behind = app.mode
+    app.mode = .Finding
+    app.finder.again = chosen_hit(app.finder)
+    app.finder.old = Map.new<str, FileText>()
+    let files = std.mem.replace(mut app.finder.files, [])
+    while files.try_remove(batatui.sub(files.len(), 1)) is .Some(f) {
+        let path = f.path.clone()
+        app.finder.old.insert(move path, move f)
+    }
+    app.finder.folders = [root.clone()]
+    app.finder.root = move root
+    app.finder.folders_done = 0
+    app.finder.waiting = []
+    app.finder.waiting_done = 0
+    app.finder.kept = 0
+    search_again(mut app.finder)
+}
+
+priv fn chosen_hit(x: Finder) -> Option<(str, u64, u64)> {
+    if x.choice >= x.hits.len() { return .None }
+    let hit = x.hits[x.choice]
+    .Some((x.files[hit.file].path.clone(), x.files[hit.file].lines[hit.line].block, x.files[hit.file].lines[hit.line].below))
+}
+
+priv fn search_again(mut x: Finder) {
+    x.checked = 0
+    x.hits = []
+    x.rows = []
+    x.hit_rows = []
+    x.choice = 0
+    x.top = 0
+    x.seen = .None
+}
+
+/// Whether there is more to read or to search.
+pub fn is_finding(app: App) -> bool {
+    if app.mode != .Finding || app.finder.hits.len() >= MAX_HITS { return false }
+    has_unread(app.finder) || (!app.finder.query.trim().is_empty() && app.finder.checked < app.finder.files.len())
+}
+
+priv fn has_unread(x: Finder) -> bool {
+    x.kept < MAX_KEPT && (x.waiting_done < x.waiting.len() || x.folders_done < x.folders.len())
+}
+
+/// Goes on searching for a moment. Returns whether there is something new to draw.
+pub fn update_finder(mut app: App) -> bool needs { std.sys.Fs, std.sys.Clock } {
+    if !is_finding(app) { return false }
+    let before = app.finder.hits.len()
+    let deadline = std.sys.Clock.now() + SLICE_NS
+    while is_finding(app) {
+        find_step(mut app.finder)
+        if std.sys.Clock.now() >= deadline { break }
+    }
+    app.finder.hits.len() != before || !is_finding(app)
+}
+
+/// Searches one file, or reads one, or lists a folder.
+priv fn find_step(mut x: Finder) needs { std.sys.Fs } {
+    let wanted = fold(x.query.trim())
+    if !wanted.is_empty() && x.checked < x.files.len() {
+        let file = x.checked
+        x.checked += 1
+        return add_hits(mut x, file, lines_with(x.files[file].folded, wanted, MAX_HITS - x.hits.len()))
+    }
+    if x.waiting_done < x.waiting.len() {
+        x.waiting_done += 1
+        let path = x.waiting[x.waiting_done - 1].clone()
+        if read_text(mut x, path) is .Some(text) {
+            x.kept += text.folded.len()
+            x.files.push(text)
+        }
+        return
+    }
+    if x.folders_done >= x.folders.len() { return }
+    x.folders_done += 1
+    let folder = x.folders[x.folders_done - 1].clone()
+    let entries = read_folder(folder) catch {
+        std.sys.IoError { .. } => { return }
+    }
+    for e in entries {
+        let path = std.path.join(folder, e.name)
+        if !e.folder { x.waiting.push(move path) }
+        // Links can lead in circles, and packages bring thousands of files of their own.
+        else if !e.link && e.name != "node_modules" { x.folders.push(move path) }
+    }
+}
+
+priv fn read_text(mut x: Finder, path: str) -> Option<FileText> needs { std.sys.Fs } {
+    let stamp = stamp_of(path)
+    let name = path[with_slash(x.root).len()..].clone()
+    if x.old.remove(path) is .Some(before) && before.stamp == stamp && stamp is .Some(_) { return .Some(FileText { name, ..before }) }
+    let bytes = std.sys.Fs.read(path) catch {
+        std.sys.IoError { .. } => { return .None }
+    }
+    let lines = text_lines(parse(clean(bytes)))
+    let folded = ""
+    for line in lines {
+        folded.push(fold(line.text))
+        folded.push("\n")
+    }
+    .Some(FileText { path: path.clone(), name, stamp, lines, folded })
+}
+
+/// The numbers of the lines that contain `wanted`, up to `limit` of them.
+priv fn lines_with(folded: str, wanted: str, limit: u64) -> Vec<u64> {
+    let found: Vec<u64> = []
+    let line: u64 = 0
+    let at: u64 = 0
+    while at < folded.len() && found.len() < limit {
+        let hit = folded.find_from(wanted, at) ?? folded.len()
+        if hit == folded.len() { break }
+        line += count_lines(folded[at..hit])
+        found.push(line)
+        at = (folded.find_from("\n", hit) ?? folded.len()) + 1
+        line += 1
+    }
+    found
+}
+
+priv fn add_hits(mut x: Finder, file: u64, lines: Vec<u64>) {
+    if lines.is_empty() { return }
+    x.rows.push(FinderRow { file, hit: .None })
+    for line in lines {
+        x.rows.push(FinderRow { file, hit: .Some(x.hits.len()) })
+        x.hit_rows.push(x.rows.len() - 1)
+        x.hits.push(Hit { file, line })
+        if x.again is .Some(place) && place.0 == x.files[file].path && place.1 == x.files[file].lines[line].block && place.2 == x.files[file].lines[line].below {
+            x.choice = x.hits.len() - 1
+            x.again = .None
+        }
+    }
+}
+
+priv fn finder_height(app: App) -> u64 { batatui.sub(app.height, FINDER_HEAD) }
+
+priv fn move_hit(mut app: App, to: u64) {
+    app.finder.again = .None
+    app.finder.choice = batatui.min(to, batatui.sub(app.finder.hits.len(), 1))
+    app.finder.seen = .None
+}
+
+priv fn finder_key(mut app: App, key: str) -> batatui.Action {
+    let page = batatui.max(1, batatui.sub(finder_height(app), 1))
+    let choice = app.finder.choice
+    match key {
+        "\x1b" => { app.mode = app.behind }
+        "\r" | "\n" => open_hit(mut app)
+        "\x1b[B" | "\x0e" => move_hit(mut app, choice + 1)
+        "\x1b[A" | "\x10" => move_hit(mut app, batatui.sub(choice, 1))
+        "\x1b[6~" => move_hit(mut app, choice + page)
+        "\x1b[5~" => move_hit(mut app, batatui.sub(choice, page))
+        "\x1b[H" | "\x1b[1~" => move_hit(mut app, 0)
+        "\x1b[F" | "\x1b[4~" => move_hit(mut app, app.finder.hits.len())
+        "\x15" => change_query(mut app, "")
+        "\x7f" | "\x08" => {
+            if app.finder.query.is_empty() { app.mode = app.behind; return .Redraw }
+            change_query(mut app, drop_last(app.finder.query))
+        }
+        _ => {
+            if key.is_empty() || key.byte(0) < 32 { return .Continue }
+            change_query(mut app, "${app.finder.query}$key")
+        }
+    }
+    .Redraw
+}
+
+priv fn change_query(mut app: App, query: str) {
+    app.finder.query = query.clone()
+    app.finder.again = .None
+    search_again(mut app.finder)
+}
+
+priv fn finder_mouse(mut app: App, button: u64, y: u64, released: bool) -> batatui.Action {
+    if button == 64 || button == 65 {
+        let last = batatui.sub(app.finder.rows.len(), finder_height(app))
+        app.finder.top = if button == 65 { batatui.min(last, app.finder.top + WHEEL_ROWS) } else { batatui.sub(app.finder.top, WHEEL_ROWS) }
+        return .Redraw
+    }
+    let row = app.finder.top + batatui.sub(y, FINDER_HEAD)
+    if button != 0 || released || y < FINDER_HEAD || y >= app.height || row >= app.finder.rows.len() { return .Continue }
+    if app.finder.rows[row].hit is .Some(hit) {
+        app.finder.choice = hit
+        open_hit(mut app)
+    }
+    .Redraw
+}
+
+priv fn open_hit(mut app: App) {
+    let .Some((path, block, below)) = chosen_hit(app.finder) else { return }
+    let goal = Place { query: app.finder.query.trim(), block, below }
+    if path != app.path { app.request = .Some(Request { path, section: "", place: .Some(move goal) }); return }
+    let (from, offset) = place(app.page, app.top)
+    app.history.push(Visit { file: .None, block: from, offset })
+    app.mode = .Reading
+    go_to_place(mut app, goal)
+}
+
+/// Shows a line that was found in another file, and selects its match as if it was searched for here.
+priv fn go_to_place(mut app: App, p: Place) {
+    app.picked = .None
+    app.query = p.query.clone()
+    app.matches = search(app.page, app.query)
+    app.current = 0
+    for i in 0..app.matches.hits.len() {
+        let row = app.matches.hits[i]
+        if app.page.rows[row].block == p.block && app.page.rows[row].below == p.below { return show_match(mut app, i) }
+    }
+    // The match can be split over the lines of a narrow table cell, or the file changed.
+    for r in 0..app.page.rows.len() {
+        if app.page.rows[r].block == p.block && app.page.rows[r].below >= p.below { return scroll_to(mut app, batatui.sub(r, app.height / 3)) }
+    }
+}
+
+priv fn finder_status(app: App) -> str {
+    let x = app.finder
+    let count = x.hits.len()
+    if count >= MAX_HITS { return "The first $MAX_HITS lines. Type more to narrow it down" }
+    let last = if x.rows.is_empty() { 0 } else { x.rows.len() - count }
+    let found = if x.query.trim().is_empty() { "" } else { "${if count == 1 { "1 line" } else { "$count lines" }} in ${if last == 1 { "1 file" } else { "$last files" }}" }
+    if is_finding(app) { return "Searching…  $found" }
+    if x.kept >= MAX_KEPT { "$found. The folder is too large to search all of it" } else { found }
+}
+
+priv fn draw_finder(mut app: App, body: batatui.Rect, mut frame: batatui.Frame) {
+    let line = batatui.rect(body.x + 2, body.y, batatui.sub(body.w, 4), 1)
+    let used = frame.buffer.write(line, "Search all files: ", app.theme.marker_style())
+    let room = batatui.sub(line.w, used + 1)
+    let typed = shorten_start(app.finder.query, room)
+    let _ = frame.buffer.write(batatui.rect(line.x + used, line.y, room, 1), typed, app.theme.page_style())
+    frame.cursor = .Some((batatui.min(line.x + used + batatui.width(typed), batatui.sub(body.right(), 1)), line.y))
+    let folder = home_path(app, app.finder.root)
+    if batatui.width(typed) + batatui.width(folder) + 2 <= room { frame.buffer.label(line, folder, .Right, app.theme.muted_style()) }
+    let height = finder_height(app)
+    if height == 0 { return }
+    if app.finder.rows.is_empty() {
+        let hint = if app.finder.query.trim().is_empty() { "Type to search the text of every Markdown file here" } else if is_finding(app) { "" } else { "No matches" }
+        let _ = frame.buffer.write(batatui.rect(line.x, line.y + FINDER_HEAD, line.w, 1), hint, app.theme.muted_style())
+        return
+    }
+    if app.finder.seen != .Some(app.finder.choice) {
+        let row = app.finder.hit_rows[app.finder.choice]
+        // Together with the name of the file, if that is right above.
+        let first = if row > 0 && app.finder.rows[row - 1].hit is .None && height > 1 { row - 1 } else { row }
+        if first < app.finder.top { app.finder.top = first }
+        if row >= app.finder.top + height { app.finder.top = row + 1 - height }
+        app.finder.seen = .Some(app.finder.choice)
+    }
+    app.finder.top = batatui.min(app.finder.top, batatui.sub(app.finder.rows.len(), height))
+    let wanted = fold(app.finder.query.trim())
+    for y in 0..height {
+        let r = app.finder.top + y
+        if r >= app.finder.rows.len() { break }
+        let row = app.finder.rows[r]
+        let area = batatui.rect(body.x, body.y + FINDER_HEAD + y, body.w, 1)
+        let text = batatui.rect(line.x, area.y, line.w, 1)
+        let .Some(hit) = row.hit else {
+            let _ = frame.buffer.write(text, shorten_start(clean(app.finder.files[row.file].name), text.w), app.theme.heading_style(4))
+            continue
+        }
+        let chosen = hit == app.finder.choice
+        let style = if chosen { app.theme.choice_style() } else { app.theme.page_style() }
+        if chosen { frame.buffer.paint(area, style) }
+        let (before, match_text, after) = excerpt(app.finder.files[row.file].lines[app.finder.hits[hit].line].text, wanted, batatui.sub(text.w, 2))
+        let shown = batatui.rich([
+            batatui.span(before, style), batatui.span(match_text, if chosen { app.theme.current_match_style() } else { app.theme.match_style() })
+            batatui.span(after, style),
+        ])
+        shown.render(batatui.rect(text.x + 2, text.y, batatui.sub(text.w, 2), 1), mut frame.buffer)
+    }
+}
+
+/// The part of a line around its first match that fits in `room` columns: what comes before the match, the
+/// match, and what comes after.
+priv fn excerpt(line: str, wanted: str, room: u64) -> (str, str, str) {
+    let text = line.trim()
+    let (folded, places) = fold_with_places(text)
+    let at = folded.find_from(wanted, 0) ?? folded.len()
+    if at == folded.len() { return (shorten(text, room), "", "") }
+    let (start, end) = (places[at], places[at + wanted.len()])
+    let from: u64 = 0
+    if batatui.width(text) > room {
+        // A third of the room is enough to see what it's about.
+        let used: u64 = 1
+        from = start
+        while from > 0 {
+            let next = std.text.prev_grapheme(text, from)
+            used += batatui.width(text[next..from])
+            if used > room / 3 { break }
+            from = next
+        }
+    }
+    let before = "${if from > 0 { "…" } else { "" }}${text[from..start]}"
+    let hit = text[start..end].clone()
+    let left = batatui.sub(room, batatui.width(before) + batatui.width(hit))
+    let rest = text[end..].clone()
+    (before, hit, if left == 0 { "" } else { shorten(rest, left) })
+}

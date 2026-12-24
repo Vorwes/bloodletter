@@ -11,7 +11,7 @@ pub struct Link { pub url: str, pub spots: Vec<Spot> }
 pub enum Target { Section(str), File { path: str, section: str }, Web, Other }
 
 /// A file the reader asked for. `run_reader` opens it, because the app itself can't read files.
-pub struct Request { pub path: str, pub section: str }
+pub struct Request { pub path: str, pub section: str, pub place: Option<Place> = .None }
 
 /// A document that was left through a link.
 pub struct Opened { pub path: str, pub doc: Document, pub stamp: Option<Stamp> }

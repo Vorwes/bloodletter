@@ -4,7 +4,7 @@ const MAX_WIDTH: u64 = 100
 const WHEEL_ROWS: u64 = 3
 
 @derive(Copy, Eq)
-pub enum Mode { Reading, Searching, Contents, Outline, Files, Filtering, Themes, Help }
+pub enum Mode { Reading, Searching, Contents, Outline, Files, Filtering, Finding, Themes, Help }
 
 pub struct App {
     /// The file as given, and the same without characters that could harm the terminal.
@@ -65,9 +65,11 @@ pub struct App {
     /// Whether the file explorer is open. It takes the place of the contents.
     pub files: bool = false
     pub explorer: Explorer = Explorer {}
+    /// The search through all files.
+    pub finder: Finder = Finder {}
     /// The home folder, to show paths in it as `~`.
     pub home: str = ""
-    /// What to return to when the help or the theme picker closes.
+    /// What to return to when the help, the theme picker or the search through all files closes.
     pub behind: Mode = .Reading
     /// A message in the status bar, until the next key.
     pub notice: str = ""
@@ -197,6 +199,7 @@ pub fn App.handle(mut app: App, event: batatui.Event) -> batatui.Action {
     match event {
         .Tick => .Continue
         .Mouse { button, x, y, released } => {
+            if app.mode == .Finding { return finder_mouse(mut app, button, y, released) }
             let on_side = (app.mode == .Reading || app.mode == .Contents || using_files(app.mode)) && (files_whole(app) || x < side_width(app))
             if button == 0 && !released {
                 app.notice = ""
@@ -216,6 +219,7 @@ pub fn App.handle(mut app: App, event: batatui.Event) -> batatui.Action {
         .Paste(text) => {
             let line = clean(text).replace("\n", " ").replace("\t", " ")
             if app.mode == .Filtering { return filter_key(mut app, line) }
+            if app.mode == .Finding { return finder_key(mut app, line) }
             if app.mode != .Searching { return .Continue }
             app.query.push(line)
             refresh_search(mut app)
@@ -231,6 +235,7 @@ pub fn App.handle(mut app: App, event: batatui.Event) -> batatui.Action {
                 .Outline => outline_key(mut app, key)
                 .Files => files_key(mut app, key)
                 .Filtering => filter_key(mut app, key)
+                .Finding => finder_key(mut app, key)
                 .Themes => themes_key(mut app, key)
                 .Help => { app.mode = app.behind; .Redraw }
             }
@@ -283,6 +288,7 @@ priv fn reading_key(mut app: App, key: str) -> batatui.Action {
         "?" => show_help(mut app)
         "e" => toggle_files(mut app)
         "E" => edit_page(mut app)
+        "s" => start_finder(mut app)
         "y" => copy_code(mut app)
         "T" => show_themes(mut app)
         "/" => {

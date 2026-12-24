@@ -6,6 +6,10 @@ pub fn App.draw(mut app: App, mut frame: batatui.Frame) {
     fit(mut app, area)
     frame.buffer.paint(area, app.theme.page_style())
     let body = batatui.rect(area.x, area.y, area.w, batatui.sub(area.h, bar_rows(area.h)))
+    if app.mode == .Finding {
+        draw_finder(mut app, body, mut frame)
+        return draw_status(app, area, mut frame)
+    }
     let side = side_width(app)
     if app.path.is_empty() { draw_welcome(app.theme, beside(body, side), mut frame.buffer) } else { draw_page(app, beside(body, side), mut frame.buffer) }
     draw_status(app, beside(area, side), mut frame)
@@ -80,6 +84,12 @@ priv fn draw_status(app: App, area: batatui.Rect, mut frame: batatui.Frame) {
     if bar_rows(area.h) == 2 {
         draw_divider(app.theme, bar.y - 1, mut frame.buffer)
         if area.x > frame.buffer.area.x { let _ = frame.buffer.write(batatui.rect(area.x - 1, bar.y - 1, 1, 1), "┴", app.theme.divider_style()) }
+    }
+    if app.mode == .Finding {
+        let whole = batatui.rect(area.x + 2, bar.y, batatui.sub(area.w, 4), 1)
+        let hint = batatui.Line { alignment: .Some(.Right), spans: [batatui.span("↵ open  esc back", app.theme.muted_style())] }
+        let note = if app.notice.is_empty() { finder_status(app) } else { app.notice.clone() }
+        return draw_bar(whole, batatui.rich([batatui.span(note, app.theme.count_style())]), hint, mut frame.buffer)
     }
     if app.mode == .Searching {
         let used = frame.buffer.write(bar, "/", app.theme.marker_style())
@@ -162,7 +172,7 @@ priv fn draw_outline(mut app: App, body: batatui.Rect, mut b: batatui.Buffer) {
     }
 }
 
-const HELP: [(str, str); 19] = [
+const HELP: [(str, str); 20] = [
     ("j k  ↓ ↑", "scroll a line"),
     ("space b d u", "scroll a page, or half a page"),
     ("g G", "go to the start or the end"),
@@ -177,6 +187,7 @@ const HELP: [(str, str); 19] = [
     ("backspace", "go back"),
     ("/", "search, or filter the files"),
     ("n N", "next or previous match"),
+    ("s", "search the text of all files"),
     ("esc", "clear the search"),
     ("y", "copy the code on screen"),
     ("T", "choose a theme, or make one"),

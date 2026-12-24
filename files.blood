@@ -101,6 +101,7 @@ pub fn kind_of(path: str) -> std.sys.FileKind needs { std.sys.Fs } {
 /// there is something new to draw.
 pub fn update_files(mut app: App) -> bool needs { std.sys.Fs, std.sys.Clock } {
     if !app.files { return false }
+    if app.mode == .Finding { return false }
     if app.mode == .Filtering {
         if !is_searching(app) { return false }
         let first = app.explorer.finding_at == 0
@@ -545,6 +546,7 @@ priv fn files_key(mut app: App, key: str) -> batatui.Action {
         "-" => go_up(mut app)
         "/" => start_filter(mut app)
         "E" => edit_choice(mut app)
+        "s" => start_finder(mut app)
         "?" => show_help(mut app)
         "t" => toggle_contents(mut app)
         "T" => show_themes(mut app)

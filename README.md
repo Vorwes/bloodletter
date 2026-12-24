@@ -5,7 +5,7 @@ A Markdown reader for the terminal. The command is `blt`.
 ![blt showing a Markdown file, with the file tree on the left](docs/blt.png)
 
 - Headings, lists, tables, callouts and highlighted code, wrapped to your window
-- A file tree, a table of contents, and search
+- A file tree, a table of contents, and search through one file or all of them
 - Links between Markdown files open inside blt, and `backspace` goes back
 - The page updates when the file changes, and `E` opens it in your editor
 - Reads from a pipe, and copies code blocks
@@ -75,6 +75,7 @@ Press `?` for the keys and `q` to quit. When the output is a pipe, blt prints th
 | `e` | Show or hide the files |
 | `E` | Edit the file in your editor |
 | `/` then `n` `N` | Search, then next or previous match |
+| `s` | Search the text of all files |
 | `esc` | Clear the search |
 | `y` | Copy the first code block on screen. Press it again for the next one |
 | `T` | Choose a color theme |
@@ -83,6 +84,15 @@ Press `?` for the keys and `q` to quit. When the output is a pipe, blt prints th
 
 In the table of contents, `j` and `k` move through the headings and the page follows. Enter or `tab`
 keeps the new place, and `esc` goes back to where you were.
+
+## Searching all files
+
+`s` searches the text of every Markdown file in the folder you're in and the ones inside it. Results show
+up while you type. Move with the arrows, and press Enter or click to open the file at that line, with every
+match marked. `s` again brings the list back.
+
+It finds the text as you read it, so `very important` also finds `very **important**`, or the two words on
+separate lines. Hidden files and `node_modules` are skipped.
 
 ## Editing
 

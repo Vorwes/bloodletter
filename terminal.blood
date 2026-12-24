@@ -39,13 +39,14 @@ pub fn run_reader(mut app: App) -> u8 needs { std.sys.Signals, std.sys.Fs, std.s
         if window != screen { screen = window; redraw = true }
         if update_files(mut app) { redraw = true }
         if update_themes(mut app) { redraw = true }
+        if update_finder(mut app) { redraw = true }
         if redraw {
             let frame = terminal.frame(screen)
             app.draw(mut frame)
             std.sys.Stdio.write_out(terminal.flush(move frame))?
             redraw = false
         }
-        for event in read_events(mut input, if is_searching(app) { SHORT_WAIT_MS } else { WAIT_MS })? {
+        for event in read_events(mut input, if is_finding(app) || (app.mode != .Finding && is_searching(app)) { SHORT_WAIT_MS } else { WAIT_MS })? {
             if event is .Key("\x03") || event is .Key("\x04") { return 0 }
             match app.handle(event) {
                 .Quit => { return 0 }
@@ -53,7 +54,7 @@ pub fn run_reader(mut app: App) -> u8 needs { std.sys.Signals, std.sys.Fs, std.s
                 .Continue => {}
             }
             if std.mem.replace(mut app.copy, .None) is .Some(text) { std.sys.Stdio.write_out(clipboard_code(text))? }
-            if std.mem.replace(mut app.request, .None) is .Some(r) { open_file(mut app, r.path, r.section) }
+            if std.mem.replace(mut app.request, .None) is .Some(r) { answer(mut app, r) }
             if std.mem.replace(mut app.edit, .None) is .Some(edit) {
                 std.sys.Stdio.write_out(LEAVE_SCREEN)?
                 std.sys.Tty.restore(fd, saved)?
@@ -91,6 +92,12 @@ pub fn run_reader(mut app: App) -> u8 needs { std.sys.Signals, std.sys.Fs, std.s
 
 /// The usual exit code of a program that was ended by a signal.
 priv fn ended_by(s: std.sys.Signal) -> u8 { 128 + s.number().to_u8() }
+
+/// Opens the file the reader asked for, at the place they chose.
+priv fn answer(mut app: App, r: Request) needs { std.sys.Fs } {
+    open_file(mut app, r.path, r.section)
+    if r.place is .Some(p) && app.path == r.path { go_to_place(mut app, p) }
+}
 
 /// Opens a file from a link or the explorer. If that fails, the reader stays where they are and sees why.
 priv fn open_file(mut app: App, path: str, section: str) needs { std.sys.Fs } {
