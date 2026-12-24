@@ -33,6 +33,9 @@ priv fn draw_page(app: App, body: batatui.Rect, mut b: batatui.Buffer) {
         if r >= app.page.rows.len() { break }
         let line = batatui.rect(left, body.y + y, app.page.width, 1).intersection(body)
         draw_row(app.theme, app.page.rows[r], line, mut b)
+        if app.page.rows[r].panel is .Some(edge) && app.copied == .Some(app.page.rows[r].block) && edge < line.w {
+            let _ = b.write(batatui.rect(line.x + edge, line.y, 1, 1), "▌", app.theme.code_style().patch(app.theme.marker_style()))
+        }
     }
     for m in app.matches.spans {
         if m.row < app.top || m.row >= app.top + body.h { continue }
@@ -159,7 +162,7 @@ priv fn draw_outline(mut app: App, body: batatui.Rect, mut b: batatui.Buffer) {
     }
 }
 
-const HELP: [(str, str); 18] = [
+const HELP: [(str, str); 19] = [
     ("j k  ↓ ↑", "scroll a line"),
     ("space b d u", "scroll a page, or half a page"),
     ("g G", "go to the start or the end"),
@@ -175,6 +178,7 @@ const HELP: [(str, str); 18] = [
     ("/", "search, or filter the files"),
     ("n N", "next or previous match"),
     ("esc", "clear the search"),
+    ("y", "copy the code on screen"),
     ("T", "choose a theme, or make one"),
     ("mouse", "scroll, or click links and contents"),
     ("q", "quit"),

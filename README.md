@@ -75,6 +75,7 @@ Press `?` for the keys and `q` to quit. When the output is a pipe, blt prints th
 | `E` | Edit the file in your editor |
 | `/` then `n` `N` | Search, then next or previous match |
 | `esc` | Clear the search |
+| `y` | Copy the first code block on screen. Press it again for the next one |
 | `T` | Choose a color theme |
 | `?` | Help |
 | `q` | Quit |
@@ -144,6 +145,8 @@ When the file changes, blt shows the new version, keeps your place and says `Upd
 - Images show as their description. Footnotes and math show as plain text.
 - Web links open with your terminal's own link support, if it has any. Links to other kinds of local
   files don't open.
+- Copying needs a terminal that lets programs use the clipboard. Most do, but macOS Terminal doesn't.
+  tmux needs `set -g set-clipboard on`.
 - Text from a pipe shows once all of it has arrived.
 
 ## Development

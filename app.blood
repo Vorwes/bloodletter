@@ -28,6 +28,8 @@ pub struct App {
     pub save_theme: bool = false
     /// Text for the clipboard, which `run_reader` hands to the terminal.
     pub copy: Option<str> = .None
+    /// The code block that was just copied, until the next key.
+    pub copied: Option<u64> = .None
     /// The folder for blt's settings.
     pub config: str = ""
     /// Whether the instructions for agents are in that folder.
@@ -198,6 +200,7 @@ pub fn App.handle(mut app: App, event: batatui.Event) -> batatui.Action {
             let on_side = (app.mode == .Reading || app.mode == .Contents || using_files(app.mode)) && (files_whole(app) || x < side_width(app))
             if button == 0 && !released {
                 app.notice = ""
+                app.copied = .None
                 if on_side {
                     if app.files { click_files(mut app, y) } else { click_contents(mut app, y) }
                     return .Redraw
@@ -220,6 +223,7 @@ pub fn App.handle(mut app: App, event: batatui.Event) -> batatui.Action {
         }
         .Key(key) => {
             app.notice = ""
+            if key != "y" { app.copied = .None }
             match app.mode {
                 .Reading => reading_key(mut app, key)
                 .Searching => searching_key(mut app, key)
@@ -279,6 +283,7 @@ priv fn reading_key(mut app: App, key: str) -> batatui.Action {
         "?" => show_help(mut app)
         "e" => toggle_files(mut app)
         "E" => edit_page(mut app)
+        "y" => copy_code(mut app)
         "T" => show_themes(mut app)
         "/" => {
             clear_search(mut app)
@@ -299,6 +304,36 @@ priv fn reading_key(mut app: App, key: str) -> batatui.Action {
     }
     .Redraw
 }
+
+/// Copies the first code block on screen, and the one after it if this is pressed again.
+priv fn copy_code(mut app: App) {
+    let blocks: Vec<u64> = []
+    let first: u64 = 0
+    for r in app.top..batatui.min(app.top + app.height, app.page.rows.len()) {
+        let i = app.page.rows[r].block
+        if app.page.rows[r].panel is .None || (blocks.len() > 0 && blocks[blocks.len() - 1] == i) { continue }
+        // Copying nothing would empty the clipboard.
+        if code_in(app.doc.blocks[i]).trim().is_empty() { continue }
+        // A block that starts on screen goes before the end of one that doesn't.
+        if blocks.len() == 1 && app.page.starts[blocks[0]] < app.top { first = 1 }
+        blocks.push(i)
+    }
+    if blocks.is_empty() {
+        app.copied = .None
+        app.notice = "No code on screen to copy"
+        return
+    }
+    if app.copied is .Some(last) { for k in 0..blocks.len() { if blocks[k] == last { first = (k + 1) % blocks.len() } } }
+    // Without the last line break, so that pasting a command into a shell doesn't run it.
+    let code = code_in(app.doc.blocks[blocks[first]])
+    while code.ends_with("\n") { code = code[0..code.len() - 1].clone() }
+    let lines = count_lines(code) + 1
+    app.notice = "Copied ${if lines == 1 { "1 line" } else { "$lines lines" }}${if blocks.len() > 1 { ". Press y again for the next code" } else { "" }}"
+    app.copied = .Some(blocks[first])
+    app.copy = .Some(move code)
+}
+
+priv fn code_in(block: Block) -> str { if block.kind is .Code { source, .. } { source.clone() } else { "" } }
 
 priv fn edit_page(mut app: App) {
     if last_part(app.path) == PIPE_NAME { app.notice = "This came through a pipe, so there is no file to edit"; return }

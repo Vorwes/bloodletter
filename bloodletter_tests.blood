@@ -1528,3 +1528,37 @@ test "the file filter goes on until it has seen every folder, and the choice sta
         assert app.mode == .Files && !is_searching(app)
     }
 }
+
+test "y copies the code on screen, one block after the other" {
+    let many = ""
+    for i in 1..=30u64 { many.push("m$i\n") }
+    let app = sample_app("# T\n\n```sh\nmake\n```\n\n- a\n\n  ```\n  x\n    y\n\n  ```\n\n```\n\n```\n\ntext\n\n```\n$many```\n\n${long_document()}", 60, 22)
+    press(mut app, "y")
+    assert app.copy == .Some("make") && app.notice.starts_with("Copied 1 line. Press y")
+    assert screen(mut app, 60, 22).plain().contains("▌make")
+    app.copy = .None
+    press(mut app, "y")
+    assert app.copy == .Some("x\n  y") && app.notice.starts_with("Copied 2 lines") && !screen(mut app, 60, 22).plain().contains("▌make")
+    // The empty block doesn't count, and after the last one comes the first again.
+    press(mut app, "y")
+    assert app.copy is .Some(c) && c.starts_with("m1\nm2") && c.ends_with("\nm30")
+    press(mut app, "y")
+    assert app.copy == .Some("make")
+    press(mut app, "j")
+    assert app.copied is .None && !screen(mut app, 60, 22).plain().contains("▌")
+    // In the middle of a long block that is the one, and without code nothing happens.
+    app.copy = .None
+    press(mut app, "ddy")
+    assert app.copy is .Some(c) && c.starts_with("m1\n") && app.notice == "Copied 30 lines"
+    app.copy = .None
+    press(mut app, "Gy")
+    assert app.copy is .None && app.notice == "No code on screen to copy" && app.copied is .None
+}
+
+test "y prefers a block that starts on screen over the end of another" {
+    let app = sample_app("```\n\t1\n2\n3\n4\n5\n6\n```\n\ntext\n\n```\nnext\n```\n\n${long_document()}", 60, 14)
+    press(mut app, "jjjy")
+    assert app.copy == .Some("next")
+    press(mut app, "y")
+    assert app.copy == .Some("\t1\n2\n3\n4\n5\n6")
+}

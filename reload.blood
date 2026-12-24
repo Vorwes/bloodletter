@@ -96,6 +96,7 @@ pub fn App.reload(mut app: App, move doc: Document) -> bool {
     app.matches = search(app.page, app.query)
     app.current = batatui.min(app.current, batatui.sub(app.matches.hits.len(), 1))
     app.picked = .None
+    app.copied = .None
     app.contents_seen = .None
     app.choice = batatui.min(app.choice, batatui.sub(app.doc.headings.len(), 1))
     if app.mode == .Outline && app.doc.headings.is_empty() { app.mode = .Reading }
