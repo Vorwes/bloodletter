@@ -15,6 +15,9 @@ theme              the name of the theme in use
 themes/NAME.toml   the person's own themes
 ```
 
+These come with blt: `blood` (dark red, the default), `bone` (light, warm paper), `bruise` (dark violet and
+pink) and `iron` (dark gray with rust).
+
 You do all the work here. The person says what they want, and you make it, check it and switch to it. If blt
 is open, it changes colors by itself, so they see the result right away.
 
@@ -23,11 +26,14 @@ is open, it changes colors by itself, so they see the result right away.
 1. If they haven't said what they want, ask in one short question. A mood is enough: "a forest at night".
 2. `blt --new-theme NAME` creates `themes/NAME.toml` as a copy of the theme in use, and prints the path.
    `blt --new-theme NAME bone` copies `bone` instead, which is the better start for a light theme. Names
-   can have letters, digits, `-` and `_`.
-3. Change the colors in that file. The tables below say what each one is for.
+   can have letters, digits, `-` and `_`. If the person already has a theme with that name, the command
+   stops and changes nothing, so choose another name. Don't use the name of one that comes with blt: yours
+   would hide it.
+3. Change the colors in that file. The table below says what each one is for. The copy sets every color, so
+   go through all of them, or the old theme shows through. Change the first comment to describe the new one.
 4. `blt --check-theme NAME`. Fix every error and warning, and run it again until it says the theme is fine.
 5. `blt --use-theme NAME` switches to it.
-6. Tell them it's on, and that pressing `T` in blt goes back to another theme. You can't see the screen, so
+6. Tell them it's on, and that `T` in blt opens the list of themes if they want another one. You can't see the screen, so
    ask what they would change.
 
 ## Change the theme in use
@@ -96,6 +102,10 @@ accent = "#8fc77a"
 | `removed` | Removed lines in a diff | `accent` |
 
 ## Making it look good
+
+`--check-theme` finds mistakes in the file and text that is too close to the color behind it. Normal text,
+code, the largest heading, chosen rows and search matches need a contrast of 4.5, everything else 3.0. It
+can't judge the rest, so that is up to you:
 
 - Choose `background` and `text` first, then one `accent`. Take the rest from a small family of colors.
   Five or six different hues are plenty.
