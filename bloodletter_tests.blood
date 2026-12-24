@@ -1593,3 +1593,19 @@ test "the rows on screen stay in place when better matches are found above them"
         if i == 3 { assert app.explorer.top == 0 }
     }
 }
+
+test "the text of a document is what the page shows, at the same places" {
+    let source = "# Big *title*\n\nA **bold** move\nover two lines with [a link](x.md) and `code`.\n\n- one\n- two\n\n```sh\n\tmake\n\nmake install\n```\n\n---\n\n| a | *b* |\n|---|---|\n| c | d **e** |\n| f | g |\n"
+    let doc = parse(source)
+    let page = layout(doc, 200, Theme {})
+    let lines = text_lines(doc)
+    let all = ""
+    for l in lines {
+        all.push("${l.text.trim()}|")
+        let there = false
+        for row in page.rows { if row.block == l.block && row.below == l.below && row.text.trim() == l.text.trim() { there = true } }
+        assert there || doc.blocks[l.block].kind is .Table { .. }
+    }
+    assert all == "Big title|A bold move over two lines with a link and code.|one|two|make|make install|a │ b|c │ d e|f │ g|"
+    assert lines[5].below == 2 && lines[8].below == 3
+}

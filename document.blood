@@ -298,3 +298,38 @@ pub fn plain_text(pieces: Vec<Piece>) -> str {
     for p in pieces { out.push(p.text) }
     out.replace("\n", " ")
 }
+
+/// One line of text as the page shows it before wrapping. A paragraph is one line, and code and tables
+/// have one for each row. `below` counts the lines of the file from the start of the block, as in `Row`.
+pub struct TextLine { pub block: u64, pub below: u64, pub text: str }
+
+/// All text of a document, to search it without laying it out.
+priv fn text_lines(doc: Document) -> Vec<TextLine> {
+    let lines: Vec<TextLine> = []
+    for block in 0..doc.blocks.len() {
+        match doc.blocks[block].kind {
+            .Rule => {}
+            .Paragraph | .Heading { .. } => { add_line(mut lines, TextLine { block, below: 0, text: plain_text(doc.blocks[block].pieces) }) }
+            .Code { source, .. } => {
+                let below: u64 = 0
+                for line in source.split("\n") {
+                    add_line(mut lines, TextLine { block, below, text: expand_tabs(line) })
+                    below += 1
+                }
+            }
+            .Table { rows } => {
+                for r in 0..rows.len() {
+                    let text = ""
+                    for c in 0..rows[r].len() {
+                        if c > 0 { text.push(COLUMN_GAP) }
+                        text.push(plain_text(rows[r][c].pieces))
+                    }
+                    add_line(mut lines, TextLine { block, below: if r == 0 { 0 } else { r + 1 }, text })
+                }
+            }
+        }
+    }
+    lines
+}
+
+priv fn add_line(mut lines: Vec<TextLine>, move line: TextLine) { if !line.text.trim().is_empty() { lines.push(line) } }
