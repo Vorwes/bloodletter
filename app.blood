@@ -111,6 +111,7 @@ priv fn fit(mut app: App, area: batatui.Rect) {
     if height != app.height {
         app.contents_seen = .None
         app.explorer.seen = .None
+        app.finder.seen = .None
     }
     app.height = height
     app.width = area.w

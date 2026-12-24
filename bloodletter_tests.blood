@@ -1738,3 +1738,16 @@ test "long lines are cut around the match" {
     assert all == "short " && match_text == "line" && rest.is_empty()
     assert lines_with("a b\nb\n\nab b\n", "b", 9) == [0, 1, 3] && lines_with("b\nb\nb\n", "b", 2) == [0, 1] && lines_with("a\n", "b", 9).is_empty()
 }
+
+test "a smaller window still shows the chosen line of the search through all files" {
+    provide { std.sys.MemFs, std.sys.Clock.Test } {
+        make_notes()?
+        let app = reader_at("/w/Alpha.md", 100)
+        let _ = screen(mut app, 100, 30)
+        explore(mut app, "sa\x1b[F")
+        let row = app.finder.hit_rows[app.finder.choice]
+        assert row > 8
+        let _ = screen(mut app, 100, 10)
+        assert row >= app.finder.top && row < app.finder.top + finder_height(app)
+    }
+}
