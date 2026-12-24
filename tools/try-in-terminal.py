@@ -1,0 +1,59 @@
+"""Uses blt in a real terminal, to check a build: python3 tools/try-in-terminal.py path/to/blt
+
+For Linux and macOS. The settings go in a temporary folder.
+"""
+import fcntl, os, pty, re, select, struct, sys, tempfile, termios, time
+
+blt = os.path.abspath(sys.argv[1])
+folder = tempfile.mkdtemp()
+page = os.path.join(folder, "page.md")
+with open(page, "w") as f:
+    f.write("# First page\n\nGo to [the other](other.md).\n" + "\nSome text.\n" * 60 + "\n## The end\n")
+with open(os.path.join(folder, "other.md"), "w") as f:
+    f.write("# Second page\n")
+
+pid, terminal = pty.fork()
+if pid == 0:
+    os.environ.update(TERM="xterm-256color", XDG_CONFIG_HOME=os.path.join(folder, "config"))
+    time.sleep(0.5)  # until the window has its size
+    os.execv(blt, [blt, page])
+fcntl.ioctl(terminal, termios.TIOCSWINSZ, struct.pack("HHHH", 30, 100, 0, 0))
+
+
+def expect(what, text, limit=10):
+    """Waits until `text` has been drawn since the last key."""
+    seen, end = b"", time.time() + limit
+    while time.time() < end:
+        if select.select([terminal], [], [], 0.1)[0]:
+            try:
+                seen += os.read(terminal, 65536)
+            except OSError:
+                break
+        # Only what changed is drawn, so the cursor can jump between words.
+        plain = re.sub(rb"\x1b\[[0-9;?]*[A-Za-z]", b" ", seen).decode("utf8", "replace")
+        if text in " ".join(plain.split()) or text.encode() in seen:
+            print("ok:", what)
+            return
+    sys.exit(f"failed: {what}: no {text!r} in {seen[-2000:]!r}")
+
+
+def press(keys):
+    os.write(terminal, keys.encode())
+
+
+expect("opens a file", "First page")
+press("G"); expect("goes to the end", "The end")
+press("g"); expect("goes back up", "First page")
+press("l"); expect("finds a link", "other.md")
+press("\r"); expect("opens the link", "Second page")
+press("\x7f"); expect("goes back", "First page")
+press("T"); expect("lists the themes", "bruise")
+press("\x1b"); time.sleep(0.5)
+with open(page, "a") as f:
+    f.write("\nOne more line.\n")
+expect("shows changes", "Updated")
+press("q"); expect("leaves the screen as it was", "\x1b[?1049l")
+status = os.waitstatus_to_exitcode(os.waitpid(pid, 0)[1])
+if status:
+    sys.exit(f"failed: quit with {status}")
+print("ok: quits")
