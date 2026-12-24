@@ -1457,3 +1457,28 @@ test "the end of a paste that is too long is dropped, not typed" {
     let events = arriving(mut input, ["q\x1b[201~"])
     assert events.starts_with("paste ") && !events.contains("key") && !input.is_waiting()
 }
+
+test "a stray byte doesn't take the keys after it" {
+    let input = Input.new()
+    assert listed(input.add([0xe9])).is_empty() && listed(input.add(['q'])).ends_with("key q ") && !input.is_waiting()
+    assert listed(input.add([0xe9, 3])).ends_with("key \x03 ") && listed(input.add([0x80, 'q'])).ends_with("key q ")
+}
+
+test "a paste without an end can't lock the keyboard" {
+    let input = Input.new()
+    assert arriving(mut input, ["\x1b[200~abc", "q"]).is_empty() && arriving(mut input, ["\x03"]) == "key \x03 " && !input.is_waiting()
+    // Keys pressed now and then don't start the wait again.
+    let _ = arriving(mut input, ["\x1b[200~abc"])
+    let out = ""
+    for _ in 0..6u64 {
+        out.push(arriving(mut input, ["q"]))
+        out.push(listed(input.wait(1000)))
+    }
+    assert out == "paste abcqqqqq key q " || out == "paste abcqqqqq "
+}
+
+test "a header can start with a comment" {
+    let doc = parse("---\n# Page settings\n# more\ntitle: Home\n---\n\ntext")
+    assert doc.headings.is_empty() && doc.blocks[0].kind is .Code { .. } && doc.lines == [2, 7]
+    assert parse("---\n# Title\n\nNote: this\n\n---\n").headings.len() == 1
+}

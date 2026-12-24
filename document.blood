@@ -131,14 +131,16 @@ priv fn front_matter(mut b: Builder, source: str) -> str {
     source[end + 5..].clone()
 }
 
-/// Whether the text after `---` is a header and not a page that starts with a line across it. A header
-/// starts with a `name:` right away.
+/// Whether the text after `---` is a header and not a page that starts with a line across it. After any
+/// comments, a header starts with a `name:` right away. An empty line there means a page, as in Pandoc.
 priv fn starts_header(text: str) -> bool {
-    let line = text.split("\n")[0].clone()
-    if line.is_empty() { return text.is_empty() }
-    // Markdown can have a colon too, but not after a name at the very start.
-    for mark in ["#", "-", "*", ">", "+", "[", "|", "`", " ", "\t"] { if line.starts_with(mark) { return false } }
-    line.ends_with(":") || line.contains(": ")
+    if text.is_empty() { return true }
+    for line in text.split("\n") {
+        if line.starts_with("#") { continue }
+        for mark in ["-", "*", ">", "+", "[", "|", "`", " ", "\t"] { if line.starts_with(mark) { return false } }
+        return line.ends_with(":") || line.contains(": ")
+    }
+    false
 }
 
 priv fn open_item(mut b: Builder, kind: md.ListKind, position: md.ItemPosition, task: md.TaskState) {

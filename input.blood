@@ -27,7 +27,14 @@ pub fn Input.is_waiting(input: Input) -> bool { !input.text.is_empty() || input.
 /// Adds what arrived and returns everything that is complete.
 pub fn Input.add(mut input: Input, bytes: [u8]) -> Vec<batatui.Event> {
     if bytes.len() == 0 { return [] }
-    input.quiet = 0
+    let pasting = input.text.starts_with(PASTE_START)
+    if pasting && bytes.len() == 1 && bytes[0] == 3 {
+        // The end of the paste got lost. Ctrl-C always has to work.
+        input.text = ""
+        return [.Key("\x03")]
+    }
+    // Neither can keys start the wait for the end again.
+    if !pasting || bytes.len() > 16 { input.quiet = 0 }
     input.cut.push_bytes(bytes)
     take_letters(mut input)
     let end = complete(input.text)
@@ -59,12 +66,20 @@ priv fn take_letters(mut input: Input) {
     let n = bytes.len()
     // A letter has at most 4 bytes, so at most 3 are waiting for the rest.
     for back in 0..batatui.min(n, 3) + 1 {
+        if back > 0 && !starts_letter(bytes[n - back..]) { continue }
         let text = std.text.from_utf8_slice(bytes[0..n - back]) catch { std.Malformed { .. } => { continue } }
         input.text.push(text)
         input.cut.push_bytes(bytes[n - back..])
         return
     }
     input.text.push(std.text.from_utf8_lossy(bytes))
+}
+
+/// Whether these bytes can be the start of a letter that needs more of them.
+priv fn starts_letter(bytes: [u8]) -> bool {
+    let needed: u64 = if bytes[0] >= 0xf0 && bytes[0] <= 0xf4 { 4 } else if bytes[0] >= 0xe0 && bytes[0] < 0xf0 { 3 } else if bytes[0] >= 0xc2 && bytes[0] < 0xe0 { 2 } else { 0 }
+    for i in 1..bytes.len() { if bytes[i] < 0x80 || bytes[i] > 0xbf { return false } }
+    bytes.len() < needed
 }
 
 /// How much of the text at its start doesn't need anything after it.
