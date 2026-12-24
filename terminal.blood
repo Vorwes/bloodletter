@@ -22,6 +22,7 @@ pub fn run_reader(mut app: App) needs { std.sys.Fs, std.sys.Tty, std.sys.Stdio, 
     defer { std.sys.Stdio.write_out(LEAVE_SCREEN) ?? () }
     let terminal = batatui.Terminal {}
     let screen = batatui.rect(0, 0, 0, 0)
+    let input = Input.new()
     let watch = Watch {}
     let theme_watch = Watch {}
     let choice_watch = Watch {}
@@ -39,7 +40,7 @@ pub fn run_reader(mut app: App) needs { std.sys.Fs, std.sys.Tty, std.sys.Stdio, 
             std.sys.Stdio.write_out(terminal.flush(move frame))?
             redraw = false
         }
-        for event in read_events(if is_searching(app) { SHORT_WAIT_MS } else { WAIT_MS })? {
+        for event in read_events(mut input, if is_searching(app) { SHORT_WAIT_MS } else { WAIT_MS })? {
             if event is .Key("\x03") || event is .Key("\x04") { return }
             match app.handle(event) {
                 .Quit => { return }
@@ -95,21 +96,14 @@ priv fn open_file(mut app: App, path: str, section: str) needs { std.sys.Fs } {
 }
 
 /// Waits for input, but not longer than `wait` milliseconds. The end of the input counts as Ctrl-D.
-priv fn read_events(wait: i32) -> Vec<batatui.Event> needs { std.sys.Stdio, WinConsole, std.os.Libc } fails { std.sys.IoError } {
-    match wait_for_input(wait) {
+priv fn read_events(mut input: Input, wait: i32) -> Vec<batatui.Event> needs { std.sys.Stdio, WinConsole, std.os.Libc } fails { std.sys.IoError } {
+    let ms = if input.is_waiting() && wait > ESCAPE_MS { ESCAPE_MS } else { wait }
+    match wait_for_input(ms) {
         .Ready => {}
-        .Nothing => { return [] }
+        .Nothing => { return input.wait(ms) }
         .Ended => { return [.Key("\x04")] }
     }
     let bytes = std.bytes.Bytes.new()
-    loop {
-        if !read_input(mut bytes)? { return [.Key("\x04")] }
-        // A key or a paste can arrive in parts. Text that isn't valid yet was cut inside a letter.
-        let input = bytes.to_str() ?? ""
-        let partial = input.is_empty() || input.ends_with("\x1b") || input.ends_with("\x1b[") || input.ends_with("\x1bO")
-            || (input.contains("\x1b[200~") && !input.contains("\x1b[201~"))
-        if !partial || bytes.len() > MAX_INPUT || !(wait_for_input(25) is .Ready) { return batatui.decode_events(input) }
-    }
+    if !read_input(mut bytes)? { return [.Key("\x04")] }
+    input.add(bytes.into_vec())
 }
-
-const MAX_INPUT: u64 = 1048576

@@ -1,0 +1,87 @@
+namespace bloodletter
+
+/// What was typed but isn't handled yet. The codes for keys and the mouse, pastes and even letters can
+/// arrive in parts, most of all over a network.
+pub struct Input {
+    text: str = ""
+    /// The start of a letter that isn't complete.
+    cut: std.bytes.Bytes
+    /// How long nothing has arrived, in milliseconds.
+    quiet: i32 = 0
+}
+
+const PASTE_START: str = "\x1b[200~"
+const PASTE_END: str = "\x1b[201~"
+/// The escape key sends the first letter of the longer codes, so what follows has to come quickly.
+const ESCAPE_MS: i32 = 25
+const CODE_MS: i32 = 1000
+const PASTE_MS: i32 = 5000
+/// A paste can be this long. The rest is dropped.
+const MAX_INPUT: u64 = 1048576
+
+pub fn Input.new() -> Input { Input { cut: std.bytes.Bytes.new() } }
+
+/// Whether the start of something is there and the rest should follow soon.
+pub fn Input.is_waiting(input: Input) -> bool { !input.text.is_empty() || input.cut.len() > 0 }
+
+/// Adds what arrived and returns everything that is complete.
+pub fn Input.add(mut input: Input, bytes: [u8]) -> Vec<batatui.Event> {
+    if bytes.len() == 0 { return [] }
+    input.quiet = 0
+    input.cut.push_bytes(bytes)
+    take_letters(mut input)
+    let end = complete(input.text)
+    let events = batatui.decode_events(input.text[0..end])
+    input.text = input.text[end..].clone()
+    if input.text.len() > MAX_INPUT {
+        // Only a paste gets this long. Its end can be cut in two, so keep the last few letters.
+        let from = std.text.floor_char_boundary(input.text, input.text.len() - PASTE_END.len())
+        input.text = "$PASTE_START${input.text[from..]}"
+    }
+    events
+}
+
+/// Nothing arrived for `ms` more. Returns what was held back, if the rest isn't coming.
+pub fn Input.wait(mut input: Input, ms: i32) -> Vec<batatui.Event> {
+    if !input.is_waiting() { return [] }
+    input.quiet += ms
+    let patience = if input.text.starts_with(PASTE_START) { PASTE_MS } else if input.text.len() > 2 || input.cut.len() > 0 { CODE_MS } else { ESCAPE_MS }
+    if input.quiet < patience { return [] }
+    let text = std.mem.replace(mut input.text, "")
+    input.cut = std.bytes.Bytes.new()
+    input.quiet = 0
+    batatui.decode_events(text)
+}
+
+/// Moves whole letters from `cut` to `text`.
+priv fn take_letters(mut input: Input) {
+    let bytes = std.mem.replace(mut input.cut, std.bytes.Bytes.new()).into_vec()
+    let n = bytes.len()
+    // A letter has at most 4 bytes, so at most 3 are waiting for the rest.
+    for back in 0..batatui.min(n, 3) + 1 {
+        let text = std.text.from_utf8_slice(bytes[0..n - back]) catch { std.Malformed { .. } => { continue } }
+        input.text.push(text)
+        input.cut.push_bytes(bytes[n - back..])
+        return
+    }
+    input.text.push(std.text.from_utf8_lossy(bytes))
+}
+
+/// How much of the text at its start doesn't need anything after it.
+priv fn complete(text: str) -> u64 {
+    let at: u64 = 0
+    while at < text.len() {
+        if text.byte(at) != '\x1b' { at += 1; continue }
+        if at + 1 == text.len() { return at }
+        if text.byte(at + 1) != '[' && text.byte(at + 1) != 'O' { at += 1; continue }
+        let end = at + 2
+        while end < text.len() && text.byte(end) < 64 { end += 1 }
+        if end == text.len() { return at }
+        if text[at..].starts_with(PASTE_START) {
+            let close = text.find_from(PASTE_END, end) ?? text.len()
+            if close == text.len() { return at }
+            at = close + PASTE_END.len()
+        } else { at = end + 1 }
+    }
+    text.len()
+}

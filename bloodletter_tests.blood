@@ -1400,3 +1400,60 @@ test "tables too wide for the window become lists, with nothing missing" {
     assert layout(parse("${wide}| 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | Z |"), 36, Theme {}).to_text().contains("l: Z")
     assert layout(parse(wide), 36, Theme {}).to_text().ends_with("k\nl\n")
 }
+
+priv fn listed(events: Vec<batatui.Event>) -> str {
+    let out = ""
+    for e in events {
+        match e {
+            .Key(key) => { out.push("key $key ") }
+            .Paste(text) => { out.push("paste $text ") }
+            .Mouse { button, x, y, .. } => { out.push("mouse $button $x $y ") }
+            _ => { out.push("other ") }
+        }
+    }
+    out
+}
+
+/// The events from input that arrives in these parts.
+priv fn arriving(mut input: Input, parts: Vec<str>) -> str {
+    let out = ""
+    for p in parts { out.push(listed(input.add(p))) }
+    out
+}
+
+test "keys, mouse and letters that arrive in parts are put together" {
+    let whole = "\x1b[<65;10;12Ma\x1b[6~é\x1bOA\x1b[200~x\x1b[Ay\x1b[201~😀q"
+    let bytes: [u8] = whole
+    for cut in 1..bytes.len() {
+        let input = Input.new()
+        let first = listed(input.add(bytes[0..cut]))
+        assert "$first${listed(input.add(bytes[cut..]))}" == listed(batatui.decode_events(whole)) && !input.is_waiting()
+    }
+    let input = Input.new()
+    let one_by_one = ""
+    for i in 0..bytes.len() { one_by_one.push(listed(input.add(bytes[i..i + 1]))) }
+    assert one_by_one == listed(batatui.decode_events(whole)) && one_by_one.starts_with("mouse 65 9 11 key a key \x1b[6~ key é ")
+}
+
+test "a slow paste is one paste, and the escape key doesn't wait long" {
+    let input = Input.new()
+    assert arriving(mut input, ["\x1b[200~hello "]).is_empty() && input.wait(200).is_empty()
+    assert arriving(mut input, ["quit\x1b[20", "1~j"]) == "paste hello quit key j "
+    assert arriving(mut input, ["\x1b"]).is_empty() && listed(input.wait(25)) == "key \x1b " && !input.is_waiting()
+    // Half a mouse code never turns into typed text.
+    assert arriving(mut input, ["\x1b[<65;10"]).is_empty() && input.wait(25).is_empty()
+    assert arriving(mut input, [";12M"]) == "mouse 65 9 11 "
+    // A paste without an end doesn't take the keyboard forever.
+    assert arriving(mut input, ["\x1b[200~abc"]).is_empty() && listed(input.wait(5000)) == "paste abc "
+    assert input.add([0xff, 'a', 'b', 'c', 'd']).len() == 5 && !input.is_waiting()
+}
+
+test "the end of a paste that is too long is dropped, not typed" {
+    let input = Input.new()
+    let _ = arriving(mut input, ["\x1b[200~"])
+    let part = std.text.repeat("é", 100000)
+    for _ in 0..12u64 { assert arriving(mut input, [part.clone()]).is_empty() }
+    assert input.text.len() <= MAX_INPUT
+    let events = arriving(mut input, ["q\x1b[201~"])
+    assert events.starts_with("paste ") && !events.contains("key") && !input.is_waiting()
+}
