@@ -30,6 +30,7 @@ to your window. When the output is a pipe, it prints the page as plain text inst
 | `e` | Show or hide the files |
 | `/` then `n` `N` | Search, then next or previous match |
 | `esc` | Clear the search |
+| `T` | Choose a color theme |
 | `?` | Help |
 | `q` | Quit |
 
@@ -53,6 +54,23 @@ keeps the new place, and `esc` goes back to where you were.
 Only folders with Markdown files somewhere inside are shown. Hidden files are left out, and `/` skips
 `node_modules`.
 
+## Themes
+
+`T` lists the themes and shows each one as you move. Enter keeps it for next time.
+
+To make your own:
+
+```sh
+blt --new-theme moss      # creates ~/.config/bloodletter/themes/moss.toml
+blt --check-theme moss    # finds mistakes, and text that is hard to read
+```
+
+While you use a theme, blt shows changes to its file as soon as you save it.
+
+[themes/AGENTS.md](themes/AGENTS.md) explains every color, for people and for coding agents. `--new-theme`
+puts a copy next to your theme, so you can start an agent in that folder and tell it what you want. It
+also works as a skill: copy it to `~/.claude/skills/blt-theme/SKILL.md`.
+
 ## Links and changes
 
 Links to other Markdown files and to sections (`guide.md`, `#keys`, `guide.md#keys`) open inside blt.
@@ -70,7 +88,8 @@ Name the files when you run `blood check`. On its own it also checks batatui's d
 asks for more access than `package.blood` gives it, and fails. Here batatui only draws. It can't use
 your terminal, files or network by itself.
 
-After changing `package.blood`, run `blood pkg lock`.
+After changing `package.blood`, run `blood pkg lock`. After changing the `themes` folder, run
+`sh tools/bundle-themes.sh`.
 
 ## Limits
 
