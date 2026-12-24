@@ -64,8 +64,13 @@ pub fn Theme.piece_style(t: Theme, piece: Piece, base: batatui.Style) -> batatui
     if piece.italic { style.add |= batatui.ITALIC }
     if piece.strike { style.add |= batatui.CROSSED_OUT }
     if piece.code { style = style.patch(batatui.Style { fg: t.inline_code, bg: t.code_background }) }
-    if piece.note { style = style.patch(t.muted_style()) }
-    if !piece.link.is_empty() { style = style.patch(batatui.Style { fg: t.link, add: batatui.UNDERLINED }) }
+    // The largest heading has its own background, and only its own text color is sure to be readable there.
+    let on_page = base.bg == batatui.Style {}.bg
+    if piece.note && on_page { style = style.patch(t.muted_style()) }
+    if !piece.link.is_empty() {
+        style.add |= batatui.UNDERLINED
+        if on_page { style.fg = t.link }
+    }
     style
 }
 

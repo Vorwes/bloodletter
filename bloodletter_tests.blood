@@ -1328,3 +1328,12 @@ test "editors get their own arguments and the line in the way they want it" {
     let line = script_line("C:\\My Tools\\code.cmd", ["code", "--wait"], ["--goto", "C:\\a & b.md:7"])
     assert line == "/d /s /c \"\"C:\\My Tools\\code.cmd\" \"--wait\" \"--goto\" \"C:\\a & b.md:7\"\""
 }
+
+test "links and images in the largest heading keep its readable color" {
+    let t = Theme { link: .Rgb(1, 1, 1), muted: .Rgb(2, 2, 2) }
+    let link = Piece { text: "a", link: "b.md" }
+    let title = t.piece_style(link, t.heading_style(1))
+    assert title.fg == t.heading1_text && title.add & batatui.UNDERLINED != 0
+    assert t.piece_style(Piece { text: "a", note: true }, t.heading_style(1)).fg == t.heading1_text
+    assert t.piece_style(link, t.heading_style(2)).fg == t.link && t.piece_style(Piece { text: "a", note: true }, batatui.Style {}).fg == t.muted
+}
