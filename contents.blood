@@ -2,10 +2,11 @@ namespace bloodletter
 
 /// The table of contents: a sidebar on the left that stays open while reading.
 const CONTENTS_WIDTH: u64 = 34
-/// Narrower windows need the room for the page, so they show the outline popup instead.
-const CONTENTS_MIN_WINDOW: u64 = 64
+/// Narrower windows need the room for the page. They show the outline popup instead, and the file
+/// explorer takes the whole window.
+const SIDEBAR_MIN_WINDOW: u64 = 64
 
-priv fn contents_fit(app: App) -> bool { app.width >= CONTENTS_MIN_WINDOW && !app.doc.headings.is_empty() }
+priv fn contents_fit(app: App) -> bool { app.width >= SIDEBAR_MIN_WINDOW && !app.doc.headings.is_empty() }
 
 /// The columns the sidebar takes, including its border. Zero when it is hidden.
 priv fn contents_width(app: App) -> u64 {
@@ -24,9 +25,14 @@ priv fn contents_label(app: App, index: u64) -> str {
 }
 
 priv fn toggle_contents(mut app: App) {
-    if app.doc.headings.is_empty() { return }
+    if app.doc.headings.is_empty() {
+        if !app.path.is_empty() { app.notice = "No headings in this file" }
+        return
+    }
     if contents_fit(app) {
         app.contents = !app.contents
+        app.files = false
+        if app.mode == .Files { app.mode = .Reading }
         app.contents_seen = .None
     } else { open_outline(mut app) }
 }

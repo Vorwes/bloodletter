@@ -428,7 +428,7 @@ test "enter asks for the linked file and scrolls when no link is chosen" {
     let _ = screen(mut app, 60, 10)
     press(mut app, "l")
     assert app.handle(.Key("\r")) == .Redraw
-    assert app.request is .Some(.File { path, section }) && path == "docs/a.md" && section == "keys"
+    assert app.request is .Some(r) && r.path == "docs/a.md" && r.section == "keys"
     app.request = .None
     press(mut app, "jjjj")
     assert app.handle(.Key("\r")) == .Redraw && app.top == 5 && app.request is .None
@@ -441,7 +441,7 @@ test "clicking a link follows it, and other places do nothing" {
     press(mut app, "\x1b[<0;16;1M")
     assert app.request is .None && app.notice == "Web link: https://x.org"
     press(mut app, "\x1b[<0;6;1M")
-    assert app.request is .Some(.File { path, .. }) && path == "b.md"
+    assert app.request is .Some(r) && r.path == "b.md"
 }
 
 test "section links jump inside the document and backspace returns" {
@@ -576,138 +576,228 @@ priv fn make_folders() needs { std.sys.Fs } fails { std.sys.IoError } {
     }
 }
 
-/// Does what `run_reader` does after each event.
-priv fn answer(mut app: App) needs { std.sys.Fs } {
-    if std.mem.replace(mut app.request, .None) is .Some(request) {
-        match request {
-            .File { path, section } => open_file(mut app, path, section)
-            .Folder { path, select } => open_folder(mut app, path, select)
-        }
+/// Sends keys the way `run_reader` does, and draws after each one.
+priv fn explore(mut app: App, keys: str) needs { std.sys.Fs } {
+    for event in batatui.decode_events(keys) {
+        let _ = app.handle(event)
+        if std.mem.replace(mut app.request, .None) is .Some(r) { open_file(mut app, r.path, r.section) }
+        let _ = update_files(mut app)
+        let _ = screen(mut app, batatui.max(app.width, 1), app.height + bar_rows(app.height + 2))
     }
 }
 
-priv fn explore(mut app: App, keys: str) needs { std.sys.Fs } {
-    for event in batatui.decode_events(keys) { let _ = app.handle(event); answer(mut app) }
+/// The names in the tree, indented by depth.
+priv fn tree(app: App) -> str {
+    let out = ""
+    for n in app.explorer.nodes { out.push("${std.text.repeat(">", n.depth)}${n.name} ") }
+    out
 }
 
-priv fn chosen(app: App) -> str { app.explorer.entries[app.explorer.choice].name.clone() }
+priv fn chosen(app: App) -> str { app.explorer.nodes[app.explorer.choice].name.clone() }
+
+priv fn reader_at(path: str, width: u64) -> App {
+    let app = App.new(path, parse(long_document()))
+    app.explorer.root = "/w"
+    let _ = screen(mut app, width, 14)
+    app
+}
 
 test "a folder lists folders first, then Markdown files, without hidden or other files" {
     provide { std.sys.MemFs } {
         make_folders()?
         let names = ""
-        for e in read_folder("/w")? { names.push("${e.name}${if e.folder { "/" } else { "" }} ") }
-        assert names == "../ Art/ notes/ Alpha.md beta.MARKDOWN zeta.md "
-        assert read_folder("/")?[0].name == "w"
+        for e in read_folder("/w")? { names.push("${e.name} ") }
+        assert names == "Art notes Alpha.md beta.MARKDOWN zeta.md "
     }
 }
 
-test "e opens the explorer at the file being read, and escape returns to it" {
+test "e shows the files on the left with the open file chosen, and hides them again" {
     provide { std.sys.MemFs } {
         make_folders()?
-        let app = App.new("/w/beta.MARKDOWN", parse(long_document()))
-        let _ = screen(mut app, 60, 12)
+        let app = reader_at("/w/notes/one.md", 100)
         press(mut app, "jjj")
         explore(mut app, "e")
-        assert app.mode == .Files && chosen(app) == "beta.MARKDOWN"
-        let shown = screen(mut app, 60, 12).plain()
-        assert shown.contains("notes/") && shown.contains("Alpha.md") && !shown.contains("Part 1") && shown.contains("esc back")
-        explore(mut app, "\r")
-        assert app.mode == .Reading && app.top == 3 && app.history.is_empty()
-        explore(mut app, "e\x1b")
-        assert app.mode == .Reading && app.top == 3
+        assert app.mode == .Files && chosen(app) == "one.md"
+        assert tree(app) == "Art notes >deep >one.md Alpha.md beta.MARKDOWN zeta.md "
+        let b = screen(mut app, 100, 14)
+        let side = side_width(app)
+        assert side == 32 && b.cells[b.index(side - 1, 3)].symbol == "│" && b.cells[b.index(side - 1, 12)].symbol == "┴"
+        assert b.plain().contains("▾ notes") && b.plain().contains("▸ Art") && b.plain().contains("Body of part") && b.plain().contains("▌     one.md")
+        explore(mut app, "\x1b")
+        assert app.mode == .Reading && app.files && app.top == 3
+        explore(mut app, "\t")
+        assert app.mode == .Files
+        explore(mut app, "e")
+        assert app.mode == .Reading && !app.files && side_width(app) == 0 && app.top == 3
     }
 }
 
-test "the explorer goes into folders and back up, and opens files" {
+test "folders unfold in place, fold again, and h goes out" {
     provide { std.sys.MemFs } {
         make_folders()?
-        let app = App.new("/w/zeta.md", parse("# Zeta"))
-        let _ = screen(mut app, 60, 12)
-        explore(mut app, "egjj")
+        let app = reader_at("/w/zeta.md", 100)
+        explore(mut app, "egj\r")
+        assert tree(app) == "Art notes >deep >one.md Alpha.md beta.MARKDOWN zeta.md " && chosen(app) == "notes"
+        explore(mut app, "jjh")
         assert chosen(app) == "notes"
-        explore(mut app, "l")
-        assert app.explorer.folder == "/w/notes" && chosen(app) == "deep"
         explore(mut app, "h")
-        assert app.explorer.folder == "/w" && chosen(app) == "notes"
-        explore(mut app, "\rG\r")
-        assert app.path == "/w/notes/one.md" && app.mode == .Reading && app.doc.headings[0].title == "notes/one.md"
-        press(mut app, "\x7f")
-        assert app.path == "/w/zeta.md"
-        explore(mut app, "ehhh")
-        assert app.explorer.folder == "/"
-        explore(mut app, "g\r\x1b")
-        assert app.mode == .Reading
+        assert tree(app) == "Art notes Alpha.md beta.MARKDOWN zeta.md " && chosen(app) == "notes"
+        explore(mut app, "lh")
+        assert app.explorer.nodes.len() == 5
+        explore(mut app, "h")
+        assert app.explorer.root == "/" && chosen(app) == "w" && tree(app).starts_with("w >Art >notes ")
+        explore(mut app, "-")
+        assert app.explorer.root == "/"
     }
 }
 
-test "the mouse opens and scrolls in the explorer" {
+test "opening a file keeps the tree open and moves to the page" {
     provide { std.sys.MemFs } {
         make_folders()?
-        let app = App.new("/w/zeta.md", parse("# Zeta"))
-        let _ = screen(mut app, 60, 12)
-        explore(mut app, "eg")
-        let _ = screen(mut app, 60, 12)
-        explore(mut app, "\x1b[<65;5;5M")
-        assert chosen(app) == "Art"
-        explore(mut app, "\x1b[<0;5;30M\x1b[<0;5;9M")
-        assert app.mode == .Files && app.request is .None
-        explore(mut app, "\x1b[<0;5;4M")
-        assert app.path == "/w/Alpha.md" && app.mode == .Reading
+        let app = reader_at("/w/zeta.md", 100)
+        explore(mut app, "egj\rjj\r")
+        assert app.path == "/w/notes/one.md" && app.mode == .Reading && app.files
+        assert screen(mut app, 100, 14).plain().contains("▌     one.md")
+        explore(mut app, "\x7f")
+        assert app.path == "/w/zeta.md" && chosen(app) == "zeta.md"
+        explore(mut app, "\t\r")
+        assert app.mode == .Reading && app.history.is_empty()
     }
 }
 
-test "without a document the explorer quits, and opening a file leaves nothing to go back to" {
+test "opening a linked file unfolds its folder" {
+    provide { std.sys.MemFs } {
+        make_folders()?
+        let app = reader_at("/w/zeta.md", 100)
+        explore(mut app, "e\x1b")
+        let _ = follow(mut app, "notes/one.md")
+        explore(mut app, "z")
+        assert app.path == "/w/notes/one.md" && chosen(app) == "one.md" && app.mode == .Reading
+    }
+}
+
+test "a file outside the starting folder shows its own folder" {
+    provide { std.sys.MemFs } {
+        make_folders()?
+        let app = reader_at("/w/notes/one.md", 100)
+        app.explorer.root = "/w/Art"
+        explore(mut app, "e")
+        assert app.explorer.root == "/w/notes" && chosen(app) == "one.md"
+    }
+}
+
+test "the mouse opens, folds and scrolls the files" {
+    provide { std.sys.MemFs } {
+        make_folders()?
+        let app = reader_at("/w/zeta.md", 100)
+        explore(mut app, "e\x1b\x1b[<0;5;3M")
+        assert app.mode == .Files && tree(app).contains(">one.md")
+        explore(mut app, "\x1b[<0;60;3M")
+        assert app.mode == .Reading
+        explore(mut app, "\x1b[<65;60;5M\x1b[<65;5;5M")
+        assert app.top == 3
+        explore(mut app, "\x1b[<0;5;5M")
+        assert app.path == "/w/notes/one.md" && app.mode == .Reading
+        explore(mut app, "\x1b[<0;5;1M")
+        assert app.explorer.root == "/"
+    }
+}
+
+test "the files and the contents take turns" {
+    provide { std.sys.MemFs } {
+        make_folders()?
+        let app = reader_at("/w/zeta.md", 100)
+        explore(mut app, "te")
+        assert app.files && !app.contents && app.mode == .Files
+        explore(mut app, "t")
+        assert !app.files && app.contents && app.mode == .Reading
+        explore(mut app, "\te")
+        assert app.files && !app.contents && app.mode == .Files
+    }
+}
+
+test "in a narrow window the files take the whole window until one is opened" {
+    provide { std.sys.MemFs } {
+        make_folders()?
+        let app = reader_at("/w/zeta.md", 50)
+        explore(mut app, "e")
+        let shown = screen(mut app, 50, 14).plain()
+        assert shown.contains("Alpha.md") && !shown.contains("Body of") && app.page.width == 46
+        explore(mut app, "\x1b")
+        assert screen(mut app, 50, 14).plain().contains("Body of")
+        explore(mut app, "ekk\r")
+        assert app.path == "/w/Alpha.md" && app.mode == .Reading
+        explore(mut app, "e")
+        assert app.mode == .Files && chosen(app) == "Alpha.md"
+    }
+}
+
+test "without a document the explorer stays until a file is opened or the reader quits" {
     provide { std.sys.MemFs } {
         make_folders()?
         let app = App.new("", parse(""))
-        open_folder(mut app, "/w", "")
-        assert screen(mut app, 60, 12).plain().contains("q quit") && chosen(app) == "Art"
+        app.explorer.root = "/w"
+        app.files = true
+        app.explorer.stale = true
+        app.mode = .Files
+        assert update_files(mut app)
+        let shown = screen(mut app, 100, 14).plain()
+        assert shown.contains("Choose a file on the left") && shown.contains("q quit") && shown.contains("▸ Art")
+        explore(mut app, "\tet\x1b[<0;60;3M")
+        assert app.mode == .Files && app.files
         press(mut app, "?")
-        assert screen(mut app, 60, 24).plain().contains("browse files")
+        assert screen(mut app, 100, 24).plain().contains("show or hide the files")
         press(mut app, "x")
-        assert app.mode == .Files
-        assert app.handle(.Key("\x1b")) == .Quit
+        assert app.mode == .Files && app.handle(.Key("\x1b")) == .Quit
         explore(mut app, "G\r")
-        assert app.path == "/w/zeta.md" && app.history.is_empty() && app.notice.is_empty()
+        assert app.path == "/w/zeta.md" && app.history.is_empty() && app.notice.is_empty() && app.files
     }
 }
 
-test "folders that can't be read keep the reader where they are" {
+test "folders that can't be read keep the tree as it was" {
     provide { std.sys.MemFs } {
         make_folders()?
-        let app = App.new("/w/zeta.md", parse("# Zeta"))
-        explore(mut app, "eg")
-        open_folder(mut app, "/w/gone", "")
-        assert app.explorer.folder == "/w" && app.notice.starts_with("Can't open gone")
-        assert screen(mut app, 70, 12).plain().contains("Can't open gone")
-        explore(mut app, "jjl")
-        std.sys.Fs.make_dir_all("/w/empty")?
-        open_folder(mut app, "/w/empty", "")
-        assert screen(mut app, 60, 12).plain().contains("No Markdown files or folders here")
-    }
-}
-
-test "new files show up in the explorer and the choice stays" {
-    provide { std.sys.MemFs } {
-        make_folders()?
-        let app = App.new("/w/beta.MARKDOWN", parse("# Beta"))
+        let app = reader_at("/w/zeta.md", 100)
         explore(mut app, "e")
-        assert !refresh_folder(mut app)
-        std.sys.write_text("/w/aaa.md", "# New")?
-        app.explorer.stamp = stamp(7)
-        assert refresh_folder(mut app) && chosen(app) == "beta.MARKDOWN" && app.explorer.entries.len() == 7
+        app.explorer.root = "/gone"
+        app.explorer.stale = true
+        let _ = update_files(mut app)
+        assert app.explorer.root == "/w" && app.explorer.nodes.len() == 5 && app.notice.starts_with("Can't open gone")
+        std.sys.Fs.make_dir_all("/empty")?
+        app.explorer.root = "/empty"
+        app.explorer.stale = true
+        let _ = update_files(mut app)
+        assert screen(mut app, 100, 14).plain().contains("No Markdown files")
     }
 }
 
-test "the explorer draws at every window size, and long lists scroll" {
-    let entries: Vec<Entry> = []
-    for i in 10..60u64 { entries.push(Entry { name: "file $i with a long name.md", folder: false }) }
-    let app = App.new("", parse(""))
-    app.show_folder("/some/very/long/folder/name/that/does/not/fit", move entries, "file 59 with a long name.md")
-    for w in 1..70u64 { for h in 1..9u64 { let _ = screen(mut app, w, h) } }
-    let shown = screen(mut app, 60, 10).plain()
-    assert shown.contains("file 59") && shown.contains("file 52") && !shown.contains("file 51") && shown.contains("not/fit")
+test "new files show up in unfolded folders and the choice stays" {
+    provide { std.sys.MemFs } {
+        make_folders()?
+        let app = reader_at("/w/notes/one.md", 100)
+        explore(mut app, "e")
+        check_files(mut app)
+        assert !update_files(mut app)
+        std.sys.write_text("/w/notes/aaa.md", "# New")?
+        app.explorer.watched[1].stamp = stamp(7)
+        check_files(mut app)
+        assert update_files(mut app) && chosen(app) == "one.md" && tree(app).contains(">aaa.md >one.md")
+    }
+}
+
+test "the files draw at every window size, and long lists scroll" {
+    let app = App.new("/x/file 59 with a rather long name.md", parse("# T"))
+    app.files = true
+    app.mode = .Files
+    app.explorer.root = "/some/very/long/folder/name/that/does/not/fit"
+    for i in 10..60u64 {
+        let name = "file $i with a rather long name.md"
+        app.explorer.nodes.push(Node { path: "/x/$name", name, folder: false, depth: i % 3, open: false })
+    }
+    app.explorer.choice = 49
+    for w in [1u64, 2, 3, 5, 9, 20, 40, 63, 64, 65, 90, 130] { for h in 1..9u64 { let _ = screen(mut app, w, h) } }
+    let shown = screen(mut app, 100, 10).plain()
+    assert shown.contains("file 59") && shown.contains("file 53") && !shown.contains("file 52") && shown.contains("not/fit") && shown.contains("…")
 }
 
 test "paths in the home folder are shortened" {

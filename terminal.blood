@@ -27,6 +27,7 @@ pub fn run_reader(mut app: App) needs { std.sys.Fs, std.sys.Tty, std.sys.Stdio, 
         let size = std.sys.Tty.winsize(fd)?
         let window = batatui.rect(0, 0, size.cols.to_u64(), size.rows.to_u64())
         if window != screen { screen = window; redraw = true }
+        if update_files(mut app) { redraw = true }
         if redraw {
             let frame = terminal.frame(screen)
             app.draw(mut frame)
@@ -40,17 +41,12 @@ pub fn run_reader(mut app: App) needs { std.sys.Fs, std.sys.Tty, std.sys.Stdio, 
                 .Redraw => { redraw = true }
                 .Continue => {}
             }
-            if std.mem.replace(mut app.request, .None) is .Some(request) {
-                match request {
-                    .File { path, section } => open_file(mut app, path, section)
-                    .Folder { path, select } => open_folder(mut app, path, select)
-                }
-            }
+            if std.mem.replace(mut app.request, .None) is .Some(r) { open_file(mut app, r.path, r.section) }
         }
         let now = std.sys.Clock.now()
         if now - checked >= CHECK_NS {
             checked = now
-            if refresh_folder(mut app) { redraw = true }
+            check_files(mut app)
             if reload_if_changed(mut app, mut watch) {
                 updated = now
                 redraw = true

@@ -10,9 +10,8 @@ pub struct Link { pub url: str, pub spots: Vec<Spot> }
 @derive(Eq)
 pub enum Target { Section(str), File { path: str, section: str }, Web, Other }
 
-/// A file or folder the reader asked for. `run_reader` opens it, because the app itself can't read
-/// files. `select` is the name to start on.
-pub enum Request { File { path: str, section: str }, Folder { path: str, select: str } }
+/// A file the reader asked for. `run_reader` opens it, because the app itself can't read files.
+pub struct Request { pub path: str, pub section: str }
 
 /// A document that was left through a link.
 pub struct Opened { pub path: str, pub doc: Document, pub stamp: Option<Stamp> }
@@ -133,7 +132,7 @@ priv fn step_link(mut app: App, forward: bool) {
 
 /// The address of the link under a place in the window.
 priv fn link_at(app: App, x: u64, y: u64) -> Option<str> {
-    let side = contents_width(app)
+    let side = side_width(app)
     let left = page_left(app, batatui.rect(side, 0, batatui.sub(app.width, side), 1))
     let r = app.top + y
     if y >= app.height || r >= app.page.rows.len() { return .None }
@@ -150,7 +149,7 @@ priv fn follow(mut app: App, url: str) -> batatui.Action {
         .File { path, section } => {
             let full = resolve(app.path, path)
             if full != app.path {
-                app.request = .Some(.File { path: full, section })
+                app.request = .Some(Request { path: full, section })
             } else { visit_section(mut app, section) }
         }
         .Web => { app.notice = "Web link: $url" }

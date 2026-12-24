@@ -6,12 +6,13 @@ pub fn App.draw(mut app: App, mut frame: batatui.Frame) {
     fit(mut app, area)
     frame.buffer.paint(area, page_style())
     let body = batatui.rect(area.x, area.y, area.w, batatui.sub(area.h, bar_rows(area.h)))
-    if app.mode == .Files || (app.mode == .Help && app.behind == .Files) { draw_files(mut app, area, mut frame) } else {
-        let side = contents_width(app)
-        draw_page(app, beside(body, side), mut frame.buffer)
-        draw_status(app, beside(area, side), mut frame)
-        draw_contents(mut app, batatui.rect(body.x, body.y, side, body.h), mut frame.buffer)
-    }
+    let side = side_width(app)
+    if app.path.is_empty() { draw_welcome(beside(body, side), mut frame.buffer) } else { draw_page(app, beside(body, side), mut frame.buffer) }
+    draw_status(app, beside(area, side), mut frame)
+    let left = batatui.rect(body.x, body.y, side, body.h)
+    if files_whole(app) { draw_files(mut app, body, false, mut frame.buffer) }
+    else if app.files { draw_files(mut app, left, true, mut frame.buffer) }
+    else { draw_contents(mut app, left, mut frame.buffer) }
     match app.mode {
         .Outline => draw_outline(mut app, body, mut frame.buffer)
         .Help => draw_help(body, mut frame.buffer)
@@ -85,10 +86,16 @@ priv fn draw_status(app: App, area: batatui.Rect, mut frame: batatui.Frame) {
     }
     let right = batatui.Line { alignment: .Some(.Right) }
     if !app.query.is_empty() { right.spans.push(batatui.span("${app.query}  ${match_count(app)}   ", count_style())) }
+    if app.path.is_empty() {
+        right.spans.push(batatui.span("? help   q quit", muted_style()))
+        let left = if app.notice.is_empty() { batatui.span("No file open", muted_style()) } else { batatui.span(app.notice, count_style()) }
+        draw_bar(bar, batatui.rich([left]), right, mut frame.buffer)
+        return
+    }
     let bottom = max_top(app)
     let percent = if bottom == 0 { 100 } else { app.top * 100 / bottom }
     // The search takes the place of the hint, so the file name still fits in a narrow window.
-    let hint = if app.mode == .Contents { "   ↵ read  esc back" } else if picked_url(app) is .Some(_) { "   ↵ open" } else if app.query.is_empty() { "   ? help" } else { "" }
+    let hint = if app.mode == .Contents { "   ↵ read  esc back" } else if app.mode == .Files { "   esc back" } else if picked_url(app) is .Some(_) { "   ↵ open" } else if app.query.is_empty() { "   ? help" } else { "" }
     // The note stands in for the hint, so nothing else in the bar has to move or hide.
     if app.updated {
         right.spans.push(batatui.span("$percent%", muted_style()))
@@ -154,12 +161,12 @@ const HELP: [(str, str); 16] = [
     ("g G", "go to the start or the end"),
     ("[ ]", "previous or next heading"),
     ("t", "show or hide the contents"),
-    ("tab", "move to the contents and back"),
+    ("e", "show or hide the files"),
+    ("tab", "move to the sidebar and back"),
     ("o", "pick a heading from a list"),
     ("l L", "next or previous link"),
     ("enter", "open the link"),
     ("backspace", "go back"),
-    ("e", "browse files"),
     ("/", "search"),
     ("n N", "next or previous match"),
     ("esc", "clear the search"),

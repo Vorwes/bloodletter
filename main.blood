@@ -29,7 +29,12 @@ priv fn run(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Tty, std.sys.Stdio
     app.home = std.sys.home_dir() ?? ""
     let path = full_path(given)?
     if !printing && kind_of(given) == .Dir {
-        app.show_folder(path, read_folder(given)?, "")
+        // Fails here if the folder can't be read, before the screen changes.
+        let _ = read_folder(given)?
+        app.explorer.root = path
+        app.explorer.stale = true
+        app.files = true
+        app.mode = .Files
     } else {
         let stamp = stamp_of(given)
         let doc = parse(clean(std.sys.Fs.read(given)?))
@@ -37,6 +42,7 @@ priv fn run(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Tty, std.sys.Stdio
             std.sys.Stdio.write_out_or_broken_pipe(layout(doc, PIPE_WIDTH).to_text())?
             return 0
         }
+        app.explorer.root = full_path(".") ?? ""
         app.open(path, move doc, "")
         app.stamp = stamp
     }
