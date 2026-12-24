@@ -1264,3 +1264,18 @@ test "text from a pipe has links from the current folder and never reloads" {
         for _ in 0..6u64 { assert !reload_if_changed(mut app, mut w) }
     }
 }
+
+test "every block knows its line in the file" {
+    let source = "# One\n\ntext\nmore\n\n- a\n- b\n\n  c\n\n```sh\nx\ny\n```\n\n> quote\n\n    in\n    dented\n\n| a |\n|---|\n| 1 |\n| 2 |\n\nLast\n====\n"
+    assert parse(source).lines == [1, 3, 6, 7, 9, 12, 16, 18, 21, 26]
+    // The header is a block too.
+    let doc = parse("---\na: 1\nb: 2\n---\n\n# One\n\ntext")
+    assert doc.lines == [2, 6, 8] && doc.lines.len() == doc.blocks.len()
+    assert parse("a\r\n\r\nb\r\n\r\nc").lines == [1, 3, 5]
+    assert parse(long_document()).lines[58] == 117
+}
+
+test "saving a file that reads the same still updates the lines" {
+    let app = sample_app("a\n\nb", 60, 14)
+    assert !app.reload(parse("a\n\n\n\nb")) && app.doc.lines == [1, 5]
+}

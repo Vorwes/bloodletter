@@ -44,6 +44,9 @@ pub struct Heading { pub title: str, pub level: u64, pub block: u64 }
 /// Text is cleaned again after parsing, because `&#27;` in a file decodes to an escape character.
 pub struct Document {
     pub blocks: Vec<Block> = []
+    /// The line of the file each block starts at, from 1. Not in `Block`, so that a block which only moved
+    /// still counts as the same. For code it is the first line inside.
+    pub lines: Vec<u64> = []
     pub headings: Vec<Heading> = []
 }
 
@@ -59,14 +62,23 @@ priv struct Builder {
     /// One entry per open list: true when its items sit together without empty lines.
     tight: Vec<bool>
     list_starts: bool
+    /// The line of the file at byte `at` of the Markdown.
+    line: u64 = 1
+    at: u64 = 0
 }
 
 pub fn parse(source: str) -> Document {
     let b = Builder { doc: Document {}, containers: [], tight: [], list_starts: false }
     let body = front_matter(mut b, source)
+    b.line += count_lines(source[0..source.len() - body.len()])
     md.parse_events(body, .Gfm) { batch, mut inlines =>
-        for event in batch.events {
-            match event {
+        for i in 0..batch.events.len() {
+            let start = batatui.min(batch.sources[i].start, body.len())
+            if start > b.at {
+                b.line += count_lines(body[b.at..start])
+                b.at = start
+            }
+            match batch.events[i] {
                 .Quote { count } => {
                     for _ in 0..count { b.containers.push(Container { quote: true, marker: "", used: false }) }
                 }
@@ -92,6 +104,8 @@ pub fn parse(source: str) -> Document {
                     let words = std.text.split_whitespace(clean(info.slice(batch.text)))
                     let language = if words.len() > 0 { words[0].clone() } else { "" }
                     add(mut b, .Code { language, source: clean(text.slice(batch.text)) }, [])
+                    // Code between fences starts below the first one.
+                    if start < body.len() && (body.byte(start) == '`' || body.byte(start) == '~') { b.doc.lines[b.doc.lines.len() - 1] += 1 }
                 }
                 .Raw { text } => {
                     let shown = html_text(clean(text.slice(batch.text)))
@@ -113,7 +127,7 @@ priv fn front_matter(mut b: Builder, source: str) -> str {
     if !source.starts_with("---\n") { return source.clone() }
     let end = source.find_from("\n---\n", 3) ?? source.len()
     if end == source.len() { return source.clone() }
-    if end > 4 { add(mut b, .Code { language: "yaml", source: source[4..end + 1].clone() }, []) }
+    if end > 4 { add(mut b, .Code { language: "yaml", source: source[4..end + 1].clone() }, []); b.doc.lines[0] = 2 }
     source[end + 5..].clone()
 }
 
@@ -161,6 +175,13 @@ priv fn add(mut b: Builder, move kind: Kind, move pieces: Vec<Piece>) {
     let gap = b.doc.blocks.len() > 0 && (!in_tight_list || outer_list_starts)
     b.list_starts = false
     b.doc.blocks.push(Block { kind, pieces, first, rest, gap, gap_prefix })
+    b.doc.lines.push(b.line)
+}
+
+priv fn count_lines(text: str) -> u64 {
+    let count: u64 = 0
+    for i in 0..text.len() { if text.byte(i) == '\n' { count += 1 } }
+    count
 }
 
 const CALLOUTS: [(str, str); 5] = [

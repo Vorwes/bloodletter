@@ -16,6 +16,8 @@ pub struct Row {
     pub group: u64 = 0
     pub glue: bool = false
     pub block: u64 = 0
+    /// How many lines below the start of the block this is in the file. Only code and tables know.
+    pub below: u64 = 0
     /// Code rows have a background that starts at this column.
     pub panel: Option<u64> = .None
     pub links: Vec<LinkSpan> = []
@@ -213,10 +215,16 @@ priv fn lay_code(mut page: Page, block: Block, index: u64, mut group: u64, langu
         }
         if at < line.len() { push_glyphs(mut gs, line[at..], page.theme.code_style(), "") }
         group += 1
+        let from = page.rows.len()
         for cut in wrap(gs, room - 2, false) {
             push_row(mut page, block, index, group, gs, cut, if cut.start == 0 { " " } else { "↪" })
         }
+        set_below(mut page, from, n)
     }
+}
+
+priv fn set_below(mut page: Page, from: u64, lines: u64) {
+    for i in from..page.rows.len() { page.rows[i].below = lines }
 }
 
 const COLUMN_GAP: str = " │ "
@@ -231,7 +239,10 @@ priv fn lay_table(mut page: Page, block: Block, index: u64, mut group: u64, rows
     }
     let widths = column_widths(cells, room)
     for r in 0..cells.len() {
+        let from = page.rows.len()
         lay_table_row(mut page, block, index, mut group, rows[r], cells[r], widths)
+        // The line under the header is one in the file too.
+        set_below(mut page, from, if r == 0 { 0 } else { r + 1 })
         if r == 0 {
             let line = ""
             for c in 0..widths.len() {
