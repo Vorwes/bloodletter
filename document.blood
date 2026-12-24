@@ -1,0 +1,263 @@
+namespace bloodletter
+
+/// A stretch of text that shares one look.
+pub struct Piece {
+    pub text: str
+    pub bold: bool = false
+    pub italic: bool = false
+    pub strike: bool = false
+    pub code: bool = false
+    /// Text the reader adds itself, such as the frame around an image description.
+    pub note: bool = false
+    pub link: str = ""
+}
+
+pub struct Cell { pub pieces: Vec<Piece>, pub align: md.Align }
+
+pub enum Kind {
+    Heading { level: u64 }
+    Paragraph
+    Code { language: str, source: str }
+    /// The first row is the header.
+    Table { rows: Vec<Vec<Cell>> }
+    Rule
+}
+
+pub struct Block {
+    pub kind: Kind
+    pub pieces: Vec<Piece> = []
+    /// List markers and quote bars in front of the first line, then in front of the others.
+    pub first: str = ""
+    pub rest: str = ""
+    /// Whether an empty line comes before this block, and the quote bars on it.
+    pub gap: bool = false
+    pub gap_prefix: str = ""
+}
+
+pub struct Heading { pub title: str, pub level: u64, pub block: u64 }
+
+/// A Markdown file as a flat list of blocks. Knows nothing about screens or colors.
+/// Text is cleaned again after parsing, because `&#27;` in a file decodes to an escape character.
+pub struct Document {
+    pub blocks: Vec<Block> = []
+    pub headings: Vec<Heading> = []
+}
+
+/// An open quote or list item around the current block.
+priv struct Container { quote: bool, marker: str, used: bool }
+
+/// Deeper nesting than this still reads correctly but is not indented further.
+const MAX_DEPTH: u64 = 12
+
+priv struct Builder {
+    doc: Document
+    containers: Vec<Container>
+    /// One entry per open list: true when its items sit together without empty lines.
+    tight: Vec<bool>
+    list_starts: bool
+}
+
+pub fn parse(source: str) -> Document {
+    let b = Builder { doc: Document {}, containers: [], tight: [], list_starts: false }
+    let body = front_matter(mut b, source)
+    md.parse_events(body, .Gfm) { batch, mut inlines =>
+        for event in batch.events {
+            match event {
+                .Quote { count } => {
+                    for _ in 0..count { b.containers.push(Container { quote: true, marker: "", used: false }) }
+                }
+                .EndQuote { count } => { close(mut b, count) }
+                .Item { kind, position, task } => { open_item(mut b, kind, position, task) }
+                .EndItem => { close(mut b, 1) }
+                .EndList { count, .. } => {
+                    close(mut b, count)
+                    b.tight.truncate(batatui.sub(b.tight.len(), count))
+                }
+                .Heading { level, text } => {
+                    let pieces = read_inlines(text.slice(batch.text), mut inlines)
+                    b.doc.headings.push(Heading { title: plain_text(pieces), level, block: b.doc.blocks.len() })
+                    add(mut b, .Heading { level }, move pieces)
+                }
+                .Para { text, .. } => {
+                    let pieces = read_inlines(text.slice(batch.text), mut inlines)
+                    if b.containers.len() > 0 && b.containers[b.containers.len() - 1].quote { name_callout(mut pieces) }
+                    add(mut b, .Paragraph, move pieces)
+                }
+                .Rule => { add(mut b, .Rule, []) }
+                .Code { info, text } => {
+                    let words = std.text.split_whitespace(clean(info.slice(batch.text)))
+                    let language = if words.len() > 0 { words[0].clone() } else { "" }
+                    add(mut b, .Code { language, source: clean(text.slice(batch.text)) }, [])
+                }
+                .Raw { text } => {
+                    let shown = html_text(clean(text.slice(batch.text)))
+                    if !shown.is_empty() { add(mut b, .Paragraph, [Piece { text: shown }]) }
+                }
+                .Table { text, layout } => {
+                    let table = text.slice(batch.text)
+                    let rows = read_table(table, batch.columns[layout.start..layout.end], layout.body, mut inlines)
+                    add(mut b, .Table { rows }, [])
+                }
+            }
+        }
+    }
+    move b.doc
+}
+
+/// Shows a YAML header between `---` lines as a code block. Returns the Markdown after it.
+priv fn front_matter(mut b: Builder, source: str) -> str {
+    if !source.starts_with("---\n") { return source.clone() }
+    let end = source.find_from("\n---\n", 3) ?? source.len()
+    if end == source.len() { return source.clone() }
+    if end > 4 { add(mut b, .Code { language: "yaml", source: source[4..end + 1].clone() }, []) }
+    source[end + 5..].clone()
+}
+
+priv fn open_item(mut b: Builder, kind: md.ListKind, position: md.ItemPosition, task: md.TaskState) {
+    if position is .First { fit } {
+        b.tight.push(fit is .Tight)
+        b.list_starts = true
+    }
+    let marker = match kind { .Bullet => "• ", .Ordered { start } => "$start. " }
+    match task {
+        .None => {}
+        .Unchecked => { marker = "☐ " }
+        .Checked => { marker = "☑ " }
+    }
+    b.containers.push(Container { quote: false, marker, used: false })
+}
+
+priv fn close(mut b: Builder, count: u64) {
+    for _ in 0..count {
+        let depth = b.containers.len()
+        if depth == 0 { return }
+        // An empty list item still needs its marker on screen.
+        if !b.containers[depth - 1].quote && !b.containers[depth - 1].used { add(mut b, .Paragraph, []) }
+        b.containers.truncate(depth - 1)
+    }
+}
+
+priv fn add(mut b: Builder, move kind: Kind, move pieces: Vec<Piece>) {
+    let first = ""
+    let rest = ""
+    let gap_prefix = ""
+    let shared = true
+    for i in 0..b.containers.len() {
+        let c = b.containers[i].clone()
+        b.containers[i].used = true
+        if i >= MAX_DEPTH { continue }
+        let blank = if c.quote { "▌ " } else { std.text.repeat(" ", batatui.width(c.marker)) }
+        first.push(if c.quote || c.used { blank } else { c.marker })
+        rest.push(blank)
+        shared = shared && c.used
+        if shared { gap_prefix.push(blank) }
+    }
+    let in_tight_list = b.tight.len() > 0 && b.tight[b.tight.len() - 1]
+    let outer_list_starts = b.list_starts && b.tight.len() == 1
+    let gap = b.doc.blocks.len() > 0 && (!in_tight_list || outer_list_starts)
+    b.list_starts = false
+    b.doc.blocks.push(Block { kind, pieces, first, rest, gap, gap_prefix })
+}
+
+const CALLOUTS: [(str, str); 5] = [
+    ("[!NOTE]", "Note"), ("[!TIP]", "Tip"), ("[!IMPORTANT]", "Important"), ("[!WARNING]", "Warning"), ("[!CAUTION]", "Caution"),
+]
+
+/// Turns GitHub's `[!NOTE]` at the start of a quote into a bold title on its own line.
+priv fn name_callout(mut pieces: Vec<Piece>) {
+    let text = plain_text(pieces)
+    for i in 0..CALLOUTS.len() {
+        let tag = CALLOUTS[i].0
+        if !text.starts_with(tag) { continue }
+        // The parser can split the tag over several pieces. Also drop the line break after it.
+        let left = tag.len()
+        if text.len() > left && text.byte(left) == ' ' { left += 1 }
+        let out: Vec<Piece> = [Piece { text: "${CALLOUTS[i].1}\n", bold: true }]
+        for p in pieces {
+            let cut = batatui.min(left, p.text.len())
+            left -= cut
+            if cut < p.text.len() { out.push(Piece { text: p.text[cut..].clone(), ..p.clone() }) }
+        }
+        pieces = out
+        return
+    }
+}
+
+/// Emphasis can nest, so each kind is counted instead of switched on and off.
+priv struct InlineState { bold: u64 = 0, italic: u64 = 0, strike: u64 = 0, link: str = "" }
+
+priv fn read_inlines(source: [u8], mut inlines: md.Inlines) -> Vec<Piece> {
+    let out: Vec<Piece> = []
+    let state = InlineState {}
+    inlines.parse(source) { event => read_inline(event, mut state, mut out) }
+    out
+}
+
+priv fn read_inline(event: md.Inline, mut state: InlineState, mut out: Vec<Piece>) {
+    let piece = Piece {
+        text: "", bold: state.bold > 0, italic: state.italic > 0, strike: state.strike > 0, link: state.link.clone(),
+    }
+    match event {
+        .Text { text } => { piece.text = clean(text) }
+        .Code { text } => { piece.text = clean(text); piece.code = true }
+        .Html { text } => {
+            if std.text.ascii_lower_str(clean(text)).starts_with("<br") { piece.text = "\n" }
+        }
+        .Autolink { kind, text, safe } => {
+            piece.text = clean(text)
+            let scheme = match kind { .Email => "mailto:", .Www => "http://", _ => "" }
+            if safe { piece.link = "$scheme${piece.text}" }
+        }
+        .Open { tag } => {
+            match tag { .Strong => { state.bold += 1 }, .Em => { state.italic += 1 }, .Del => { state.strike += 1 } }
+        }
+        .Close { tag } => {
+            match tag {
+                .Strong => { state.bold = batatui.sub(state.bold, 1) }
+                .Em => { state.italic = batatui.sub(state.italic, 1) }
+                .Del => { state.strike = batatui.sub(state.strike, 1) }
+            }
+        }
+        .Link { dest, safe, .. } => { if safe { state.link = clean(dest) } }
+        .EndLink => { state.link = "" }
+        .Image { .. } => { piece.text = "[image: "; piece.note = true }
+        .EndImage => { piece.text = "]"; piece.note = true }
+        .Break { kind } => { piece.text = if kind is .Hard { "\n" } else { " " } }
+    }
+    if !piece.text.is_empty() { out.push(piece) }
+}
+
+priv fn read_cell(source: [u8], align: md.Align, mut inlines: md.Inlines) -> Cell {
+    let pieces: Vec<Piece> = []
+    let state = InlineState {}
+    inlines.parse_cell(source) { event => read_inline(event, mut state, mut pieces) }
+    Cell { pieces, align }
+}
+
+priv fn read_table(table: [u8], columns: [md.TableColumn], body: u64, mut inlines: md.Inlines) -> Vec<Vec<Cell>> {
+    let rows: Vec<Vec<Cell>> = []
+    let header: Vec<Cell> = []
+    for column in columns { header.push(read_cell(column.cell.slice(table), column.align, mut inlines)) }
+    rows.push(header)
+    let spans: Vec<md.Span> = []
+    let at = body
+    while at < table.len() {
+        let end = std.bytes.find_byte(table, at, table.len(), '\n')
+        let source = table[at..end]
+        md.split_table_row(source, mut spans)
+        let row: Vec<Cell> = []
+        for i in 0..columns.len() {
+            let cell = if i < spans.len() { spans[i].slice(source) } else { source[0..0] }
+            row.push(read_cell(cell, columns[i].align, mut inlines))
+        }
+        rows.push(row)
+        at = end + 1
+    }
+    rows
+}
+
+pub fn plain_text(pieces: Vec<Piece>) -> str {
+    let out = ""
+    for p in pieces { out.push(p.text) }
+    out.replace("\n", " ")
+}
