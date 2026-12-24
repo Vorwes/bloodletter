@@ -6,16 +6,18 @@ pub struct Input {
     text: str = ""
     /// The start of a letter that isn't complete.
     cut: std.bytes.Bytes
-    /// How long nothing has arrived, in milliseconds.
-    quiet: i32 = 0
+    /// How long nothing has arrived, up to the time `counted`.
+    quiet: u64 = 0
+    counted: u64 = 0
 }
 
 const PASTE_START: str = "\x1b[200~"
 const PASTE_END: str = "\x1b[201~"
 /// The escape key sends the first letter of the longer codes, so what follows has to come quickly.
 const ESCAPE_MS: i32 = 25
-const CODE_MS: i32 = 1000
-const PASTE_MS: i32 = 5000
+const ESCAPE_NS: u64 = 25_000_000
+const CODE_NS: u64 = 1_000_000_000
+const PASTE_NS: u64 = 5_000_000_000
 /// A paste can be this long. The rest is dropped.
 const MAX_INPUT: u64 = 1048576
 
@@ -24,9 +26,10 @@ pub fn Input.new() -> Input { Input { cut: std.bytes.Bytes.new() } }
 /// Whether the start of something is there and the rest should follow soon.
 pub fn Input.is_waiting(input: Input) -> bool { !input.text.is_empty() || input.cut.len() > 0 }
 
-/// Adds what arrived and returns everything that is complete.
-pub fn Input.add(mut input: Input, bytes: [u8]) -> Vec<batatui.Event> {
+/// Adds what arrived at the time `now` and returns everything that is complete.
+pub fn Input.add(mut input: Input, bytes: [u8], now: u64) -> Vec<batatui.Event> {
     if bytes.len() == 0 { return [] }
+    input.counted = now
     let pasting = input.text.starts_with(PASTE_START)
     if pasting && bytes.len() == 1 && bytes[0] == 3 {
         // The end of the paste got lost. Ctrl-C always has to work.
@@ -48,11 +51,12 @@ pub fn Input.add(mut input: Input, bytes: [u8]) -> Vec<batatui.Event> {
     events
 }
 
-/// Nothing arrived for `ms` more. Returns what was held back, if the rest isn't coming.
-pub fn Input.wait(mut input: Input, ms: i32) -> Vec<batatui.Event> {
+/// Nothing more has arrived until `now`. Returns what was held back, if the rest isn't coming.
+pub fn Input.wait(mut input: Input, now: u64) -> Vec<batatui.Event> {
     if !input.is_waiting() { return [] }
-    input.quiet += ms
-    let patience = if input.text.starts_with(PASTE_START) { PASTE_MS } else if input.text.len() > 2 || input.cut.len() > 0 { CODE_MS } else { ESCAPE_MS }
+    input.quiet += now - input.counted
+    input.counted = now
+    let patience = if input.text.starts_with(PASTE_START) { PASTE_NS } else if input.text.len() > 2 || input.cut.len() > 0 { CODE_NS } else { ESCAPE_NS }
     if input.quiet < patience { return [] }
     let text = std.mem.replace(mut input.text, "")
     input.cut = std.bytes.Bytes.new()

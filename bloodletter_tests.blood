@@ -1414,10 +1414,16 @@ priv fn listed(events: Vec<batatui.Event>) -> str {
     out
 }
 
+/// The events after nothing has arrived for `ms` more.
+priv fn quiet_for(mut input: Input, ms: u64) -> Vec<batatui.Event> {
+    let now = input.counted + ms * 1_000_000
+    input.wait(now)
+}
+
 /// The events from input that arrives in these parts.
 priv fn arriving(mut input: Input, parts: Vec<str>) -> str {
     let out = ""
-    for p in parts { out.push(listed(input.add(p))) }
+    for p in parts { out.push(listed(input.add(p, input.counted))) }
     out
 }
 
@@ -1426,26 +1432,26 @@ test "keys, mouse and letters that arrive in parts are put together" {
     let bytes: [u8] = whole
     for cut in 1..bytes.len() {
         let input = Input.new()
-        let first = listed(input.add(bytes[0..cut]))
-        assert "$first${listed(input.add(bytes[cut..]))}" == listed(batatui.decode_events(whole)) && !input.is_waiting()
+        let first = listed(input.add(bytes[0..cut], input.counted))
+        assert "$first${listed(input.add(bytes[cut..], input.counted))}" == listed(batatui.decode_events(whole)) && !input.is_waiting()
     }
     let input = Input.new()
     let one_by_one = ""
-    for i in 0..bytes.len() { one_by_one.push(listed(input.add(bytes[i..i + 1]))) }
+    for i in 0..bytes.len() { one_by_one.push(listed(input.add(bytes[i..i + 1], input.counted))) }
     assert one_by_one == listed(batatui.decode_events(whole)) && one_by_one.starts_with("mouse 65 9 11 key a key \x1b[6~ key é ")
 }
 
 test "a slow paste is one paste, and the escape key doesn't wait long" {
     let input = Input.new()
-    assert arriving(mut input, ["\x1b[200~hello "]).is_empty() && input.wait(200).is_empty()
+    assert arriving(mut input, ["\x1b[200~hello "]).is_empty() && quiet_for(mut input, 200).is_empty()
     assert arriving(mut input, ["quit\x1b[20", "1~j"]) == "paste hello quit key j "
-    assert arriving(mut input, ["\x1b"]).is_empty() && listed(input.wait(25)) == "key \x1b " && !input.is_waiting()
+    assert arriving(mut input, ["\x1b"]).is_empty() && listed(quiet_for(mut input, 25)) == "key \x1b " && !input.is_waiting()
     // Half a mouse code never turns into typed text.
-    assert arriving(mut input, ["\x1b[<65;10"]).is_empty() && input.wait(25).is_empty()
+    assert arriving(mut input, ["\x1b[<65;10"]).is_empty() && quiet_for(mut input, 25).is_empty()
     assert arriving(mut input, [";12M"]) == "mouse 65 9 11 "
     // A paste without an end doesn't take the keyboard forever.
-    assert arriving(mut input, ["\x1b[200~abc"]).is_empty() && listed(input.wait(5000)) == "paste abc "
-    assert input.add([0xff, 'a', 'b', 'c', 'd']).len() == 5 && !input.is_waiting()
+    assert arriving(mut input, ["\x1b[200~abc"]).is_empty() && listed(quiet_for(mut input, 5000)) == "paste abc "
+    assert input.add([0xff, 'a', 'b', 'c', 'd'], input.counted).len() == 5 && !input.is_waiting()
 }
 
 test "the end of a paste that is too long is dropped, not typed" {
@@ -1460,8 +1466,8 @@ test "the end of a paste that is too long is dropped, not typed" {
 
 test "a stray byte doesn't take the keys after it" {
     let input = Input.new()
-    assert listed(input.add([0xe9])).is_empty() && listed(input.add(['q'])).ends_with("key q ") && !input.is_waiting()
-    assert listed(input.add([0xe9, 3])).ends_with("key \x03 ") && listed(input.add([0x80, 'q'])).ends_with("key q ")
+    assert listed(input.add([0xe9], input.counted)).is_empty() && listed(input.add(['q'], input.counted)).ends_with("key q ") && !input.is_waiting()
+    assert listed(input.add([0xe9, 3], input.counted)).ends_with("key \x03 ") && listed(input.add([0x80, 'q'], input.counted)).ends_with("key q ")
 }
 
 test "a paste without an end can't lock the keyboard" {
@@ -1472,7 +1478,7 @@ test "a paste without an end can't lock the keyboard" {
     let out = ""
     for _ in 0..6u64 {
         out.push(arriving(mut input, ["q"]))
-        out.push(listed(input.wait(1000)))
+        out.push(listed(quiet_for(mut input, 1000)))
     }
     assert out == "paste abcqqqqq key q " || out == "paste abcqqqqq "
 }

@@ -106,14 +106,14 @@ priv fn open_file(mut app: App, path: str, section: str) needs { std.sys.Fs } {
 }
 
 /// Waits for input, but not longer than `wait` milliseconds. The end of the input counts as Ctrl-D.
-priv fn read_events(mut input: Input, wait: i32) -> Vec<batatui.Event> needs { std.sys.Stdio, WinConsole, std.os.Libc } fails { std.sys.IoError } {
+priv fn read_events(mut input: Input, wait: i32) -> Vec<batatui.Event> needs { std.sys.Stdio, std.sys.Clock, WinConsole, std.os.Libc } fails { std.sys.IoError } {
     let ms = if input.is_waiting() && wait > ESCAPE_MS { ESCAPE_MS } else { wait }
     match wait_for_input(ms) {
         .Ready => {}
-        .Nothing => { return input.wait(ms) }
+        .Nothing => { return input.wait(std.sys.Clock.now()) }
         .Ended => { return [.Key("\x04")] }
     }
     let bytes = std.bytes.Bytes.new()
     if !read_input(mut bytes)? { return [.Key("\x04")] }
-    input.add(bytes.into_vec())
+    input.add(bytes.into_vec(), std.sys.Clock.now())
 }
