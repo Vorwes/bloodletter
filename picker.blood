@@ -165,7 +165,7 @@ priv fn draw_themes(mut app: App, body: batatui.Rect, mut b: batatui.Buffer) {
         if chosen { b.paint(line, app.theme.choice_style()) }
         let style = if chosen { app.theme.choice_style() } else { app.theme.page_style() }
         let _ = b.write(line, " ${shorten(app.themes[i].name, batatui.sub(line.w, 10))}", style)
-        let note = if !app.themes[i].file.errors.is_empty() { "broken " } else if app.themes[i].path.is_empty() { "" } else { "yours " }
+        let note = if !app.themes[i].file.errors.is_empty() { "broken " } else { "" }
         b.label(line, note, .Right, if chosen { style } else { app.theme.muted_style() })
     }
 }

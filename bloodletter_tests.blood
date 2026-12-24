@@ -1083,7 +1083,7 @@ test "your own themes are listed, and broken ones can't be kept" {
         styled(mut app, "j\r")
         assert app.mode == .Themes && app.notice.starts_with("b-bad: line 1") && app.theme.background == .Rgb(0, 0, 0)
         let shown = screen(mut app, 60, 14).plain()
-        assert shown.contains("yours") && shown.contains("broken") && !app.save_theme
+        assert !shown.contains("yours") && shown.contains("broken") && !app.save_theme
     }
 }
 
