@@ -443,6 +443,14 @@ priv fn open_choice(mut app: App) {
     else { app.request = .Some(Request { path: node.path.clone(), section: "" }) }
 }
 
+priv fn edit_choice(mut app: App) {
+    if app.explorer.choice >= app.explorer.nodes.len() { return }
+    let node = app.explorer.nodes[app.explorer.choice].clone()
+    if node.folder { return }
+    if node.path == app.path { return edit_page(mut app) }
+    app.edit = .Some(Edit { path: node.path.clone(), line: 0 })
+}
+
 priv fn set_open(mut app: App, path: str, open: bool) {
     if open { let _ = app.explorer.open.insert(path.clone()) } else { let _ = app.explorer.open.remove(path) }
     app.explorer.select = path.clone()
@@ -498,6 +506,7 @@ priv fn files_key(mut app: App, key: str) -> batatui.Action {
         "h" | "\x1b[D" | "\x7f" | "\x08" => go_out(mut app)
         "-" => go_up(mut app)
         "/" => start_filter(mut app)
+        "E" => edit_choice(mut app)
         "?" => show_help(mut app)
         "t" => toggle_contents(mut app)
         "T" => show_themes(mut app)

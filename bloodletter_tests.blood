@@ -1275,7 +1275,55 @@ test "every block knows its line in the file" {
     assert parse(long_document()).lines[58] == 117
 }
 
+/// The line the editor would open at after pressing `keys`.
+priv fn line_after(mut app: App, keys: str) -> u64 {
+    press(mut app, keys)
+    press(mut app, "E")
+    if std.mem.replace(mut app.edit, .None) is .Some(e) { e.line } else { 0 }
+}
+
+test "E edits the file at the place the reader is at" {
+    let code = ""
+    for i in 1..=40u64 { code.push("line $i\n") }
+    let app = sample_app("# Top\n\n[a](b.md)\n\n```\n$code```\n\n| a |\n|---|\n| find me |\n\n## End\n", 60, 14)
+    assert line_after(mut app, "") == 1 && line_after(mut app, "l") == 3
+    // The top row is the first line of code after 4 rows, and code starts on line 6.
+    assert line_after(mut app, "\x1bjjjj") == 6 && line_after(mut app, "jjj") == 9
+    assert line_after(mut app, "/find\r") == 50
+    assert line_after(mut app, "\x1bg]]") == 52 && line_after(mut app, "g") == 1
+}
+
+test "E edits the chosen file, and says why it can't edit text from a pipe" {
+    provide { std.sys.MemFs, std.sys.Clock.Test } {
+        make_folders()?
+        let app = reader_at("/w/zeta.md", 100)
+        explore(mut app, "e")
+        press(mut app, "gE")
+        assert app.edit is .None
+        press(mut app, "GE")
+        assert app.edit is .Some(e) && e.path == "/w/zeta.md" && e.line == 1
+        app.edit = .None
+        press(mut app, "kE")
+        assert app.edit is .Some(e) && e.path == "/w/beta.MARKDOWN" && e.line == 0
+    }
+    let piped = App.new("/w/$PIPE_NAME", parse("text"))
+    let _ = screen(mut piped, 80, 10)
+    press(mut piped, "E")
+    assert piped.edit is .None && screen(mut piped, 80, 10).plain().contains("no file to edit")
+}
+
 test "saving a file that reads the same still updates the lines" {
     let app = sample_app("a\n\nb", 60, 14)
     assert !app.reload(parse("a\n\n\n\nb")) && app.doc.lines == [1, 5]
+}
+
+test "editors get their own arguments and the line in the way they want it" {
+    assert split_words("code --wait") == ["code", "--wait"] && split_words("  ") == []
+    assert split_words("\"C:\\My Tools\\ed.exe\" -n '' a'b c'") == ["C:\\My Tools\\ed.exe", "-n", "", "ab c"]
+    assert editor_name("/usr/bin/nvim") == "nvim" && editor_name("Code.CMD") == "Code" && editor_name(".exe") == ".exe"
+    assert place_arguments("nvim", "/a b.md", 7) == ["+7", "/a b.md"] && place_arguments("nvim", "/a.md", 0) == ["/a.md"]
+    assert place_arguments("Code", "/a.md", 7) == ["--goto", "/a.md:7"] && place_arguments("hx", "/a.md", 7) == ["/a.md:7"]
+    assert place_arguments("mine", "/a.md", 7) == ["/a.md"]
+    let line = script_line("C:\\My Tools\\code.cmd", ["code", "--wait"], ["--goto", "C:\\a & b.md:7"])
+    assert line == "/d /s /c \"\"C:\\My Tools\\code.cmd\" \"--wait\" \"--goto\" \"C:\\a & b.md:7\"\""
 }

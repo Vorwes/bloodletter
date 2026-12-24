@@ -58,6 +58,8 @@ pub struct App {
     pub picked: Option<Link> = .None
     pub history: Vec<Visit> = []
     pub request: Option<Request> = .None
+    /// The file to open in the editor, which `run_reader` does.
+    pub edit: Option<Edit> = .None
     /// Whether the file explorer is open. It takes the place of the contents.
     pub files: bool = false
     pub explorer: Explorer = Explorer {}
@@ -276,6 +278,7 @@ priv fn reading_key(mut app: App, key: str) -> batatui.Action {
         }
         "?" => show_help(mut app)
         "e" => toggle_files(mut app)
+        "E" => edit_page(mut app)
         "T" => show_themes(mut app)
         "/" => {
             clear_search(mut app)
@@ -295,6 +298,23 @@ priv fn reading_key(mut app: App, key: str) -> batatui.Action {
         _ => { return .Continue }
     }
     .Redraw
+}
+
+priv fn edit_page(mut app: App) {
+    if last_part(app.path) == PIPE_NAME { app.notice = "This came through a pipe, so there is no file to edit"; return }
+    app.edit = .Some(Edit { path: app.path.clone(), line: line_here(app) })
+}
+
+/// The line of the file the reader is at: the link or match they picked, the heading they jumped to, or
+/// the top of the screen.
+priv fn line_here(app: App) -> u64 {
+    let row = app.top
+    if app.picked is .Some(link) && on_screen(app, link.spots[0]) { row = link.spots[0].row }
+    else if app.current < app.matches.hits.len() && app.matches.hits[app.current] >= app.top && app.matches.hits[app.current] < app.top + app.height {
+        row = app.matches.hits[app.current]
+    } else if app.jumped is .Some(h) { row = heading_row(app, h) }
+    if row >= app.page.rows.len() { return 0 }
+    app.doc.lines[app.page.rows[row].block] + app.page.rows[row].below
 }
 
 priv fn show_help(mut app: App) {

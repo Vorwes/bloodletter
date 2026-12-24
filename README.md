@@ -72,6 +72,7 @@ Press `?` for the keys and `q` to quit. When the output is a pipe, blt prints th
 | Enter or click | Open the link |
 | `backspace` | Go back |
 | `e` | Show or hide the files |
+| `E` | Edit the file in your editor |
 | `/` then `n` `N` | Search, then next or previous match |
 | `esc` | Clear the search |
 | `T` | Choose a color theme |
@@ -80,6 +81,15 @@ Press `?` for the keys and `q` to quit. When the output is a pipe, blt prints th
 
 In the table of contents, `j` and `k` move through the headings and the page follows. Enter or `tab`
 keeps the new place, and `esc` goes back to where you were.
+
+## Editing
+
+`E` opens the file in your editor, at the line you're reading. Close the editor to come back to the
+updated page. In the file explorer, `E` edits the chosen file.
+
+`blt` uses the editor in `VISUAL` or `EDITOR`, such as `nvim` or `code --wait`. If neither is set, it
+uses one that comes with your system. Vim, Neovim, Emacs, nano, micro, Helix, Kakoune, VS Code, Zed,
+Sublime Text and a few others open at the right line, and any other editor opens the file.
 
 ## Files
 

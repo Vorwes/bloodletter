@@ -15,6 +15,9 @@ priv fn own_path_in(flavor: std.path.PathFlavor, path: str) -> str {
     drive
 }
 
+/// A path for other programs. Some on Windows take `/` for the start of an option.
+pub fn native_path(path: str) -> str { if std.os.target() is .Windows { std.text.replace(path, "/", "\\") } else { path.clone() } }
+
 /// `path` as seen from the folder `base`, without `.` and `..`.
 pub fn path_from(base: str, path: str) -> str { path_from_in(std.path.host_flavor(), base, path) }
 

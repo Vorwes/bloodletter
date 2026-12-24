@@ -1,0 +1,126 @@
+namespace bloodletter
+
+/// A file to open in the reader's editor. The line counts from 1, and 0 leaves it to the editor.
+pub struct Edit { pub path: str, pub line: u64 }
+
+/// Tried in this order if the reader hasn't set an editor.
+const EDITORS: [str; 4] = ["editor", "nano", "vim", "vi"]
+const WINDOWS_EDITORS: [str; 2] = ["edit", "notepad"]
+
+/// Opens a file in the editor and waits until it closes. Returns what went wrong, or nothing.
+pub fn run_editor(edit: Edit) -> str needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+    let words = editor_words()
+    if words.is_empty() { return "No editor found. Set EDITOR to the one you use" }
+    let name = editor_name(words[0])
+    let .Some(program) = std.sys.which(words[0], .AllowScripts) else { return "Can't find the editor ${clean(name)}. Check EDITOR" }
+    let arguments = place_arguments(name, native_path(edit.path), edit.line)
+    let argv: Vec<std.bytes.Bytes> = []
+    let script: Option<str> = .None
+    if is_script(program) {
+        // cmd.exe replaces %NAME% even in quotes, and then the name of a file could run a program.
+        if edit.path.contains("%") { return "${clean(name)} can't open a file with % in its path" }
+        script = .Some(script_line(program, words, arguments))
+        argv.push(raw_word(std.sys.Env.var_non_empty("COMSPEC") ?? "cmd.exe"))
+    } else {
+        argv.push(raw_word(program))
+        for i in 1..words.len() { argv.push(raw_word(words[i])) }
+        for a in arguments { argv.push(raw_word(a)) }
+    }
+    // Editors in a window of their own leave this on screen until they close.
+    std.sys.Stdio.write_out("Waiting for ${clean(name)} to close…") ?? ()
+    defer { std.sys.Stdio.write_out("\r\x1b[K") ?? () }
+    let options = std.sys.SpawnOptions { stdin: .Inherit, stdout: .Inherit, stderr: .Inherit, own_group: false, reset_sigpipe: true, detached: false }
+    let command = std.sys.RawCommand.new(move argv)
+    command.raw_win_args = script
+    let exit = std.sys.run_raw_inherit(command, options) catch {
+        std.sys.IoError { kind, .. } => { return "Can't start ${clean(name)}: ${kind.message()}" }
+    }
+    match exit {
+        .Code { code } => if code == 0 { "" } else { "${clean(name)} ended with error $code" }
+        _ => "${clean(name)} was stopped"
+    }
+}
+
+/// Windows only starts these through cmd.exe. VS Code's `code` is one.
+priv fn is_script(program: str) -> bool {
+    let small = std.text.ascii_lower_str(program).clone()
+    std.os.target() is .Windows && (small.ends_with(".cmd") || small.ends_with(".bat"))
+}
+
+/// What cmd.exe needs to run a script. It takes away the outer quotes and keeps the others.
+priv fn script_line(program: str, words: Vec<str>, arguments: Vec<str>) -> str {
+    let line = "/d /s /c \"\"$program\""
+    for i in 1..words.len() { line.push(" \"${words[i]}\"") }
+    for a in arguments { line.push(" \"$a\"") }
+    line.push("\"")
+    line
+}
+
+priv fn raw_word(word: str) -> std.bytes.Bytes {
+    let bytes = std.bytes.Bytes.new()
+    bytes.push_bytes(word)
+    bytes
+}
+
+/// The editor and its own arguments, as in `code --wait`.
+priv fn editor_words() -> Vec<str> needs { std.sys.Env, std.sys.Fs } {
+    let set = std.sys.Env.var_non_empty("VISUAL") ?? std.sys.Env.var_non_empty("EDITOR") ?? ""
+    if !set.trim().is_empty() {
+        // A path with spaces in it is often set without quotes.
+        if std.sys.which(set, .AllowScripts) is .Some(_) { return [set] }
+        return split_words(set)
+    }
+    if std.os.target() is .Windows {
+        for e in WINDOWS_EDITORS { if std.sys.which(e, .BinaryOnly) is .Some(_) { return [e.clone()] } }
+    } else {
+        for e in EDITORS { if std.sys.which(e, .BinaryOnly) is .Some(_) { return [e.clone()] } }
+    }
+    []
+}
+
+/// Splits at spaces that aren't in quotes.
+priv fn split_words(text: str) -> Vec<str> {
+    let words: Vec<str> = []
+    let word = ""
+    let quote: Option<u32> = .None
+    let started = false
+    for c in text.chars() {
+        if quote is .Some(q) {
+            if c == q { quote = .None } else { std.text.push_scalar(mut word, c) }
+        } else if c == '"' || c == '\'' {
+            quote = .Some(c)
+            started = true
+        } else if c == ' ' || c == '\t' {
+            if started { words.push(std.mem.replace(mut word, "")) }
+            started = false
+        } else {
+            std.text.push_scalar(mut word, c)
+            started = true
+        }
+    }
+    if started { words.push(word) }
+    words
+}
+
+/// `C:/Tools/nvim.exe` is `nvim`.
+priv fn editor_name(program: str) -> str {
+    let name = last_part(own_path(program))
+    let small = std.text.ascii_lower_str(name).clone()
+    for ending in [".exe", ".cmd", ".bat", ".com"] {
+        if small.ends_with(ending) && small.len() > ending.len() { return name[0..name.len() - ending.len()].clone() }
+    }
+    name.clone()
+}
+
+/// The arguments that open a file at a line. Editors have different ways to say it. One that isn't known
+/// here only gets the file, because it could take the line for the name of a second file.
+priv fn place_arguments(editor: str, path: str, line: u64) -> Vec<str> {
+    if line == 0 { return [path.clone()] }
+    match std.text.ascii_lower_str(editor) {
+        "vi" | "vim" | "nvim" | "gvim" | "mvim" | "view" | "editor" | "nano" | "pico" | "micro" | "emacs" | "emacsclient" | "kak" | "joe" | "mg" | "ne" => ["+$line", path.clone()]
+        "hx" | "helix" | "zed" | "zeditor" | "subl" | "edit" => ["$path:$line"]
+        "code" | "code-insiders" | "codium" | "vscodium" | "cursor" | "windsurf" => ["--goto", "$path:$line"]
+        "notepad++" => ["-n$line", path.clone()]
+        _ => [path.clone()]
+    }
+}
