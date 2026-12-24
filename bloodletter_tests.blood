@@ -1174,3 +1174,13 @@ test "an empty file opens" {
     press(mut app, "jGo/x\r]n[")
     assert screen(mut app, 40, 8).plain().contains("test.md")
 }
+
+test "Windows paths become paths with slashes" {
+    let w: std.path.PathFlavor = .Windows
+    assert own_path_in(w, "c:\\Users\\me\\a.md") == "C:/Users/me/a.md" && own_path_in(.Posix, "a\\b") == "a\\b"
+    assert path_from_in(w, "C:\\Users\\me", "notes\\..\\a.md") == "C:/Users/me/a.md"
+    assert path_from_in(w, "C:\\Users", "d:/x/./b.md") == "D:/x/b.md" && path_from_in(w, "C:/Users/me", "../../..") == "C:/"
+    assert folder_of_in(w, "C:/Users/a.md") == "C:/Users" && folder_of_in(w, "C:/Users") == "C:/" && folder_of_in(w, "C:/") == ""
+    assert folder_of_in(.Posix, "/a") == "/" && folder_of_in(.Posix, "/") == "" && folder_of_in(.Posix, "a.md") == ""
+    assert is_under("C:/", "C:/Users") && !is_under("C:/", "C:/") && is_under("/", "/a") && !is_under("/a", "/ab")
+}

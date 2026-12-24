@@ -41,8 +41,7 @@ priv fn decode(s: view str) -> str {
 
 /// A path written in the file `from`, as a path that can be opened.
 pub fn resolve(from: str, path: str) -> str {
-    if path.starts_with("/") { return std.path.normalize(path) }
-    std.path.normalize(std.path.join(std.path.parent(from) ?? ".", path))
+    path_from(folder_of(from), path)
 }
 
 /// The name GitHub gives a heading in links: `Set up, fast!` becomes `set-up-fast`.

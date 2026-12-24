@@ -1,0 +1,34 @@
+namespace bloodletter
+
+/// A path from outside, as blt writes it. Inside blt every path uses `/`, which Windows understands
+/// too, so only this file has to know about `\` and drives such as `C:`.
+pub fn own_path(path: str) -> str { own_path_in(std.path.host_flavor(), path) }
+
+priv fn own_path_in(flavor: std.path.PathFlavor, path: str) -> str {
+    if !(flavor is .Windows) { return path.clone() }
+    let out = std.text.replace(path, "\\", "/")
+    if out.len() < 2 || out.byte(1) != ':' { return out }
+    // Drives are written both ways, but the same file should always have one name.
+    let letter = out[0..1].clone()
+    let drive = std.text.ascii_upper_str(letter).clone()
+    drive.push(out[1..])
+    drive
+}
+
+/// `path` as seen from the folder `base`, without `.` and `..`.
+pub fn path_from(base: str, path: str) -> str { path_from_in(std.path.host_flavor(), base, path) }
+
+priv fn path_from_in(flavor: std.path.PathFlavor, base: str, path: str) -> str {
+    own_path_in(flavor, std.path.normalize_in(flavor, std.path.join_in(flavor, base, path)))
+}
+
+/// The folder a path is in, or nothing for the top one.
+pub fn folder_of(path: str) -> str { folder_of_in(std.path.host_flavor(), path) }
+
+priv fn folder_of_in(flavor: std.path.PathFlavor, path: str) -> str {
+    if std.path.is_root_in(flavor, path) { return "" }
+    own_path_in(flavor, std.path.parent_in(flavor, path) ?? "")
+}
+
+/// A folder's path with the `/` that comes before a name in it. The top folder already ends with one.
+pub fn with_slash(folder: str) -> str { if folder.ends_with("/") { folder.clone() } else { "$folder/" } }

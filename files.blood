@@ -132,10 +132,10 @@ priv fn forget_folder(mut x: Explorer, path: str) {
         if w.path != path && !is_under(w.path, path) { keep.push(Watched { path: w.path.clone(), stamp: w.stamp }) }
     }
     x.useless = move keep
-    let folder = std.path.parent(path) ?? ""
+    let folder = folder_of(path)
     while is_under(x.root, folder) {
         let _ = x.useful.remove(folder)
-        folder = std.path.parent(folder) ?? ""
+        folder = folder_of(folder)
     }
 }
 
@@ -190,7 +190,7 @@ priv fn find_files(mut x: Explorer) needs { std.sys.Fs, std.sys.Clock } {
                 if !e.link && e.name != "node_modules" { folders.push(move path) }
                 continue
             }
-            let from = if x.root == "/" { 1 } else { x.root.len() + 1 }
+            let from = with_slash(x.root).len()
             let name = path[from..].clone()
             x.found.push(Node { path, name, folder: false, depth: 0, open: false })
         }
@@ -310,14 +310,14 @@ priv fn add_folder(mut app: App, mut nodes: Vec<Node>, path: str, depth: u64, de
 }
 
 priv fn is_under(root: str, path: str) -> bool {
-    !root.is_empty() && !path.is_empty() && (root == "/" || path.starts_with("$root/"))
+    !root.is_empty() && !path.is_empty() && path != root && path.starts_with(with_slash(root))
 }
 
 /// Unfolds every folder between the root and a file.
 priv fn open_parents(mut x: Explorer, path: str) {
-    let folder = std.path.parent(path) ?? ""
+    let folder = folder_of(path)
     while is_under(x.root, folder) {
-        let up = std.path.parent(folder) ?? ""
+        let up = folder_of(folder)
         let _ = x.open.insert(move folder)
         folder = move up
     }
@@ -339,7 +339,7 @@ priv fn files_width(app: App) -> u64 {
 priv fn toggle_files(mut app: App) {
     if files_width(app) > 0 || files_whole(app) { return close_files(mut app) }
     if !app.path.is_empty() && !is_under(app.explorer.root, app.path) {
-        app.explorer.root = std.path.normalize(std.path.parent(app.path) ?? ".")
+        app.explorer.root = folder_of(app.path)
     }
     app.files = true
     app.contents = false
@@ -361,7 +361,7 @@ priv fn close_files(mut app: App) {
 /// Makes the folder above the root the new root.
 priv fn go_up(mut app: App) {
     let old = app.explorer.root.clone()
-    let up = std.path.parent(old) ?? ""
+    let up = folder_of(old)
     if up.is_empty() || up == old { return }
     app.explorer.root = move up
     let _ = app.explorer.open.insert(old.clone())
