@@ -22,12 +22,12 @@ to your window. When the output is a pipe, it prints the page as plain text inst
 | `g` `G` | Go to the start or the end |
 | `[` `]` | Previous or next heading |
 | `t` | Show or hide the table of contents. Click a heading to go to it |
-| `tab` | Move between the page and the table of contents |
+| `tab` | Move between the page and the sidebar |
 | `o` | Outline: pick a heading with `j` `k` and Enter |
 | `l` `L` | Next or previous link |
 | Enter or click | Open the link |
 | `backspace` | Go back |
-| `e` | Browse files |
+| `e` | Show or hide the files |
 | `/` then `n` `N` | Search, then next or previous match |
 | `esc` | Clear the search |
 | `?` | Help |
@@ -36,8 +36,23 @@ to your window. When the output is a pipe, it prints the page as plain text inst
 In the table of contents, `j` and `k` move through the headings and the page follows. Enter or `tab`
 keeps the new place, and `esc` goes back to where you were.
 
-The file explorer lists folders and Markdown files. Enter or a click opens one, `h` goes up a folder, and
-`esc` goes back to the page. Hidden files are left out.
+## Files
+
+`e` opens a tree of folders and Markdown files on the left. It stays open while you read.
+
+| Key | Action |
+|---|---|
+| `j` `k`, arrows | Move through the tree |
+| Enter, `l` or click | Open a file, or fold and unfold a folder |
+| `h` | Fold the folder, or go out of it |
+| `-`, or click the top row | Show the folder above |
+| `/` | Find a file by name in this folder and the ones inside it |
+| `esc` or `tab` | Go to the page. `tab` comes back |
+| `e` | Close the tree |
+
+Hidden files are left out, and `/` skips `node_modules`.
+
+## Links and changes
 
 Links to other Markdown files and to sections (`guide.md`, `#keys`, `guide.md#keys`) open inside blt.
 
@@ -59,7 +74,7 @@ After changing `package.blood`, run `blood pkg lock`.
 ## Limits
 
 - The table of contents needs a window at least 64 columns wide. In narrower ones,
-  `t` and `tab` open the outline.
+  `t` and `tab` open the outline, and the files take the whole window.
 - Images show as their description. Footnotes and math show as plain text.
 - Web links open with your terminal's own link support, if it has any. Links to other kinds of local
   files don't open.
