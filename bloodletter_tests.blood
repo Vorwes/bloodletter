@@ -77,6 +77,12 @@ test "the status bar shows the file name and the current section" {
     assert text.contains("notes.md  Part 2") && !text.contains("/very")
 }
 
+test "the line above the status bar spans the whole window" {
+    let app = sample_app("hello", 140, 10)
+    let b = screen(mut app, 140, 10)
+    for x in 0..140u64 { assert b.cells[b.index(x, 8)].symbol == "─" }
+}
+
 test "tables align their columns" {
     let out = shown("| a | num |\n|:--|--:|\n| long | 7 |\n", 40)
     assert out == "a    │ num\n─────┼────\nlong │   7\n"

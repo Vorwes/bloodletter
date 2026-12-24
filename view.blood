@@ -59,8 +59,9 @@ priv fn draw_status(app: App, area: batatui.Rect, mut frame: batatui.Frame) {
     let x = page_left(app, area)
     let bar = batatui.rect(x, area.bottom() - 1, batatui.min(app.page.width, area.right() - x), 1)
     if bar_rows(area.h) == 2 {
-        let line = std.text.repeat("─", bar.w)
-        let _ = frame.buffer.write(batatui.rect(bar.x, bar.y - 1, bar.w, 1), line, divider_style())
+        // Runs across the whole window, so it can't be mistaken for a line in the document.
+        let line = std.text.repeat("─", area.w)
+        let _ = frame.buffer.write(batatui.rect(area.x, bar.y - 1, area.w, 1), line, divider_style())
     }
     if app.mode == .Searching {
         let used = frame.buffer.write(bar, "/", marker_style())
