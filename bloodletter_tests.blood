@@ -1775,3 +1775,21 @@ test "the search through all files finds text with tabs and invisible characters
     for l in text_lines(doc) { all.push("${l.text}|") }
     assert all == "red fox and important|red fox|red fox|ab|ab|"
 }
+
+test "with the explorer open, s searches the folder it shows" {
+    provide { std.sys.MemFs, std.sys.Clock.Test } {
+        make_folders()?
+        std.sys.Fs.make_dir_all("/x")?
+        std.sys.write_text("/x/b.md", "# elsewhere")?
+        let app = reader_at("/x/b.md", 100)
+        app.files = true
+        app.mode = .Files
+        explore(mut app, "salpha")
+        assert app.finder.root == "/w" && found_list(app) == "Alpha.md: *Alpha.md|"
+        app.files = false
+        explore(mut app, "\x1b")
+        app.mode = .Reading
+        explore(mut app, "s\x15elsewhere")
+        assert app.finder.root == "/x" && app.finder.hits.len() == 1
+    }
+}

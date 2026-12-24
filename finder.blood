@@ -58,9 +58,9 @@ const MAX_KEPT: u64 = 268435456
 const FINDER_HEAD: u64 = 2
 
 priv fn start_finder(mut app: App) {
-    // The same folder as in the explorer, or the one around the open file.
+    // The folder the explorer shows. While it's closed, that can be far from the open file.
     let root = app.explorer.root.clone()
-    if !app.path.is_empty() && !is_under(root, app.path) { root = folder_of(app.path) }
+    if !app.files && !app.path.is_empty() && !is_under(root, app.path) { root = folder_of(app.path) }
     app.behind = app.mode
     app.mode = .Finding
     app.finder.again = chosen_hit(app.finder)
