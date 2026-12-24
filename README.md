@@ -14,18 +14,35 @@ It is written in [Blood](https://blood-lang.org) with [batatui](https://github.c
 
 ## Install
 
-You need [Blood](https://github.com/anomalyco/blood) to build it.
+Download the file for your system from [Releases](https://github.com/Vorwes/bloodletter/releases/latest), and
+put `blt` in a folder that is on your `PATH`.
+
+| System | File |
+|---|---|
+| Linux | `blt-linux-x86_64.tar.gz` or `blt-linux-arm64.tar.gz` |
+| macOS 15 or newer, Apple silicon | `blt-macos-arm64.tar.gz` |
+| Windows 10 or 11 | `blt-windows-x86_64.zip` |
+
+On Linux and macOS, this does it. Change the file name for your system:
+
+```sh
+curl -fsSL https://github.com/Vorwes/bloodletter/releases/latest/download/blt-linux-x86_64.tar.gz | tar xz
+mkdir -p ~/.local/bin && mv blt-*/blt ~/.local/bin/
+```
+
+The programs aren't signed. If you download with a browser, macOS blocks `blt` until you run
+`xattr -d com.apple.quarantine blt`, and Windows may ask before the first start. On Windows, use
+[Windows Terminal](https://aka.ms/terminal).
+
+### Build it yourself
+
+You need [Blood](https://github.com/anomalyco/blood).
 
 ```sh
 git clone https://github.com/Vorwes/bloodletter.git
 cd bloodletter
 blood build -o blt
-mkdir -p ~/.local/bin && cp blt ~/.local/bin/
 ```
-
-If your shell can't find `blt` after that, add `~/.local/bin` to your `PATH`.
-
-So far it has only been tried on Linux.
 
 ## Use
 
@@ -92,6 +109,8 @@ To get your own, tell your coding agent what you want:
 Read ~/.config/bloodletter/AGENTS.md, then make me a theme: dark green, like a forest
 ```
 
+On Windows the file is `%APPDATA%\bloodletter\AGENTS.md`.
+
 It makes the theme and switches to it, and an open blt changes colors in front of you. Keep talking to it
 until you like the result. To add a theme someone shared, give your agent the link. `y` in the theme list
 copies the first part of that line.
@@ -126,6 +145,9 @@ blood check main.blood bloodletter_tests.blood
 Name the files when you run `blood check`. On its own it also checks batatui's demo program, which
 asks for more access than `package.blood` gives it, and fails. Here batatui only draws. It can't use
 your terminal, files or network by itself.
+
+To release a version, change it in `package.blood` and `main.blood`, then push a tag such as `v0.1.0`.
+GitHub builds and tests every system and makes a draft release.
 
 After changing `package.blood`, run `blood pkg lock`. After changing the `themes` folder, run
 `sh tools/bundle-themes.sh`.
