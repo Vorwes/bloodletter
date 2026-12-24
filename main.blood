@@ -33,6 +33,8 @@ priv fn run(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Tty, std.sys.Stdio
     if printing && args.is_empty() { return wrong_usage() }
     let app = App.new("", parse(""))
     app.home = std.sys.home_dir() ?? ""
+    app.config = config
+    start_theme(mut app)
     let path = full_path(given)?
     if !printing && kind_of(given) == .Dir {
         // Fails here if the folder can't be read, before the screen changes.

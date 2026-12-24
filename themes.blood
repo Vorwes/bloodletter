@@ -127,7 +127,7 @@ priv fn linear(v: u8) -> f64 {
 priv fn tenths(n: u64) -> str { "${n / 10}.${n % 10}" }
 
 /// A theme by name, with the file it came from. `path` is empty for the ones that ship with blt.
-pub struct NamedTheme { pub name: str, pub path: str, pub file: ThemeFile }
+pub struct NamedTheme { pub name: str, pub path: str = "", pub file: ThemeFile = ThemeFile {}, pub stamp: Option<Stamp> = .None }
 
 /// The reader's own themes are in the `themes` folder of `config`, blt's folder for settings.
 pub fn theme_path(config: str, name: str) -> str { "$config/themes/$name.toml" }
@@ -144,8 +144,11 @@ pub fn is_theme_name(name: str) -> bool {
 pub fn load_theme(config: str, name: str) -> Option<NamedTheme> needs { std.sys.Fs } {
     if !is_theme_name(name) { return .None }
     let path = theme_path(config, name)
-    if !config.is_empty() && kind_of(path) == .File { return .Some(NamedTheme { name: name.clone(), file: load_theme_file(path), path }) }
-    for t in BUNDLED_THEMES { if t.0 == name { return .Some(NamedTheme { name: name.clone(), path: "", file: read_theme(t.1) }) } }
+    if !config.is_empty() && kind_of(path) == .File {
+        let stamp = stamp_of(path)
+        return .Some(NamedTheme { name: name.clone(), file: load_theme_file(path), path, stamp })
+    }
+    for t in BUNDLED_THEMES { if t.0 == name { return .Some(NamedTheme { name: name.clone(), file: read_theme(t.1) }) } }
     .None
 }
 

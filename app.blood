@@ -4,7 +4,7 @@ const MAX_WIDTH: u64 = 100
 const WHEEL_ROWS: u64 = 3
 
 @derive(Copy, Eq)
-pub enum Mode { Reading, Searching, Contents, Outline, Files, Filtering, Help }
+pub enum Mode { Reading, Searching, Contents, Outline, Files, Filtering, Themes, Help }
 
 pub struct App {
     /// The file as given, and the same without characters that could harm the terminal.
@@ -14,7 +14,20 @@ pub struct App {
     /// What the file looked like when `doc` was read, to notice changes.
     pub stamp: Option<Stamp> = .None
     pub page: Page
+    /// The colors on screen, and the theme they are from.
     pub theme: Theme = Theme {}
+    pub wearing: NamedTheme = NamedTheme { name: "blood" }
+    /// What to go back to if the reader leaves the theme picker without choosing.
+    pub before: NamedTheme = NamedTheme { name: "blood" }
+    pub colors_before: Theme = Theme {}
+    pub themes: Vec<NamedTheme> = []
+    pub theme_choice: u64 = 0
+    pub theme_top: u64 = 0
+    /// Set to have `update_themes` read the themes, or save the choice.
+    pub list_themes: bool = false
+    pub save_theme: bool = false
+    /// The folder for blt's settings.
+    pub config: str = ""
     /// The first visible row, and how many rows fit on screen.
     pub top: u64 = 0
     pub height: u64 = 1
@@ -44,7 +57,7 @@ pub struct App {
     pub explorer: Explorer = Explorer {}
     /// The home folder, to show paths in it as `~`.
     pub home: str = ""
-    /// What to return to when the help closes.
+    /// What to return to when the help or the theme picker closes.
     pub behind: Mode = .Reading
     /// A message in the status bar, until the next key.
     pub notice: str = ""
@@ -174,7 +187,7 @@ pub fn App.handle(mut app: App, event: batatui.Event) -> batatui.Action {
     match event {
         .Tick => .Continue
         .Mouse { button, x, y, released } => {
-            let on_side = files_whole(app) || ((app.mode == .Reading || app.mode == .Contents || using_files(app.mode)) && x < side_width(app))
+            let on_side = (app.mode == .Reading || app.mode == .Contents || using_files(app.mode)) && (files_whole(app) || x < side_width(app))
             if button == 0 && !released {
                 app.notice = ""
                 if on_side {
@@ -206,6 +219,7 @@ pub fn App.handle(mut app: App, event: batatui.Event) -> batatui.Action {
                 .Outline => outline_key(mut app, key)
                 .Files => files_key(mut app, key)
                 .Filtering => filter_key(mut app, key)
+                .Themes => themes_key(mut app, key)
                 .Help => { app.mode = app.behind; .Redraw }
             }
         }
@@ -217,6 +231,7 @@ priv fn wheel(mut app: App, button: u64, on_side: bool) -> batatui.Action {
     if button != 64 && button != 65 { return .Continue }
     let down = button == 65
     if app.mode == .Outline { move_choice(mut app, down); return .Redraw }
+    if app.mode == .Themes { return themes_key(mut app, if down { "j" } else { "k" }) }
     if on_side {
         if app.files { scroll_files(mut app, down) } else { scroll_contents(mut app, down) }
         return .Redraw
@@ -255,6 +270,7 @@ priv fn reading_key(mut app: App, key: str) -> batatui.Action {
         }
         "?" => show_help(mut app)
         "e" => toggle_files(mut app)
+        "T" => show_themes(mut app)
         "/" => {
             clear_search(mut app)
             app.origin = app.top
@@ -279,6 +295,9 @@ priv fn show_help(mut app: App) {
     app.behind = app.mode
     app.mode = .Help
 }
+
+/// The mode under the help or the theme picker.
+priv fn base_mode(app: App) -> Mode { if app.mode == .Help || app.mode == .Themes { app.behind } else { app.mode } }
 
 priv fn open_outline(mut app: App) {
     app.choice = section(app) ?? 0

@@ -1,0 +1,148 @@
+namespace bloodletter
+
+/// The theme picker, and keeping the theme in use up to date with its file.
+const PICKER_WIDTH: u64 = 36
+
+/// The file in blt's settings folder that holds the name of the chosen theme.
+priv fn choice_file(config: str) -> str { "$config/theme" }
+
+/// Puts on the theme the reader chose last time. Says so if that isn't possible.
+pub fn start_theme(mut app: App) needs { std.sys.Fs } {
+    if app.config.is_empty() || kind_of(choice_file(app.config)) != .File { return }
+    let bytes = std.sys.Fs.read(choice_file(app.config)) catch {
+        std.sys.IoError { .. } => { return }
+    }
+    let name = clean(bytes).trim().clone()
+    let .Some(t) = load_theme(app.config, name) else { app.notice = "Can't find the theme $name"; return }
+    wear(mut app, t)
+}
+
+/// Uses a theme. A broken one keeps the old colors, but its file is watched, so fixing it is enough.
+priv fn wear(mut app: App, t: NamedTheme) {
+    app.wearing = t.clone()
+    if t.file.errors.is_empty() { set_colors(mut app, t.file.theme) } else { app.notice = "${t.name}: ${t.file.errors[0]}" }
+}
+
+priv fn set_colors(mut app: App, theme: Theme) {
+    if app.theme == theme { return }
+    app.theme = theme.clone()
+    app.page = layout(app.doc, app.page.width, app.theme)
+}
+
+priv fn show_themes(mut app: App) {
+    app.behind = app.mode
+    app.mode = .Themes
+    app.before = app.wearing.clone()
+    app.colors_before = app.theme.clone()
+    app.themes = []
+    app.list_themes = true
+}
+
+/// Reads or saves what the picker asked for. Returns whether there is something new to draw.
+pub fn update_themes(mut app: App) -> bool needs { std.sys.Fs } {
+    if app.save_theme {
+        app.save_theme = false
+        save_choice(mut app)
+        return true
+    }
+    if !app.list_themes { return false }
+    app.list_themes = false
+    let names: Vec<str> = []
+    for t in BUNDLED_THEMES { names.push(t.0.clone()) }
+    if !app.config.is_empty() {
+        let own = std.sys.Fs.list_lossless("${app.config}/themes") catch {
+            std.sys.IoError { .. } => { std.os.DirListing { entries: [], invalid: [] } }
+        }
+        for e in own.entries {
+            if !e.name.ends_with(".toml") { continue }
+            let name = e.name[0..e.name.len() - 5].clone()
+            let known = false
+            for n in names { if n == name { known = true } }
+            if !known { names.push(move name) }
+        }
+    }
+    names.sort()
+    for name in names {
+        if load_theme(app.config, name) is .Some(t) {
+            if t.name == app.wearing.name { app.theme_choice = app.themes.len() }
+            app.themes.push(t)
+        }
+    }
+    true
+}
+
+priv fn save_choice(mut app: App) needs { std.sys.Fs } {
+    if app.config.is_empty() { app.notice = "Can't save the theme: no home folder"; return }
+    let name = app.wearing.name.clone()
+    try {
+        std.sys.Fs.make_dir_all(app.config)?
+        std.sys.write_text(choice_file(app.config), "$name\n")?
+    } catch {
+        std.sys.IoError { kind, .. } => { app.notice = "Can't save the theme: ${kind.message()}" }
+    }
+}
+
+/// Shows changes to the file of the theme in use. Returns whether there is something new to draw.
+pub fn check_worn_theme(mut app: App, mut watch: Watch) -> bool needs { std.sys.Fs } {
+    if app.wearing.path.is_empty() { return false }
+    let now = stamp_of(app.wearing.path)
+    if !watch.ready(app.wearing.stamp, now) { return false }
+    let t = NamedTheme { name: app.wearing.name.clone(), path: app.wearing.path.clone(), file: load_theme_file(app.wearing.path), stamp: now }
+    for i in 0..app.themes.len() { if app.themes[i].path == t.path { app.themes[i] = t.clone() } }
+    app.notice = ""
+    app.updated = t.file.errors.is_empty()
+    wear(mut app, t)
+    true
+}
+
+priv fn move_theme(mut app: App, to: u64) {
+    if app.themes.is_empty() { return }
+    app.theme_choice = batatui.min(to, app.themes.len() - 1)
+    let t = app.themes[app.theme_choice].clone()
+    wear(mut app, t)
+}
+
+priv fn themes_key(mut app: App, key: str) -> batatui.Action {
+    match key {
+        "j" | "\x1b[B" => move_theme(mut app, app.theme_choice + 1)
+        "k" | "\x1b[A" => move_theme(mut app, batatui.sub(app.theme_choice, 1))
+        "g" | "\x1b[H" | "\x1b[1~" => move_theme(mut app, 0)
+        "G" | "\x1b[F" | "\x1b[4~" => move_theme(mut app, app.themes.len())
+        "\r" | "\n" => {
+            if !app.wearing.file.errors.is_empty() {
+                app.notice = "${app.wearing.name}: ${app.wearing.file.errors[0]}"
+                return .Redraw
+            }
+            app.save_theme = true
+            app.mode = app.behind
+        }
+        "\x1b" | "q" | "T" => {
+            app.wearing = app.before.clone()
+            let colors = app.colors_before.clone()
+            set_colors(mut app, colors)
+            app.mode = app.behind
+        }
+        _ => { return .Continue }
+    }
+    .Redraw
+}
+
+priv fn draw_themes(mut app: App, body: batatui.Rect, mut b: batatui.Buffer) {
+    let w = batatui.min(body.w, PICKER_WIDTH)
+    let h = batatui.min(body.h, app.themes.len() + 2)
+    let inner = draw_box(app.theme, " Themes ", batatui.rect(body.right() - w, body.y, w, h), mut b)
+    if inner.empty() { return }
+    if app.theme_choice < app.theme_top { app.theme_top = app.theme_choice }
+    if app.theme_choice >= app.theme_top + inner.h { app.theme_top = app.theme_choice + 1 - inner.h }
+    for y in 0..inner.h {
+        let i = app.theme_top + y
+        if i >= app.themes.len() { break }
+        let line = inner.row(y)
+        let chosen = i == app.theme_choice
+        if chosen { b.paint(line, app.theme.choice_style()) }
+        let style = if chosen { app.theme.choice_style() } else { app.theme.page_style() }
+        let _ = b.write(line, " ${shorten(app.themes[i].name, batatui.sub(line.w, 10))}", style)
+        let note = if !app.themes[i].file.errors.is_empty() { "broken " } else if app.themes[i].path.is_empty() { "" } else { "yours " }
+        b.label(line, note, .Right, if chosen { style } else { app.theme.muted_style() })
+    }
+}

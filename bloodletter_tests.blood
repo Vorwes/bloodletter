@@ -984,6 +984,96 @@ test "themes are found by name, and your own come first" {
     }
 }
 
+priv fn styled(mut app: App, keys: str) needs { std.sys.Fs } {
+    for event in batatui.decode_events(keys) { let _ = app.handle(event); let _ = update_themes(mut app) }
+}
+
+test "the theme picker previews, goes back, and keeps a choice for next time" {
+    provide { std.sys.MemFs } {
+        let app = sample_app(long_document(), 60, 14)
+        app.config = "/c"
+        press(mut app, "jjj")
+        styled(mut app, "T")
+        let names = ""
+        for t in app.themes { names.push("${t.name} ") }
+        assert names == "blood bone bruise iron " && app.theme_choice == 0
+        styled(mut app, "j")
+        let b = screen(mut app, 60, 14)
+        assert b.plain().contains(" Themes ") && b.cells[b.index(0, 3)].style.bg == .Rgb(0xf6, 0xef, 0xe4) && app.top == 3
+        styled(mut app, "\x1b")
+        assert app.theme == Theme {} && app.mode == .Reading && app.wearing.name == "blood"
+        assert !std.sys.Fs.exists("/c/theme")?
+        styled(mut app, "TG\r")
+        assert app.wearing.name == "iron" && app.mode == .Reading && std.sys.Fs.read_text("/c/theme")? == "iron\n"
+        let next = App.new("a.md", parse("# A"))
+        next.config = "/c"
+        start_theme(mut next)
+        assert next.wearing.name == "iron" && next.theme == app.theme
+        styled(mut next, "T")
+        assert next.theme_choice == 3
+    }
+}
+
+test "your own themes are listed, and broken ones can't be kept" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/c/themes")?
+        std.sys.write_text("/c/themes/a-good.toml", "background = \"#000000\"\ntext = \"#ffffff\"\n")?
+        std.sys.write_text("/c/themes/b-bad.toml", "background = 3\n")?
+        std.sys.write_text("/c/themes/AGENTS.md", "x")?
+        let app = sample_app("# Hi", 60, 14)
+        app.config = "/c"
+        styled(mut app, "Tg")
+        assert app.themes.len() == 6 && app.theme.background == .Rgb(0, 0, 0)
+        styled(mut app, "j\r")
+        assert app.mode == .Themes && app.notice.starts_with("b-bad: line 1") && app.theme.background == .Rgb(0, 0, 0)
+        let shown = screen(mut app, 60, 14).plain()
+        assert shown.contains("yours") && shown.contains("broken") && !app.save_theme
+    }
+}
+
+test "saving the file of the theme in use changes the colors, and mistakes keep the old ones" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/c/themes")?
+        std.sys.write_text("/c/themes/moss.toml", "background = \"#000000\"\ntext = \"#ffffff\"\n")?
+        std.sys.write_text("/c/theme", "moss")?
+        let app = sample_app("# Hi", 60, 14)
+        app.config = "/c"
+        start_theme(mut app)
+        let w = Watch {}
+        assert app.theme.text == .Rgb(255, 255, 255) && !check_worn_theme(mut app, mut w)
+        std.sys.write_text("/c/themes/moss.toml", "background = \"#000000\"\ntext = \"#00ff00\"\n")?
+        app.wearing.stamp = stamp(7)
+        assert !check_worn_theme(mut app, mut w) && check_worn_theme(mut app, mut w)
+        assert app.theme.text == .Rgb(0, 255, 0) && app.updated && app.page.theme == app.theme
+        std.sys.write_text("/c/themes/moss.toml", "background = \"#000000\"\ntext = \"green\"\n")?
+        app.wearing.stamp = stamp(7)
+        assert !check_worn_theme(mut app, mut w) && check_worn_theme(mut app, mut w)
+        assert app.theme.text == .Rgb(0, 255, 0) && app.notice.starts_with("moss: line 2")
+    }
+}
+
+test "a missing or unsafe theme name falls back to the default" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/c")?
+        for name in ["gone", "../../etc/x", ""] {
+            std.sys.write_text("/c/theme", name)?
+            let app = sample_app("# Hi", 60, 14)
+            app.config = "/c"
+            start_theme(mut app)
+            assert app.theme == Theme {} && app.notice.starts_with("Can't find the theme")
+        }
+    }
+}
+
+test "the theme picker draws at every window size" {
+    provide { std.sys.MemFs } {
+        let app = sample_app("# Hi", 60, 14)
+        styled(mut app, "TG")
+        for w in 1..50u64 { for h in 1..8u64 { let _ = screen(mut app, w, h) } }
+        assert screen(mut app, 40, 5).plain().contains("iron")
+    }
+}
+
 test "the outline keeps the choice visible in a long list" {
     let app = sample_app(long_document(), 60, 10)
     press(mut app, "oG")

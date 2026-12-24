@@ -327,7 +327,7 @@ priv fn using_files(mode: Mode) -> bool { mode == .Files || mode == .Filtering }
 
 /// A narrow window has no room for a sidebar, so the explorer takes all of it while in use.
 priv fn files_whole(app: App) -> bool {
-    app.files && app.width < SIDEBAR_MIN_WINDOW && (using_files(app.mode) || (app.mode == .Help && app.behind == .Files))
+    app.files && app.width < SIDEBAR_MIN_WINDOW && using_files(base_mode(app))
 }
 
 /// The columns the explorer takes from the page, including its border.
@@ -434,6 +434,7 @@ priv fn files_key(mut app: App, key: str) -> batatui.Action {
         "/" => start_filter(mut app)
         "?" => show_help(mut app)
         "t" => toggle_contents(mut app)
+        "T" => show_themes(mut app)
         "e" => close_files(mut app)
         "\x1b" | "\t" | "q" => {
             if app.path.is_empty() {
