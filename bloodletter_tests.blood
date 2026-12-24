@@ -204,6 +204,27 @@ test "the outline jumps to the chosen heading" {
     assert app.page.rows[app.top].text == "Part 3"
 }
 
+test "headings too close to the end to reach the top still count as the current section" {
+    let app = sample_app(long_document(), 60, 30)
+    press(mut app, "G[[")
+    let near_end = section(app)
+    press(mut app, "]")
+    assert section(app) != near_end
+    press(mut app, "]]]]]]]]")
+    assert section(app) == .Some(29)
+    assert screen(mut app, 60, 30).plain().contains("test.md  Part 30")
+    press(mut app, "[")
+    assert section(app) == .Some(28)
+    press(mut app, "kkkkk")
+    assert app.jumped is .None
+}
+
+test "previous heading goes to the start of a section before leaving it" {
+    let app = sample_app("# One\n\na\n\nb\n\nc\n\n${long_document()}", 60, 10)
+    press(mut app, "jjjj[")
+    assert app.top == 0
+}
+
 test "the outline keeps the choice visible in a long list" {
     let app = sample_app(long_document(), 60, 10)
     press(mut app, "oG")

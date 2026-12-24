@@ -19,6 +19,9 @@ pub struct App {
     pub current: u64 = 0
     /// Where the reader was when the search began, to return to on Escape.
     pub origin: u64 = 0
+    /// The heading just jumped to, until the reader scrolls. Headings near the end of a file
+    /// can't reach the top row, so the position alone doesn't say which one was chosen.
+    pub jumped: Option<u64> = .None
     pub choice: u64 = 0
     pub choice_top: u64 = 0
 }
@@ -33,7 +36,10 @@ priv fn bar_rows(height: u64) -> u64 { if height < 6 { 1 } else { 2 } }
 
 priv fn max_top(app: App) -> u64 { batatui.sub(app.page.rows.len(), app.height) }
 
-priv fn scroll_to(mut app: App, row: u64) { app.top = batatui.min(row, max_top(app)) }
+priv fn scroll_to(mut app: App, row: u64) {
+    app.top = batatui.min(row, max_top(app))
+    app.jumped = .None
+}
 
 /// Wraps the page again after a resize and keeps the same paragraph at the top.
 priv fn fit(mut app: App, area: batatui.Rect) {
@@ -54,38 +60,38 @@ priv fn fit(mut app: App, area: batatui.Rect) {
             app.top = batatui.min(app.page.starts[block] + offset, batatui.max(app.page.starts[block], batatui.sub(end, 1)))
         }
     }
-    scroll_to(mut app, app.top)
+    app.top = batatui.min(app.top, max_top(app))
 }
 
-/// The heading the reader is under: the last one at or above the top of the screen.
+/// The heading the reader is under: the one they jumped to, or the last one above the top row.
 priv fn section(app: App) -> Option<u64> {
+    if app.jumped is .Some(_) { return app.jumped }
     let found: Option<u64> = .None
     for i in 0..app.doc.headings.len() {
-        if app.page.starts[app.doc.headings[i].block] > app.top + 1 { break }
+        if heading_row(app, i) > app.top + 1 { break }
         found = .Some(i)
     }
     found
 }
 
+priv fn heading_row(app: App, index: u64) -> u64 { app.page.starts[app.doc.headings[index].block] }
+
 priv fn go_to_heading(mut app: App, index: u64) {
-    if index < app.doc.headings.len() { scroll_to(mut app, app.page.starts[app.doc.headings[index].block]) }
+    if index >= app.doc.headings.len() { return }
+    scroll_to(mut app, heading_row(app, index))
+    app.jumped = .Some(index)
 }
 
 priv fn next_heading(mut app: App) {
-    for h in app.doc.headings {
-        let row = app.page.starts[h.block]
-        if row > app.top { scroll_to(mut app, row); return }
-    }
+    let next = if section(app) is .Some(i) { i + 1 } else { 0 }
+    go_to_heading(mut app, next)
 }
 
+/// Goes to the start of this section, or to the one before when already there.
 priv fn previous_heading(mut app: App) {
-    let target: u64 = 0
-    for h in app.doc.headings {
-        let row = app.page.starts[h.block]
-        if row >= app.top { break }
-        target = row
-    }
-    scroll_to(mut app, target)
+    let .Some(i) = section(app) else { return scroll_to(mut app, 0) }
+    if app.jumped is .None && app.top > heading_row(app, i) { return go_to_heading(mut app, i) }
+    if i == 0 { scroll_to(mut app, 0) } else { go_to_heading(mut app, i - 1) }
 }
 
 /// Selects a match and scrolls only if it is off screen.
