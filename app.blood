@@ -1,0 +1,239 @@
+namespace bloodletter
+
+const MAX_WIDTH: u64 = 100
+const WHEEL_ROWS: u64 = 3
+
+@derive(Copy, Eq)
+pub enum Mode { Reading, Searching, Outline, Help }
+
+pub struct App {
+    pub name: str
+    pub doc: Document
+    pub page: Page
+    /// The first visible row, and how many rows fit on screen.
+    pub top: u64 = 0
+    pub height: u64 = 1
+    pub mode: Mode = .Reading
+    pub query: str = ""
+    pub matches: Matches = Matches {}
+    pub current: u64 = 0
+    /// Where the reader was when the search began, to return to on Escape.
+    pub origin: u64 = 0
+    pub choice: u64 = 0
+    pub choice_top: u64 = 0
+}
+
+pub fn App.new(name: str, move doc: Document) -> App {
+    let page = layout(doc, 80)
+    App { name: name.clone(), doc, page }
+}
+
+priv fn max_top(app: App) -> u64 { batatui.sub(app.page.rows.len(), app.height) }
+
+priv fn scroll_to(mut app: App, row: u64) { app.top = batatui.min(row, max_top(app)) }
+
+/// Wraps the page again after a resize and keeps the same paragraph at the top.
+priv fn fit(mut app: App, area: batatui.Rect) {
+    app.height = batatui.max(1, batatui.sub(area.h, 1))
+    let width = batatui.max(1, batatui.min(MAX_WIDTH, batatui.sub(area.w, 4)))
+    if width != app.page.width {
+        let block: u64 = 0
+        let offset: u64 = 0
+        if app.top < app.page.rows.len() {
+            block = app.page.rows[app.top].block
+            offset = batatui.sub(app.top, app.page.starts[block])
+        }
+        app.page = layout(app.doc, width)
+        app.matches = search(app.page, app.query)
+        app.current = batatui.min(app.current, batatui.sub(app.matches.hits.len(), 1))
+        if block < app.page.starts.len() {
+            let end = if block + 1 < app.page.starts.len() { app.page.starts[block + 1] } else { app.page.rows.len() }
+            app.top = batatui.min(app.page.starts[block] + offset, batatui.max(app.page.starts[block], batatui.sub(end, 1)))
+        }
+    }
+    scroll_to(mut app, app.top)
+}
+
+/// The heading the reader is under: the last one at or above the top of the screen.
+priv fn section(app: App) -> Option<u64> {
+    let found: Option<u64> = .None
+    for i in 0..app.doc.headings.len() {
+        if app.page.starts[app.doc.headings[i].block] > app.top + 1 { break }
+        found = .Some(i)
+    }
+    found
+}
+
+priv fn go_to_heading(mut app: App, index: u64) {
+    if index < app.doc.headings.len() { scroll_to(mut app, app.page.starts[app.doc.headings[index].block]) }
+}
+
+priv fn next_heading(mut app: App) {
+    for h in app.doc.headings {
+        let row = app.page.starts[h.block]
+        if row > app.top { scroll_to(mut app, row); return }
+    }
+}
+
+priv fn previous_heading(mut app: App) {
+    let target: u64 = 0
+    for h in app.doc.headings {
+        let row = app.page.starts[h.block]
+        if row >= app.top { break }
+        target = row
+    }
+    scroll_to(mut app, target)
+}
+
+/// Selects a match and scrolls only if it is off screen.
+priv fn show_match(mut app: App, index: u64) {
+    if index >= app.matches.hits.len() { return }
+    app.current = index
+    let row = app.matches.hits[index]
+    if row < app.top || row >= app.top + app.height { scroll_to(mut app, batatui.sub(row, app.height / 3)) }
+}
+
+priv fn step_match(mut app: App, forward: bool) {
+    let count = app.matches.hits.len()
+    if count == 0 { return }
+    show_match(mut app, if forward { (app.current + 1) % count } else { (app.current + count - 1) % count })
+}
+
+/// Searches again after each typed letter, starting from where the reader was.
+priv fn refresh_search(mut app: App) {
+    app.matches = search(app.page, app.query)
+    app.current = 0
+    scroll_to(mut app, app.origin)
+    for i in 0..app.matches.hits.len() {
+        if app.matches.hits[i] >= app.origin { show_match(mut app, i); return }
+    }
+    show_match(mut app, 0)
+}
+
+priv fn clear_search(mut app: App) {
+    app.query = ""
+    app.matches = Matches {}
+    app.current = 0
+}
+
+/// Handles one event. Knows nothing about files or the terminal, so tests can call it directly.
+pub fn App.handle(mut app: App, event: batatui.Event) -> batatui.Action {
+    match event {
+        .Tick => .Continue
+        .Mouse { button, .. } => wheel(mut app, button)
+        .Paste(text) => {
+            if app.mode != .Searching { return .Continue }
+            app.query.push(clean(text).replace("\n", " ").replace("\t", " "))
+            refresh_search(mut app)
+            .Redraw
+        }
+        .Key(key) => {
+            match app.mode {
+                .Reading => reading_key(mut app, key)
+                .Searching => searching_key(mut app, key)
+                .Outline => outline_key(mut app, key)
+                .Help => { app.mode = .Reading; .Redraw }
+            }
+        }
+        _ => .Redraw
+    }
+}
+
+priv fn wheel(mut app: App, button: u64) -> batatui.Action {
+    if button != 64 && button != 65 { return .Continue }
+    let down = button == 65
+    if app.mode == .Outline { move_choice(mut app, down); return .Redraw }
+    scroll_to(mut app, if down { app.top + WHEEL_ROWS } else { batatui.sub(app.top, WHEEL_ROWS) })
+    .Redraw
+}
+
+priv fn reading_key(mut app: App, key: str) -> batatui.Action {
+    let page = batatui.max(1, batatui.sub(app.height, 2))
+    let half = batatui.max(1, app.height / 2)
+    match key {
+        "q" => { return .Quit }
+        "j" | "\x1b[B" | "\r" => scroll_to(mut app, app.top + 1)
+        "k" | "\x1b[A" => scroll_to(mut app, batatui.sub(app.top, 1))
+        " " | "f" | "\x06" | "\x1b[6~" => scroll_to(mut app, app.top + page)
+        "b" | "\x02" | "\x1b[5~" => scroll_to(mut app, batatui.sub(app.top, page))
+        "d" => scroll_to(mut app, app.top + half)
+        "u" => scroll_to(mut app, batatui.sub(app.top, half))
+        "g" | "\x1b[H" | "\x1b[1~" => scroll_to(mut app, 0)
+        "G" | "\x1b[F" | "\x1b[4~" => scroll_to(mut app, app.page.rows.len())
+        "]" => next_heading(mut app)
+        "[" => previous_heading(mut app)
+        "n" => step_match(mut app, true)
+        "N" => step_match(mut app, false)
+        "\x1b" => clear_search(mut app)
+        "?" => { app.mode = .Help }
+        "/" => {
+            clear_search(mut app)
+            app.origin = app.top
+            app.mode = .Searching
+        }
+        "o" | "\t" => {
+            if app.doc.headings.is_empty() { return .Continue }
+            app.choice = section(app) ?? 0
+            app.mode = .Outline
+        }
+        _ => { return .Continue }
+    }
+    .Redraw
+}
+
+priv fn searching_key(mut app: App, key: str) -> batatui.Action {
+    match key {
+        "\r" | "\n" => { app.mode = .Reading }
+        "\x1b" => {
+            clear_search(mut app)
+            scroll_to(mut app, app.origin)
+            app.mode = .Reading
+        }
+        "\x7f" | "\x08" => {
+            app.query = drop_last(app.query)
+            refresh_search(mut app)
+        }
+        _ => {
+            if key.is_empty() || key.byte(0) < 32 { return .Continue }
+            app.query.push(key)
+            refresh_search(mut app)
+        }
+    }
+    .Redraw
+}
+
+priv fn drop_last(s: str) -> str {
+    let at: u64 = 0
+    let last: u64 = 0
+    while at < s.len() {
+        last = at
+        at = std.text.next_grapheme(s, at)
+    }
+    s[0..last].clone()
+}
+
+priv fn move_choice(mut app: App, down: bool) {
+    let last = batatui.sub(app.doc.headings.len(), 1)
+    app.choice = if down { batatui.min(last, app.choice + 1) } else { batatui.sub(app.choice, 1) }
+}
+
+priv fn outline_key(mut app: App, key: str) -> batatui.Action {
+    match key {
+        "j" | "\x1b[B" => move_choice(mut app, true)
+        "k" | "\x1b[A" => move_choice(mut app, false)
+        "g" | "\x1b[H" | "\x1b[1~" => { app.choice = 0 }
+        "G" | "\x1b[F" | "\x1b[4~" => { app.choice = batatui.sub(app.doc.headings.len(), 1) }
+        "\r" | "\n" => {
+            go_to_heading(mut app, app.choice)
+            app.mode = .Reading
+        }
+        "\x1b" | "q" | "o" | "\t" => { app.mode = .Reading }
+        _ => { return .Continue }
+    }
+    .Redraw
+}
+
+impl batatui.Application for App {
+    fn view(mut app: Self, mut frame: batatui.Frame, _now: std.time.Timestamp) { app.draw(mut frame) }
+    fn on_event(mut app: Self, event: batatui.Event, _area: batatui.Rect) -> batatui.Action { app.handle(event) }
+}

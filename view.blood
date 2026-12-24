@@ -1,0 +1,133 @@
+namespace bloodletter
+
+pub fn App.draw(mut app: App, mut frame: batatui.Frame) {
+    let area = frame.buffer.area
+    if area.empty() { return }
+    fit(mut app, area)
+    frame.buffer.paint(area, page_style())
+    let body = batatui.rect(area.x, area.y, area.w, batatui.sub(area.h, 1))
+    let bar = area.row(area.h - 1)
+    draw_page(app, body, mut frame.buffer)
+    draw_status(app, bar, mut frame)
+    match app.mode {
+        .Outline => draw_outline(mut app, body, mut frame.buffer)
+        .Help => draw_help(body, mut frame.buffer)
+        _ => {}
+    }
+}
+
+priv fn draw_page(app: App, body: batatui.Rect, mut b: batatui.Buffer) {
+    let left = body.x + batatui.sub(body.w, app.page.width) / 2
+    for y in 0..body.h {
+        let r = app.top + y
+        if r >= app.page.rows.len() { break }
+        let line = batatui.rect(left, body.y + y, app.page.width, 1).intersection(body)
+        draw_row(app.page.rows[r], line, mut b)
+    }
+    for m in app.matches.spans {
+        if m.row < app.top || m.row >= app.top + body.h { continue }
+        let style = if m.hit == app.current { current_match_style() } else { match_style() }
+        b.paint(batatui.rect(left + m.x, body.y + m.row - app.top, m.cols, 1), style)
+    }
+    if app.page.rows.len() > body.h {
+        let bar = batatui.Scrollbar {
+            begin: batatui.plain(""), end: batatui.plain("")
+            thumb: batatui.span("┃", marker_style()), track: batatui.span("│", batatui.fg(GARNET))
+        }
+        let state = batatui.ScrollbarState { length: max_top(app) + 1, position: app.top, viewport: body.h }
+        bar.render(body, mut b, state)
+    }
+}
+
+priv fn draw_row(row: Row, area: batatui.Rect, mut b: batatui.Buffer) {
+    if row.panel is .Some(edge) {
+        let panel = batatui.rect(area.x + edge, area.y, batatui.sub(area.w, edge), 1)
+        b.paint(panel, code_style())
+    }
+    row.line.render(area, mut b)
+    for link in row.links {
+        // Terminals can only open full addresses, so relative links are just styled.
+        if !link.url.starts_with("http") && !link.url.starts_with("mailto:") { continue }
+        for x in area.x + link.x..batatui.min(area.x + link.x + link.cols, area.right()) {
+            let i = b.index(x, area.y)
+            b.cells[i].link = link.url.clone()
+        }
+    }
+}
+
+priv fn draw_status(app: App, bar: batatui.Rect, mut frame: batatui.Frame) {
+    frame.buffer.paint(bar, bar_style())
+    if app.mode == .Searching {
+        let prompt = " /${app.query}"
+        let used = frame.buffer.write(bar, prompt, bar_style())
+        frame.cursor = .Some((batatui.min(bar.x + used, batatui.sub(bar.right(), 1)), bar.y))
+        if !app.query.is_empty() { frame.buffer.label(bar, "${match_count(app)} ", .Right, bar_style()) }
+        return
+    }
+    let bottom = max_top(app)
+    let percent = if bottom == 0 { 100 } else { app.top * 100 / bottom }
+    let right = " $percent%  ? help "
+    if !app.query.is_empty() { right = " \"${app.query}\" ${match_count(app)} $right" }
+    let slash = std.text.rfind(app.name, "/") ?? std.u64.MAX
+    let file: view str = if slash == std.u64.MAX { app.name[0..] } else { app.name[slash + 1..] }
+    let place = " $file"
+    if section(app) is .Some(i) { place.push(" › ${app.doc.headings[i].title}") }
+    let room = batatui.sub(bar.w, batatui.width(right))
+    let _ = frame.buffer.write(batatui.rect(bar.x, bar.y, room, 1), place, bar_style())
+    frame.buffer.label(bar, right, .Right, bar_style())
+}
+
+priv fn match_count(app: App) -> str {
+    let count = app.matches.hits.len()
+    if count == 0 { "no matches" } else { "${app.current + 1}/$count" }
+}
+
+priv fn draw_box(title: str, area: batatui.Rect, mut b: batatui.Buffer) -> batatui.Rect {
+    b.clear(area)
+    b.paint(area, page_style())
+    let block = batatui.Block { title: title.clone(), kind: .Rounded, border_style: marker_style() }
+    block.render(area, mut b)
+    block.inner(area)
+}
+
+priv fn draw_outline(mut app: App, body: batatui.Rect, mut b: batatui.Buffer) {
+    let w = batatui.min(body.w, 48)
+    let inner = draw_box(" Outline ", batatui.rect(body.right() - w, body.y, w, body.h), mut b)
+    if inner.empty() { return }
+    if app.choice < app.choice_top { app.choice_top = app.choice }
+    if app.choice >= app.choice_top + inner.h { app.choice_top = app.choice + 1 - inner.h }
+    for y in 0..inner.h {
+        let i = app.choice_top + y
+        if i >= app.doc.headings.len() { break }
+        let line = inner.row(y)
+        let chosen = i == app.choice
+        if chosen { b.paint(line, bar_style()) }
+        let level = app.doc.headings[i].level
+        let indent = std.text.repeat("  ", batatui.sub(level, 1))
+        let style = if chosen { bar_style() } else if level <= 2 { heading_style(4) } else { page_style() }
+        let _ = b.write(line, " $indent${app.doc.headings[i].title}", style)
+    }
+}
+
+const HELP: [(str, str); 11] = [
+    ("j k  ↓ ↑", "scroll a line"),
+    ("space b", "scroll a page"),
+    ("d u", "scroll half a page"),
+    ("g G", "go to the start or the end"),
+    ("[ ]", "previous or next heading"),
+    ("o  tab", "open the outline"),
+    ("/", "search"),
+    ("n N", "next or previous match"),
+    ("esc", "clear the search"),
+    ("mouse", "the wheel scrolls"),
+    ("q", "quit"),
+]
+
+priv fn draw_help(body: batatui.Rect, mut b: batatui.Buffer) {
+    let inner = draw_box(" Keys ", body.centered(46, HELP.len() + 2), mut b)
+    for i in 0..batatui.min(HELP.len(), inner.h) {
+        let line = inner.row(i)
+        let _ = b.write(batatui.rect(line.x + 1, line.y, batatui.sub(line.w, 1), 1), HELP[i].0, marker_style())
+        let _ = b.write(batatui.rect(line.x + 13, line.y, batatui.sub(line.w, 13), 1), HELP[i].1, page_style())
+    }
+}
