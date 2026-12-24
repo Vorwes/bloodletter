@@ -268,8 +268,8 @@ priv fn apply_filter(mut x: Explorer) {
 }
 
 priv fn has_words(name: str, words: Vec<str>) -> bool {
-    let lower = std.text.ascii_lower_str(name)
-    for w in words { if !lower.contains(std.text.ascii_lower_str(w)) { return false } }
+    let folded = fold(name)
+    for w in words { if !folded.contains(fold(w)) { return false } }
     true
 }
 

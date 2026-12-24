@@ -145,7 +145,6 @@ When the file changes, blt shows the new version, keeps your place and says `Upd
 - Web links open with your terminal's own link support, if it has any. Links to other kinds of local
   files don't open.
 - Text from a pipe shows once all of it has arrived.
-- Search ignores case for A to Z only.
 
 ## Development
 
