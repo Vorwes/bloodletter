@@ -4,7 +4,7 @@ const MAX_WIDTH: u64 = 100
 const WHEEL_ROWS: u64 = 3
 
 @derive(Copy, Eq)
-pub enum Mode { Reading, Searching, Contents, Outline, Help }
+pub enum Mode { Reading, Searching, Contents, Outline, Files, Help }
 
 pub struct App {
     /// The file as given, and the same without characters that could harm the terminal.
@@ -38,6 +38,11 @@ pub struct App {
     pub picked: Option<Link> = .None
     pub history: Vec<Visit> = []
     pub request: Option<Request> = .None
+    pub explorer: Explorer = Explorer {}
+    /// The home folder, to show paths in it as `~`.
+    pub home: str = ""
+    /// What to return to when the help closes.
+    pub behind: Mode = .Reading
     /// A message in the status bar, until the next key.
     pub notice: str = ""
     /// Set for a moment after the file changed.
@@ -163,6 +168,7 @@ pub fn App.handle(mut app: App, event: batatui.Event) -> batatui.Action {
             let on_contents = (app.mode == .Reading || app.mode == .Contents) && x < contents_width(app)
             if button == 0 && !released {
                 app.notice = ""
+                if app.mode == .Files { click_file(mut app, y); return .Redraw }
                 if on_contents { click_contents(mut app, y); return .Redraw }
                 if app.mode == .Contents { app.mode = .Reading }
                 if app.mode == .Reading && link_at(app, x, y) is .Some(url) { return follow(mut app, url) }
@@ -183,7 +189,8 @@ pub fn App.handle(mut app: App, event: batatui.Event) -> batatui.Action {
                 .Searching => searching_key(mut app, key)
                 .Contents => contents_key(mut app, key)
                 .Outline => outline_key(mut app, key)
-                .Help => { app.mode = .Reading; .Redraw }
+                .Files => files_key(mut app, key)
+                .Help => { app.mode = app.behind; .Redraw }
             }
         }
         _ => .Redraw
@@ -194,6 +201,7 @@ priv fn wheel(mut app: App, button: u64, on_contents: bool) -> batatui.Action {
     if button != 64 && button != 65 { return .Continue }
     let down = button == 65
     if app.mode == .Outline { move_choice(mut app, down); return .Redraw }
+    if app.mode == .Files { move_file_choice(mut app, down, 1); return .Redraw }
     if on_contents { scroll_contents(mut app, down); return .Redraw }
     scroll_to(mut app, if down { app.top + WHEEL_ROWS } else { batatui.sub(app.top, WHEEL_ROWS) })
     .Redraw
@@ -227,7 +235,8 @@ priv fn reading_key(mut app: App, key: str) -> batatui.Action {
             clear_search(mut app)
             app.picked = .None
         }
-        "?" => { app.mode = .Help }
+        "?" => show_help(mut app)
+        "e" => browse(mut app)
         "/" => {
             clear_search(mut app)
             app.origin = app.top
@@ -246,6 +255,11 @@ priv fn reading_key(mut app: App, key: str) -> batatui.Action {
         _ => { return .Continue }
     }
     .Redraw
+}
+
+priv fn show_help(mut app: App) {
+    app.behind = app.mode
+    app.mode = .Help
 }
 
 priv fn open_outline(mut app: App) {

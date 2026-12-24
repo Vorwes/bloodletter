@@ -40,11 +40,17 @@ pub fn run_reader(mut app: App) needs { std.sys.Fs, std.sys.Tty, std.sys.Stdio, 
                 .Redraw => { redraw = true }
                 .Continue => {}
             }
-            if std.mem.replace(mut app.request, .None) is .Some(request) { open_file(mut app, request) }
+            if std.mem.replace(mut app.request, .None) is .Some(request) {
+                match request {
+                    .File { path, section } => open_file(mut app, path, section)
+                    .Folder { path, select } => open_folder(mut app, path, select)
+                }
+            }
         }
         let now = std.sys.Clock.now()
         if now - checked >= CHECK_NS {
             checked = now
+            if refresh_folder(mut app) { redraw = true }
             if reload_if_changed(mut app, mut watch) {
                 updated = now
                 redraw = true
@@ -56,16 +62,16 @@ pub fn run_reader(mut app: App) needs { std.sys.Fs, std.sys.Tty, std.sys.Stdio, 
     }
 }
 
-/// Opens a linked file. If that fails, the reader stays where they are and sees why.
-priv fn open_file(mut app: App, request: Request) needs { std.sys.Fs } {
-    let stamp = stamp_of(request.path)
-    let bytes = std.sys.Fs.read(request.path) catch {
+/// Opens a file from a link or the explorer. If that fails, the reader stays where they are and sees why.
+priv fn open_file(mut app: App, path: str, section: str) needs { std.sys.Fs } {
+    let stamp = stamp_of(path)
+    let bytes = std.sys.Fs.read(path) catch {
         std.sys.IoError { kind, .. } => {
-            app.notice = "Can't open ${clean(request.path)}: ${kind.message()}"
+            app.notice = "Can't open ${last_part(clean(path))}: ${kind.message()}"
             return
         }
     }
-    app.open(request.path, parse(clean(bytes)), request.section)
+    app.open(path, parse(clean(bytes)), section)
     app.stamp = stamp
 }
 

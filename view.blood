@@ -6,10 +6,12 @@ pub fn App.draw(mut app: App, mut frame: batatui.Frame) {
     fit(mut app, area)
     frame.buffer.paint(area, page_style())
     let body = batatui.rect(area.x, area.y, area.w, batatui.sub(area.h, bar_rows(area.h)))
-    let side = contents_width(app)
-    draw_page(app, beside(body, side), mut frame.buffer)
-    draw_status(app, beside(area, side), mut frame)
-    draw_contents(mut app, batatui.rect(body.x, body.y, side, body.h), mut frame.buffer)
+    if app.mode == .Files || (app.mode == .Help && app.behind == .Files) { draw_files(mut app, area, mut frame) } else {
+        let side = contents_width(app)
+        draw_page(app, beside(body, side), mut frame.buffer)
+        draw_status(app, beside(area, side), mut frame)
+        draw_contents(mut app, batatui.rect(body.x, body.y, side, body.h), mut frame.buffer)
+    }
     match app.mode {
         .Outline => draw_outline(mut app, body, mut frame.buffer)
         .Help => draw_help(body, mut frame.buffer)
@@ -71,11 +73,8 @@ priv fn draw_status(app: App, area: batatui.Rect, mut frame: batatui.Frame) {
     let x = page_left(app, area)
     let bar = batatui.rect(x, area.bottom() - 1, batatui.min(app.page.width, area.right() - x), 1)
     if bar_rows(area.h) == 2 {
-        // Runs across the whole window, so it can't be mistaken for a line in the document.
-        let whole = frame.buffer.area
-        let line = std.text.repeat("─", whole.w)
-        let _ = frame.buffer.write(batatui.rect(whole.x, bar.y - 1, whole.w, 1), line, divider_style())
-        if area.x > whole.x { let _ = frame.buffer.write(batatui.rect(area.x - 1, bar.y - 1, 1, 1), "┴", divider_style()) }
+        draw_divider(bar.y - 1, mut frame.buffer)
+        if area.x > frame.buffer.area.x { let _ = frame.buffer.write(batatui.rect(area.x - 1, bar.y - 1, 1, 1), "┴", divider_style()) }
     }
     if app.mode == .Searching {
         let used = frame.buffer.write(bar, "/", marker_style())
@@ -95,15 +94,23 @@ priv fn draw_status(app: App, area: batatui.Rect, mut frame: batatui.Frame) {
         right.spans.push(batatui.span("$percent%", muted_style()))
         right.spans.push(batatui.span("   Updated", count_style()))
     } else { right.spans.push(batatui.span("$percent%$hint", muted_style())) }
-    let slash = std.text.rfind(app.name, "/") ?? std.u64.MAX
-    let file = if slash == std.u64.MAX { app.name.clone() } else { app.name[slash + 1..].clone() }
-    let left = batatui.rich([batatui.span(file, page_style())])
+    let left = batatui.rich([batatui.span(last_part(app.name), page_style())])
     if section(app) is .Some(i) { left.spans.push(batatui.span("  ${app.doc.headings[i].title}", muted_style())) }
     if picked_url(app) is .Some(url) { left = batatui.rich([batatui.span("→ $url", page_style())]) }
     if !app.notice.is_empty() { left = batatui.rich([batatui.span(app.notice, count_style())]) }
-    let room = batatui.sub(bar.w, right.width() + 2)
-    left.render(batatui.rect(bar.x, bar.y, room, 1), mut frame.buffer)
-    right.render(bar, mut frame.buffer)
+    draw_bar(bar, left, right, mut frame.buffer)
+}
+
+/// The line above the status bar. It runs across the whole window, so it can't be mistaken for a line
+/// in the document.
+priv fn draw_divider(y: u64, mut b: batatui.Buffer) {
+    let line = std.text.repeat("─", b.area.w)
+    let _ = b.write(batatui.rect(b.area.x, y, b.area.w, 1), line, divider_style())
+}
+
+priv fn draw_bar(bar: batatui.Rect, left: batatui.Line, right: batatui.Line, mut b: batatui.Buffer) {
+    left.render(batatui.rect(bar.x, bar.y, batatui.sub(bar.w, right.width() + 2), 1), mut b)
+    right.render(bar, mut b)
 }
 
 /// The column where the centered page starts.
@@ -141,7 +148,7 @@ priv fn draw_outline(mut app: App, body: batatui.Rect, mut b: batatui.Buffer) {
     }
 }
 
-const HELP: [(str, str); 15] = [
+const HELP: [(str, str); 16] = [
     ("j k  ↓ ↑", "scroll a line"),
     ("space b d u", "scroll a page, or half a page"),
     ("g G", "go to the start or the end"),
@@ -152,6 +159,7 @@ const HELP: [(str, str); 15] = [
     ("l L", "next or previous link"),
     ("enter", "open the link"),
     ("backspace", "go back"),
+    ("e", "browse files"),
     ("/", "search"),
     ("n N", "next or previous match"),
     ("esc", "clear the search"),

@@ -10,8 +10,9 @@ pub struct Link { pub url: str, pub spots: Vec<Spot> }
 @derive(Eq)
 pub enum Target { Section(str), File { path: str, section: str }, Web, Other }
 
-/// A file the reader asked for. `run_reader` opens it, because the app itself can't read files.
-pub struct Request { pub path: str, pub section: str }
+/// A file or folder the reader asked for. `run_reader` opens it, because the app itself can't read
+/// files. `select` is the name to start on.
+pub enum Request { File { path: str, section: str }, Folder { path: str, select: str } }
 
 /// A document that was left through a link.
 pub struct Opened { pub path: str, pub doc: Document, pub stamp: Option<Stamp> }
@@ -30,8 +31,7 @@ pub fn target(url: str) -> Target {
     let path = decode(url[0..end])
     // Decoding can bring back characters that were cleaned out of the document.
     if clean(path) != path { return .Other }
-    let lower = std.text.ascii_lower_str(path)
-    if lower.ends_with(".md") || lower.ends_with(".markdown") { .File { path, section } } else { .Other }
+    if is_markdown(path) { .File { path, section } } else { .Other }
 }
 
 priv fn decode(s: view str) -> str {
@@ -42,12 +42,8 @@ priv fn decode(s: view str) -> str {
 
 /// A path written in the file `from`, as a path that can be opened.
 pub fn resolve(from: str, path: str) -> str {
-    if path.starts_with("/") { return path.clone() }
-    let at: u64 = 0
-    while path[at..].starts_with("./") { at += 2 }
-    let slash = std.text.rfind(from, "/") ?? std.u64.MAX
-    let folder = if slash == std.u64.MAX { 0 } else { slash + 1 }
-    "${from[0..folder]}${path[at..]}"
+    if path.starts_with("/") { return std.path.normalize(path) }
+    std.path.normalize(std.path.join(std.path.parent(from) ?? ".", path))
 }
 
 /// The name GitHub gives a heading in links: `Set up, fast!` becomes `set-up-fast`.
@@ -154,7 +150,7 @@ priv fn follow(mut app: App, url: str) -> batatui.Action {
         .File { path, section } => {
             let full = resolve(app.path, path)
             if full != app.path {
-                app.request = .Some(Request { path: full, section })
+                app.request = .Some(.File { path: full, section })
             } else { visit_section(mut app, section) }
         }
         .Web => { app.notice = "Web link: $url" }
@@ -172,11 +168,11 @@ priv fn visit_section(mut app: App, name: str) {
     if heading is .Some(i) { go_to_heading(mut app, i) } else { scroll_to(mut app, 0) }
 }
 
-/// Shows another document, starting at `section`, and remembers this one.
+/// Shows another document, starting at `section`, and remembers this one if there is one.
 pub fn App.open(mut app: App, path: str, move doc: Document, section: str) {
     let (block, offset) = place(app.page, app.top)
     let old = Opened { path: app.path.clone(), stamp: app.stamp, doc: show(mut app, path, move doc) }
-    app.history.push(Visit { file: .Some(move old), block, offset })
+    if !old.path.is_empty() { app.history.push(Visit { file: .Some(move old), block, offset }) }
     if find_section(app.doc, section) is .Some(i) { go_to_heading(mut app, i) } else if !section.is_empty() {
         app.notice = "No section called #${clean(section)}"
     }

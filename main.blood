@@ -5,7 +5,7 @@ const USAGE: str = "Usage: blt FILE.md\n\nRead a Markdown file in the terminal. 
 const PIPE_WIDTH: u64 = 80
 
 pub fn main() -> u8 {
-    provide { std.sys.Host, std.os.Libc } {
+    provide { std.sys.Host, std.sys.FsSys, std.os.Libc } {
         run(std.os.args()) catch {
             std.sys.IoError { path, kind } => {
                 std.sys.Stdio.eprintln("blt: ${clean(path)}: ${kind.message()}")
@@ -15,7 +15,7 @@ pub fn main() -> u8 {
     }
 }
 
-priv fn run(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Tty, std.sys.Stdio, std.sys.Clock, std.os.Libc } fails { std.sys.IoError } {
+priv fn run(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Tty, std.sys.Stdio, std.sys.Clock, std.sys.FsSys, std.sys.Env, std.os.Libc } fails { std.sys.IoError } {
     if args.len() != 1 {
         std.sys.Stdio.eprintln(USAGE.trim_end())
         return 2
@@ -35,8 +35,15 @@ priv fn run(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Tty, std.sys.Stdio
         std.sys.Stdio.eprintln("blt: the keyboard must be connected to read interactively")
         return 1
     }
-    let app = App.new(args[0], move doc)
+    let app = App.new(full_path(args[0])?, move doc)
+    app.home = std.sys.home_dir() ?? ""
     app.stamp = stamp
     run_reader(mut app)?
     0
+}
+
+/// The whole path from the root, so the explorer can go up and the same file always has one name.
+priv fn full_path(path: str) -> str needs { std.sys.FsSys } fails { std.sys.IoError } {
+    if path.starts_with("/") { return std.path.normalize(path) }
+    std.path.normalize(std.path.join(std.sys.cwd()?, path))
 }
