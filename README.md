@@ -158,6 +158,7 @@ When the file changes, blt shows the new version, keeps your place and says `Upd
   files don't open.
 - Copying needs a terminal that lets programs use the clipboard. Most do, but macOS Terminal doesn't.
   tmux needs `set -g set-clipboard on`.
+- Searching all files reads them, so OneDrive downloads the Markdown files it only keeps online.
 - Text from a pipe shows once all of it has arrived.
 
 ## Development
