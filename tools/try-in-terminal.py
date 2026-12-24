@@ -93,7 +93,8 @@ start(blt, "link/../page.md")
 expect("goes through a link to a folder", "The real one")
 time.sleep(1)
 press("E"); expect("still has the same file", "EDITOR +1")
-press("Added here\r"); expect("shows the edit", "Added here")
+press("Added here\r"); expect("comes back from the editor", "\x1b[?1049h")
+expect("shows the edit", "Added here")
 with open(os.path.join(folder, "real", "page.md")) as f:
     if "Added here" not in f.read():
         sys.exit("failed: edited another file")
