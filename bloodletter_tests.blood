@@ -1675,7 +1675,7 @@ test "the search through all files goes on in small steps, and typing starts it 
         assert update_finder(mut app) && !is_finding(app) && !update_finder(mut app) && app.finder.hits.len() == 4
         press(mut app, "x")
         let _ = update_finder(mut app)
-        assert app.finder.hits.is_empty() && screen(mut app, 100, 14).plain().contains("No matches")
+        assert app.finder.hits.is_empty() && screen(mut app, 100, 14).plain().contains("No matches") && finder_status(app).is_empty()
         press(mut app, "\r")
         assert app.mode == .Finding && app.request is .None
         press(mut app, "\x15")

@@ -279,7 +279,7 @@ priv fn finder_status(app: App) -> str {
     let count = x.hits.len()
     if count >= MAX_HITS { return "The first $MAX_HITS lines. Type more to narrow it down" }
     let last = if x.rows.is_empty() { 0 } else { x.rows.len() - count }
-    let found = if x.query.trim().is_empty() { "" } else { "${if count == 1 { "1 line" } else { "$count lines" }} in ${if last == 1 { "1 file" } else { "$last files" }}" }
+    let found = if count == 0 { "" } else { "${if count == 1 { "1 line" } else { "$count lines" }} in ${if last == 1 { "1 file" } else { "$last files" }}" }
     if is_finding(app) { return "Searching…  $found" }
     if x.kept >= MAX_KEPT { "$found. The folder is too large to search all of it" } else { found }
 }
