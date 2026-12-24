@@ -35,6 +35,11 @@ priv fn draw_page(app: App, body: batatui.Rect, mut b: batatui.Buffer) {
         let style = if m.hit == app.current { current_match_style() } else { match_style() }
         b.paint(batatui.rect(left + m.x, body.y + m.row - app.top, m.cols, 1), style)
     }
+    if app.picked is .Some(link) {
+        for s in link.spots {
+            if on_screen(app, s) { b.paint(batatui.rect(left + s.x, body.y + s.row - app.top, s.cols, 1), picked_style()) }
+        }
+    }
     if app.page.rows.len() > body.h {
         let bar = batatui.Scrollbar {
             begin: batatui.plain(""), end: batatui.plain("")
@@ -84,12 +89,14 @@ priv fn draw_status(app: App, area: batatui.Rect, mut frame: batatui.Frame) {
     let bottom = max_top(app)
     let percent = if bottom == 0 { 100 } else { app.top * 100 / bottom }
     // The search takes the place of the hint, so the file name still fits in a narrow window.
-    let hint = if app.mode == .Contents { "   ↵ read  esc back" } else if app.query.is_empty() { "   ? help" } else { "" }
+    let hint = if app.mode == .Contents { "   ↵ read  esc back" } else if picked_url(app) is .Some(_) { "   ↵ open" } else if app.query.is_empty() { "   ? help" } else { "" }
     right.spans.push(batatui.span("$percent%$hint", muted_style()))
     let slash = std.text.rfind(app.name, "/") ?? std.u64.MAX
     let file = if slash == std.u64.MAX { app.name.clone() } else { app.name[slash + 1..].clone() }
     let left = batatui.rich([batatui.span(file, page_style())])
     if section(app) is .Some(i) { left.spans.push(batatui.span("  ${app.doc.headings[i].title}", muted_style())) }
+    if picked_url(app) is .Some(url) { left = batatui.rich([batatui.span("→ $url", page_style())]) }
+    if !app.notice.is_empty() { left = batatui.rich([batatui.span(app.notice, count_style())]) }
     let room = batatui.sub(bar.w, right.width() + 2)
     left.render(batatui.rect(bar.x, bar.y, room, 1), mut frame.buffer)
     right.render(bar, mut frame.buffer)
@@ -130,7 +137,7 @@ priv fn draw_outline(mut app: App, body: batatui.Rect, mut b: batatui.Buffer) {
     }
 }
 
-const HELP: [(str, str); 12] = [
+const HELP: [(str, str); 15] = [
     ("j k  ↓ ↑", "scroll a line"),
     ("space b d u", "scroll a page, or half a page"),
     ("g G", "go to the start or the end"),
@@ -138,15 +145,18 @@ const HELP: [(str, str); 12] = [
     ("t", "show or hide the contents"),
     ("tab", "move to the contents and back"),
     ("o", "pick a heading from a list"),
+    ("l L", "next or previous link"),
+    ("enter", "open the link"),
+    ("backspace", "go back"),
     ("/", "search"),
     ("n N", "next or previous match"),
     ("esc", "clear the search"),
-    ("mouse", "scroll, or click the contents"),
+    ("mouse", "scroll, or click links and contents"),
     ("q", "quit"),
 ]
 
 priv fn draw_help(body: batatui.Rect, mut b: batatui.Buffer) {
-    let inner = draw_box(" Keys ", body.centered(46, HELP.len() + 2), mut b)
+    let inner = draw_box(" Keys ", body.centered(50, HELP.len() + 2), mut b)
     for i in 0..batatui.min(HELP.len(), inner.h) {
         let line = inner.row(i)
         let _ = b.write(batatui.rect(line.x + 1, line.y, batatui.sub(line.w, 1), 1), HELP[i].0, marker_style())

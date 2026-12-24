@@ -3,6 +3,8 @@ namespace bloodletter
 const VERSION: str = "0.1.0"
 const USAGE: str = "Usage: blt FILE.md\n\nRead a Markdown file in the terminal. Press ? inside for the keys.\nWhen the output is a pipe, prints the page as plain text.\n\n  -h, --help     Show this help\n  -V, --version  Show the version\n"
 const PIPE_WIDTH: u64 = 80
+/// Larger than any window. Batatui cuts it down to the real size, and leaves the screen mode to us.
+const WHOLE_SCREEN: batatui.Rect = batatui.Rect { x: 0, y: 0, w: 10000, h: 10000 }
 
 pub fn main() -> u8 {
     provide { std.sys.Host, std.os.Libc } {
@@ -34,7 +36,29 @@ priv fn run(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Tty, std.sys.Stdio
         std.sys.Stdio.eprintln("blt: the keyboard must be connected to read interactively")
         return 1
     }
-    let app = App.new(clean(args[0]), move doc)
-    batatui.run_app(mut app, batatui.Options { mouse: true, paste: true })?
-    0
+    let app = App.new(args[0], move doc)
+    // The app stops whenever it wants another file. Keep the screen and keyboard set up in between,
+    // so nothing flickers and typed keys don't show.
+    let fd = std.os.from_raw(0)
+    defer { let _ = std.os.into_raw(move fd) }
+    let saved = std.sys.Tty.raw_mode(fd)?
+    defer { std.sys.Tty.restore(fd, saved) ?? () }
+    std.sys.Stdio.write_out("\x1b[?1049h")?
+    defer { std.sys.Stdio.write_out("\x1b[?1049l") ?? () }
+    loop {
+        batatui.run_app(mut app, batatui.Options { viewport: .Fixed(WHOLE_SCREEN), mouse: true, paste: true })?
+        let .Some(request) = std.mem.replace(mut app.request, .None) else { return 0 }
+        open_file(mut app, request)
+    }
+}
+
+/// Opens a linked file. If that fails, the reader stays where they are and sees why.
+priv fn open_file(mut app: App, request: Request) needs { std.sys.Fs } {
+    let bytes = std.sys.Fs.read(request.path) catch {
+        std.sys.IoError { kind, .. } => {
+            app.notice = "Can't open ${clean(request.path)}: ${kind.message()}"
+            return
+        }
+    }
+    app.open(request.path, parse(clean(bytes)), request.section)
 }

@@ -377,6 +377,114 @@ test "clicking the page or shrinking the window leaves the contents" {
     assert app.mode == .Reading
 }
 
+test "link addresses are sorted into sections, files and the rest" {
+    assert target("#set-up") == .Section("set-up")
+    assert target("docs/My%20Guide.MD?plain=1#a%2Db") == .File { path: "docs/My Guide.MD", section: "a-b" }
+    assert target("https://a.org/x.md") == .Web && target("mailto:a@b.md") == .Web && target("//a.org/x.md") == .Web
+    assert target("LICENSE") == .Other && target("docs/") == .Other && target("a%1b]0;x.md") == .Other
+}
+
+test "paths are relative to the file with the link" {
+    assert resolve("a.md", "b.md") == "b.md" && resolve("docs/a.md", "./b.md") == "docs/b.md"
+    assert resolve("docs/a.md", "../b.md") == "docs/../b.md" && resolve("docs/a.md", "/b.md") == "/b.md"
+}
+
+test "section names match GitHub's, with numbers for repeated titles" {
+    assert slug("Set up, fast!") == "set-up-fast" && slug("a_b `c-d`") == "a_b-c-d" && slug("🚀 Go") == "-go"
+    assert slug("Überblick 概要") == "Überblick-概要"
+    let doc = parse("# Keys\n\n## Keys\n\n## Other\n\n## Keys\n")
+    assert find_section(doc, "keys") == .Some(0) && find_section(doc, "keys-2") == .Some(3)
+    assert find_section(doc, "nope") is .None
+}
+
+test "l and L step through the links blt can open" {
+    let app = sample_app("[a](a.md) [web](https://x.org) [b](#two) [c](c.png)\n\n${long_document()}\n\n[d](d.md)", 60, 10)
+    press(mut app, "l")
+    assert picked_url(app) == .Some("a.md")
+    assert screen(mut app, 60, 10).plain().contains("→ a.md")
+    press(mut app, "l")
+    assert picked_url(app) == .Some("#two")
+    press(mut app, "l")
+    assert picked_url(app) == .Some("d.md") && app.top > 10
+    press(mut app, "l")
+    assert app.notice == "No more links below" && picked_url(app) == .Some("d.md")
+    press(mut app, "L")
+    assert picked_url(app) == .Some("#two") && app.notice.is_empty()
+    press(mut app, "\x1b")
+    assert picked_url(app) is .None
+}
+
+test "a wrapped link counts once and is painted on both rows" {
+    let app = sample_app("[alpha beta gamma](a.md) [z](z.md)", 16, 10)
+    press(mut app, "l")
+    let b = screen(mut app, 16, 10)
+    press(mut app, "l")
+    assert b.cells[b.index(2, 0)].style.bg == picked_style().bg && b.cells[b.index(2, 1)].style.bg == picked_style().bg
+    assert picked_url(app) == .Some("z.md")
+}
+
+test "enter asks for the linked file and scrolls when no link is chosen" {
+    let app = App.new("docs/test.md", parse("[a](a.md#keys)\n\n${long_document()}"))
+    let _ = screen(mut app, 60, 10)
+    press(mut app, "l")
+    assert app.handle(.Key("\r")) == .Quit
+    assert app.request is .Some(r) && r.path == "docs/a.md" && r.section == "keys"
+    app.request = .None
+    press(mut app, "jjjj")
+    assert app.handle(.Key("\r")) == .Redraw && app.top == 5 && app.request is .None
+}
+
+test "clicking a link follows it, and other places do nothing" {
+    let app = sample_app("go [there](b.md) or [web](https://x.org) or [pic](x.png)", 60, 10)
+    press(mut app, "\x1b[<0;4;1M\x1b[<0;12;1M")
+    assert app.request is .None
+    press(mut app, "\x1b[<0;16;1M")
+    assert app.request is .None && app.notice == "Web link: https://x.org"
+    press(mut app, "\x1b[<0;6;1M")
+    assert app.request is .Some(r) && r.path == "b.md"
+}
+
+test "section links jump inside the document and backspace returns" {
+    let app = sample_app("[go](#part-20) [bad](#nope) [self](test.md#part-3)\n\n${long_document()}", 60, 10)
+    press(mut app, "l\r")
+    assert app.page.rows[app.top].text == "Part 20"
+    press(mut app, "\x7f")
+    assert app.top == 0
+    press(mut app, "ll\r")
+    assert app.top == 0 && app.notice == "No section called #nope" && app.history.is_empty()
+    press(mut app, "lll\r")
+    assert app.request is .None && app.page.rows[app.top].text == "Part 3"
+}
+
+test "opening a file starts fresh and going back restores the old place" {
+    let app = sample_app(long_document(), 60, 10)
+    press(mut app, "]]]]]/part\r")
+    let top = app.top
+    app.open("docs/b.md", parse("# B\n\ntext\n\n${long_document()}"), "part-4")
+    assert app.name == "docs/b.md" && app.query.is_empty() && app.page.rows[app.top].text == "Part 4"
+    assert screen(mut app, 60, 10).plain().contains("Press backspace to go back")
+    app.open("c.md", parse("# C"), "nope")
+    assert app.top == 0 && app.notice == "No section called #nope"
+    let _ = screen(mut app, 60, 10)
+    press(mut app, "\x7f")
+    assert app.path == "docs/b.md" && app.page.rows[app.top].text == "Part 4"
+    press(mut app, "\x7f")
+    assert app.path == "test.md" && app.top == top
+    press(mut app, "\x7f")
+    assert app.notice == "Nothing to go back to"
+}
+
+test "going back works after the window changed size" {
+    let words = std.text.repeat("many words to wrap ", 20)
+    let app = sample_app("$words\n\n${long_document()}", 100, 12)
+    press(mut app, "]]]")
+    let block = app.page.rows[app.top].block
+    app.open("b.md", parse("# B"), "")
+    let _ = screen(mut app, 40, 12)
+    press(mut app, "\x7f")
+    assert app.page.width == 36 && app.page.rows[app.top].block == block
+}
+
 test "the outline keeps the choice visible in a long list" {
     let app = sample_app(long_document(), 60, 10)
     press(mut app, "oG")

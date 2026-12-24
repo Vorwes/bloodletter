@@ -7,6 +7,8 @@ const WHEEL_ROWS: u64 = 3
 pub enum Mode { Reading, Searching, Contents, Outline, Help }
 
 pub struct App {
+    /// The file as given, and the same without characters that could harm the terminal.
+    pub path: str
     pub name: str
     pub doc: Document
     pub page: Page
@@ -31,11 +33,16 @@ pub struct App {
     pub contents: bool = false
     pub contents_top: u64 = 0
     pub contents_seen: Option<u64> = .None
+    pub picked: Option<Link> = .None
+    pub history: Vec<Visit> = []
+    pub request: Option<Request> = .None
+    /// A message in the status bar, until the next key.
+    pub notice: str = ""
 }
 
-pub fn App.new(name: str, move doc: Document) -> App {
+pub fn App.new(path: str, move doc: Document) -> App {
     let page = layout(doc, 80)
-    App { name: name.clone(), doc, page }
+    App { path: path.clone(), name: clean(path), doc, page }
 }
 
 /// The status bar is a line and a row of text. Very short windows drop the line.
@@ -76,6 +83,7 @@ priv fn fit(mut app: App, area: batatui.Rect) {
         app.current = batatui.min(app.current, batatui.sub(app.matches.hits.len(), 1))
         app.top = row_at(app.page, top_block, top_offset)
         app.origin = row_at(app.page, origin_block, origin_offset)
+        app.picked = .None
     }
     app.top = batatui.min(app.top, max_top(app))
     if app.mode == .Contents && contents_width(app) == 0 { app.mode = .Reading }
@@ -150,7 +158,10 @@ pub fn App.handle(mut app: App, event: batatui.Event) -> batatui.Action {
         .Mouse { button, x, y, released } => {
             let on_contents = (app.mode == .Reading || app.mode == .Contents) && x < contents_width(app)
             if button == 0 && !released {
-                if on_contents { click_contents(mut app, y) } else if app.mode == .Contents { app.mode = .Reading }
+                app.notice = ""
+                if on_contents { click_contents(mut app, y); return .Redraw }
+                if app.mode == .Contents { app.mode = .Reading }
+                if app.mode == .Reading && link_at(app, x, y) is .Some(url) { return follow(mut app, url) }
                 return .Redraw
             }
             wheel(mut app, button, on_contents)
@@ -162,6 +173,7 @@ pub fn App.handle(mut app: App, event: batatui.Event) -> batatui.Action {
             .Redraw
         }
         .Key(key) => {
+            app.notice = ""
             match app.mode {
                 .Reading => reading_key(mut app, key)
                 .Searching => searching_key(mut app, key)
@@ -188,7 +200,14 @@ priv fn reading_key(mut app: App, key: str) -> batatui.Action {
     let half = batatui.max(1, app.height / 2)
     match key {
         "q" => { return .Quit }
-        "j" | "\x1b[B" | "\r" => scroll_to(mut app, app.top + 1)
+        "\r" => {
+            if picked_url(app) is .Some(url) { return follow(mut app, url) }
+            scroll_to(mut app, app.top + 1)
+        }
+        "l" => step_link(mut app, true)
+        "L" => step_link(mut app, false)
+        "\x7f" | "\x08" => go_back(mut app)
+        "j" | "\x1b[B" => scroll_to(mut app, app.top + 1)
         "k" | "\x1b[A" => scroll_to(mut app, batatui.sub(app.top, 1))
         " " | "f" | "\x06" | "\x1b[6~" => scroll_to(mut app, app.top + page)
         "b" | "\x02" | "\x1b[5~" => scroll_to(mut app, batatui.sub(app.top, page))
@@ -200,7 +219,10 @@ priv fn reading_key(mut app: App, key: str) -> batatui.Action {
         "[" => previous_heading(mut app)
         "n" => step_match(mut app, true)
         "N" => step_match(mut app, false)
-        "\x1b" => clear_search(mut app)
+        "\x1b" => {
+            clear_search(mut app)
+            app.picked = .None
+        }
         "?" => { app.mode = .Help }
         "/" => {
             clear_search(mut app)

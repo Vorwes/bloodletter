@@ -22,6 +22,7 @@ pub fn here_style() -> batatui.Style { batatui.Style { fg: CREAM, add: batatui.B
 pub fn divider_style() -> batatui.Style { batatui.fg(SHADE) }
 pub fn count_style() -> batatui.Style { batatui.fg(GOLD) }
 pub fn match_style() -> batatui.Style { batatui.Style { fg: INK, bg: PEACH } }
+pub fn picked_style() -> batatui.Style { batatui.Style { fg: INK, bg: SKY, add: batatui.BOLD } }
 pub fn current_match_style() -> batatui.Style { batatui.Style { fg: INK, bg: GOLD, add: batatui.BOLD } }
 
 pub fn heading_style(level: u64) -> batatui.Style {
