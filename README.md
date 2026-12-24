@@ -26,21 +26,6 @@ to your window. When the output is a pipe, it prints the page as plain text inst
 | `?` | Help |
 | `q` | Quit |
 
-## How the code fits together
-
-A file goes through these steps in order. Each one only knows about the steps before it.
-
-| File | Job |
-|---|---|
-| `text.blood` | Removes control characters, expands tabs, strips HTML tags |
-| `document.blood` | Turns Markdown into a flat list of blocks |
-| `theme.blood` | Colors. Start here to change the look |
-| `layout.blood` | Wraps blocks into rows for a given width |
-| `search.blood` | Finds text in those rows |
-| `app.blood` | Keys, scrolling and modes |
-| `view.blood` | Draws the visible rows, status bar, outline and help |
-| `main.blood` | Arguments, file reading and errors |
-
 ## Working on it
 
 ```sh
