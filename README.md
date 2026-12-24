@@ -21,11 +21,15 @@ to your window. When the output is a pipe, it prints the page as plain text inst
 | `g` `G` | Go to the start or the end |
 | `[` `]` | Previous or next heading |
 | `t` | Show or hide the table of contents. Click a heading to go to it |
-| `o` or `tab` | Outline: pick a heading with `j` `k` and Enter |
+| `tab` | Move between the page and the table of contents |
+| `o` | Outline: pick a heading with `j` `k` and Enter |
 | `/` then `n` `N` | Search, then next or previous match |
 | `esc` | Clear the search |
 | `?` | Help |
 | `q` | Quit |
+
+In the table of contents, `j` and `k` move through the headings and the page follows. Enter or `tab`
+keeps the new place, and `esc` goes back to where you were.
 
 ## Working on it
 
@@ -42,7 +46,8 @@ After changing `package.blood`, run `blood pkg lock`.
 
 ## Limits
 
-- The table of contents needs a window at least 64 columns wide. In narrower ones, `t` opens the outline.
+- The table of contents needs a window at least 64 columns wide. In narrower ones,
+  `t` and `tab` open the outline.
 - Images show as their description. Footnotes and math show as plain text.
 - Links open with your terminal's own link support, if it has any. Links to local files don't open.
 - It can't read from a pipe yet, because standard input is the keyboard.
