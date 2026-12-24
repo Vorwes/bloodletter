@@ -1,16 +1,41 @@
 # bloodletter
 
-A Markdown reader for the terminal, written in [Blood](https://blood-lang.org) with
-[batatui](https://github.com/orhun/batatui).
+A Markdown reader for the terminal. The command is `blt`.
+
+![blt showing a Markdown file, with the file tree on the left](docs/blt.png)
+
+- Headings, lists, tables, callouts and highlighted code, wrapped to your window
+- A file tree, a table of contents, and search
+- Links between Markdown files open inside blt, and `backspace` goes back
+- The page updates when the file changes
+- Four color themes, and your coding agent can make you more
+
+It is written in [Blood](https://blood-lang.org) with [batatui](https://github.com/orhun/batatui).
+
+## Install
+
+You need [Blood](https://github.com/anomalyco/blood) to build it.
 
 ```sh
+git clone https://github.com/Vorwes/bloodletter.git
+cd bloodletter
 blood build -o blt
-./blt README.md    # read a file
-./blt              # pick a file from this folder
+mkdir -p ~/.local/bin && cp blt ~/.local/bin/
 ```
 
-It shows headings, lists, task lists, quotes, callouts, tables, links and highlighted code, wrapped
-to your window. When the output is a pipe, it prints the page as plain text instead.
+If your shell can't find `blt` after that, add `~/.local/bin` to your `PATH`.
+
+So far it has only been tried on Linux.
+
+## Use
+
+```sh
+blt README.md    # read a file
+blt              # pick a file from this folder
+blt notes/       # pick a file from another folder
+```
+
+Press `?` for the keys and `q` to quit. When the output is a pipe, blt prints the page as plain text.
 
 ## Keys
 
@@ -56,7 +81,10 @@ Only folders with Markdown files somewhere inside are shown. Hidden files are le
 
 ## Themes
 
-Press `T` to choose a theme. The page shows each one as you move.
+![The four themes: blood, bone, bruise and iron](docs/themes.png)
+
+Press `T` to choose a theme. The page shows each one as you move. `blood`, `bone`, `bruise` and `iron` come
+with blt.
 
 To get your own, tell your coding agent what you want:
 
@@ -78,7 +106,17 @@ Links to other Markdown files and to sections (`guide.md`, `#keys`, `guide.md#ke
 
 When the file changes, blt shows the new version, keeps your place and says `Updated` for a moment.
 
-## Working on it
+## Limits
+
+- The table of contents needs a window at least 64 columns wide. In narrower ones,
+  `t` and `tab` open the outline, and the files take the whole window.
+- Images show as their description. Footnotes and math show as plain text.
+- Web links open with your terminal's own link support, if it has any. Links to other kinds of local
+  files don't open.
+- It can't read from a pipe yet, because standard input is the keyboard.
+- Search ignores case for A to Z only.
+
+## Development
 
 ```sh
 blood test bloodletter_tests.blood
@@ -92,12 +130,6 @@ your terminal, files or network by itself.
 After changing `package.blood`, run `blood pkg lock`. After changing the `themes` folder, run
 `sh tools/bundle-themes.sh`.
 
-## Limits
+## License
 
-- The table of contents needs a window at least 64 columns wide. In narrower ones,
-  `t` and `tab` open the outline, and the files take the whole window.
-- Images show as their description. Footnotes and math show as plain text.
-- Web links open with your terminal's own link support, if it has any. Links to other kinds of local
-  files don't open.
-- It can't read from a pipe yet, because standard input is the keyboard.
-- Search ignores case for A to Z only.
+[MIT](LICENSE)
