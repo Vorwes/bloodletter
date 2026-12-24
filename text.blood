@@ -1,0 +1,79 @@
+namespace bloodletter
+
+const TAB_WIDTH: u64 = 4
+
+/// Decodes file bytes and drops everything a document could use to control the terminal:
+/// escape codes, other control characters and invisible text-direction overrides.
+/// Newlines and tabs stay, because the parser needs them.
+pub fn clean(bytes: [u8]) -> str {
+    let source = std.text.from_utf8_lossy(bytes)
+    let out = ""
+    for c in source.chars() {
+        if !is_hazard(c) { std.text.push_scalar(mut out, c) }
+    }
+    out
+}
+
+priv fn is_hazard(c: u32) -> bool {
+    if c < 32 { return c != 9 && c != 10 }
+    (c >= 0x7f && c <= 0x9f) || c == 0x61c || c == 0xfeff
+        || (c >= 0x200e && c <= 0x200f)
+        || (c >= 0x2028 && c <= 0x202e)
+        || (c >= 0x2066 && c <= 0x2069)
+}
+
+/// Replaces tabs with spaces up to the next tab stop, for code blocks.
+pub fn expand_tabs(line: str) -> str {
+    if !line.contains("\t") { return line.clone() }
+    let out = ""
+    let column: u64 = 0
+    let at: u64 = 0
+    while at < line.len() {
+        let cluster = std.text.cluster_at(line, at)
+        if line.byte(at) == '\t' {
+            let pad = TAB_WIDTH - column % TAB_WIDTH
+            out.push(std.text.repeat(" ", pad))
+            column += pad
+        } else {
+            out.push(line[at..cluster.end])
+            column += cluster.width
+        }
+        at = cluster.end
+    }
+    out
+}
+
+/// The readable text inside a block of raw HTML, without tags, comments, scripts or styles.
+pub fn html_text(html: str) -> str {
+    let out = ""
+    let at: u64 = 0
+    while at < html.len() {
+        let open = html.find_from("<", at) ?? html.len()
+        out.push(html[at..open])
+        if open == html.len() { break }
+        at = skip_tag(html, open)
+        out.push(" ")
+    }
+    let words = std.text.split_whitespace(out)
+    std.text.join(words, " ")
+        .replace("&nbsp;", " ").replace("&lt;", "<").replace("&gt;", ">")
+        .replace("&quot;", "\"").replace("&amp;", "&")
+}
+
+/// Where reading continues after the tag that opens at `open`.
+priv fn skip_tag(html: str, open: u64) -> u64 {
+    let rest: view str = html[open..]
+    if rest.starts_with("<!--") { return after(html, "-->", open + 4) }
+    for name in ["script", "style"] {
+        let tag = "<$name"
+        if (std.text.find_fold_from(html, tag, open) ?? html.len()) == open {
+            return after(html, ">", std.text.find_fold_from(html, "</$name", open) ?? html.len())
+        }
+    }
+    after(html, ">", open)
+}
+
+priv fn after(s: str, needle: str, from: u64) -> u64 {
+    let found = s.find_from(needle, from) ?? s.len()
+    if found == s.len() { found } else { found + needle.len() }
+}
