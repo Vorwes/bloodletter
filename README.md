@@ -23,6 +23,9 @@ to your window. When the output is a pipe, it prints the page as plain text inst
 | `t` | Show or hide the table of contents. Click a heading to go to it |
 | `tab` | Move between the page and the table of contents |
 | `o` | Outline: pick a heading with `j` `k` and Enter |
+| `l` `L` | Next or previous link |
+| Enter or click | Open the link |
+| `backspace` | Go back |
 | `/` then `n` `N` | Search, then next or previous match |
 | `esc` | Clear the search |
 | `?` | Help |
@@ -30,6 +33,8 @@ to your window. When the output is a pipe, it prints the page as plain text inst
 
 In the table of contents, `j` and `k` move through the headings and the page follows. Enter or `tab`
 keeps the new place, and `esc` goes back to where you were.
+
+Links to other Markdown files and to sections (`guide.md`, `#keys`, `guide.md#keys`) open inside blt.
 
 ## Working on it
 
@@ -49,6 +54,7 @@ After changing `package.blood`, run `blood pkg lock`.
 - The table of contents needs a window at least 64 columns wide. In narrower ones,
   `t` and `tab` open the outline.
 - Images show as their description. Footnotes and math show as plain text.
-- Links open with your terminal's own link support, if it has any. Links to local files don't open.
+- Web links open with your terminal's own link support, if it has any. Links to other kinds of local
+  files don't open.
 - It can't read from a pipe yet, because standard input is the keyboard.
 - Search ignores case for A to Z only.
