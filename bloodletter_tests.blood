@@ -957,17 +957,39 @@ test "colors that are hard to read are warned about" {
     assert t.errors.is_empty() && t.warnings[0].starts_with("muted is hard to read on background: contrast 1.") && t.warnings[0].ends_with("should be at least 3.0")
 }
 
-test "a new theme comes with the instructions and never replaces a file" {
+test "a new theme is a copy of another one and never replaces a file" {
     provide { std.sys.MemFs, std.sys.Stdio.Null } {
-        assert new_theme("/c", "moss")? == 0
+        assert new_theme("/c", "moss", "")? == 0
         let text = std.sys.Fs.read_text("/c/themes/moss.toml")?
-        assert text.starts_with("# moss: made from") && read_theme(text).theme == Theme {}
-        assert std.sys.Fs.read_text("/c/themes/AGENTS.md")? == THEME_GUIDE
-        std.sys.write_text("/c/themes/moss.toml", "mine")?
-        std.sys.write_text("/c/themes/AGENTS.md", "my notes")?
-        assert new_theme("/c", "moss")? == 1 && new_theme("/c", "../moss")? == 2 && new_theme("/c", "")? == 2
-        assert std.sys.Fs.read_text("/c/themes/moss.toml")? == "mine"
-        assert new_theme("/c", "fern")? == 0 && std.sys.Fs.read_text("/c/themes/AGENTS.md")? == "my notes"
+        assert text.starts_with("# moss: made from blood\n# The page\nbackground") && read_theme(text).theme == Theme {}
+        std.sys.write_text("/c/themes/moss.toml", "# moss: mine\ntext = \"#ffffff\"\nbackground = \"#000000\"\n")?
+        assert new_theme("/c", "moss", "")? == 1 && new_theme("/c", "../moss", "")? == 2 && new_theme("/c", "", "")? == 2
+        assert std.sys.Fs.read_text("/c/themes/moss.toml")?.starts_with("# moss: mine")
+        assert new_theme("/c", "pale", "bone")? == 0 && read_theme(std.sys.Fs.read_text("/c/themes/pale.toml")?).theme == read_theme(bundled_theme("bone")).theme
+        assert new_theme("/c", "x", "nope")? == 1
+        assert use_theme("/c", "moss")? == 0 && new_theme("/c", "fern", "")? == 0
+        assert std.sys.Fs.read_text("/c/themes/fern.toml")? == "# fern: made from moss\ntext = \"#ffffff\"\nbackground = \"#000000\"\n"
+    }
+}
+
+test "an open reader follows the chosen theme" {
+    provide { std.sys.MemFs, std.sys.Stdio.Null } {
+        let app = sample_app("# Hi", 60, 14)
+        app.config = "/c"
+        start_theme(mut app)
+        let w = Watch {}
+        assert !check_chosen_theme(mut app, mut w) && app.notice.is_empty()
+        assert use_theme("/c", "bone")? == 0
+        assert !check_chosen_theme(mut app, mut w) && check_chosen_theme(mut app, mut w)
+        assert app.wearing.name == "bone" && app.theme == read_theme(bundled_theme("bone")).theme
+        assert !check_chosen_theme(mut app, mut w)
+        std.sys.Fs.make_dir_all("/c/themes")?
+        std.sys.write_text("/c/themes/bad.toml", "oops")?
+        assert use_theme("/c", "bad")? == 1 && use_theme("/c", "gone")? == 1 && chosen_theme("/c") == "bone"
+        styled(mut app, "T")
+        assert use_theme("/c", "iron")? == 0
+        app.choice_stamp = stamp(7)
+        assert !check_chosen_theme(mut app, mut w) && !check_chosen_theme(mut app, mut w) && app.wearing.name == "bone"
     }
 }
 

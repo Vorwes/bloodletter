@@ -173,8 +173,8 @@ pub fn check_theme(config: str, given: str) -> u8 needs { std.sys.Fs, std.sys.St
     0
 }
 
-/// Creates a theme to change, with the instructions next to it. Never replaces a file.
-pub fn new_theme(config: str, name: str) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+/// Creates a theme to change, as a copy of `from` or of the theme in use. Never replaces a file.
+pub fn new_theme(config: str, name: str, from: str) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
     if !is_theme_name(name) {
         std.sys.Stdio.eprintln("blt: a theme's name can have letters, digits, - and _")
         return 2
@@ -184,12 +184,50 @@ pub fn new_theme(config: str, name: str) -> u8 needs { std.sys.Fs, std.sys.Stdio
         std.sys.Stdio.eprintln("blt: ${clean(path)} already exists")
         return 1
     }
+    let source = if from.is_empty() { chosen_theme(config) } else { from.clone() }
+    let .Some(old) = load_theme(config, source) else {
+        std.sys.Stdio.eprintln("blt: there is no theme called ${clean(source)}")
+        return 1
+    }
+    let text = if old.path.is_empty() { bundled_theme(old.name) } else { clean(std.sys.Fs.read(old.path)?) }
+    // The first line says which theme it is, so it doesn't fit the copy.
+    let rest = if text.starts_with("#") { std.text.find(text, "\n") ?? text.len() } else { 0 }
     std.sys.Fs.make_dir_all("$config/themes")?
-    let blood = BUNDLED_THEMES[0].1
-    let first_line = std.text.find(blood, "\n") ?? 0
-    std.sys.write_text(path, "# $name: made from the blood theme\n#\n# AGENTS.md in this folder says what each color is for.${blood[first_line..]}")?
-    let guide = "$config/themes/AGENTS.md"
-    if !std.sys.Fs.exists(guide)? { std.sys.write_text(guide, THEME_GUIDE)? }
-    std.sys.Stdio.write_out("Created ${clean(path)}\nInstructions: ${clean(guide)}\nPress T in blt to choose it. Changes show as soon as you save.\n")?
+    std.sys.write_text(path, "# $name: made from ${old.name}\n${text[rest..].trim_start()}")?
+    std.sys.Stdio.write_out("Created ${clean(path)} from ${old.name}\n")?
     0
+}
+
+/// Chooses a theme. Every open reader switches to it.
+pub fn use_theme(config: str, name: str) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+    let .Some(t) = load_theme(config, name) else {
+        std.sys.Stdio.eprintln("blt: there is no theme called ${clean(name)}")
+        return 1
+    }
+    if !t.file.errors.is_empty() { return check_theme(config, name)? }
+    save_theme_name(config, name)?
+    std.sys.Stdio.write_out("blt now uses $name\n")?
+    0
+}
+
+/// The file in blt's settings folder that holds the name of the chosen theme.
+priv fn choice_file(config: str) -> str { "$config/theme" }
+
+priv fn save_theme_name(config: str, name: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all(config)?
+    std.sys.write_text(choice_file(config), "$name\n")?
+}
+
+/// The name of the chosen theme, or `blood` if none was chosen.
+priv fn chosen_theme(config: str) -> str needs { std.sys.Fs } {
+    if config.is_empty() || kind_of(choice_file(config)) != .File { return "blood" }
+    let bytes = std.sys.Fs.read(choice_file(config)) catch {
+        std.sys.IoError { .. } => { return "blood" }
+    }
+    clean(bytes).trim().clone()
+}
+
+priv fn bundled_theme(name: str) -> str {
+    for t in BUNDLED_THEMES { if t.0 == name { return t.1.clone() } }
+    ""
 }

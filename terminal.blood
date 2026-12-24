@@ -21,6 +21,7 @@ pub fn run_reader(mut app: App) needs { std.sys.Fs, std.sys.Tty, std.sys.Stdio, 
     let screen = batatui.rect(0, 0, 0, 0)
     let watch = Watch {}
     let theme_watch = Watch {}
+    let choice_watch = Watch {}
     let checked = std.sys.Clock.now()
     let updated = checked
     let redraw = true
@@ -50,6 +51,7 @@ pub fn run_reader(mut app: App) needs { std.sys.Fs, std.sys.Tty, std.sys.Stdio, 
             checked = now
             check_files(mut app)
             let reloaded = reload_if_changed(mut app, mut watch)
+            if check_chosen_theme(mut app, mut choice_watch) { redraw = true }
             if check_worn_theme(mut app, mut theme_watch) || reloaded {
                 updated = now
                 redraw = true

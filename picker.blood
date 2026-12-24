@@ -3,16 +3,27 @@ namespace bloodletter
 /// The theme picker, and keeping the theme in use up to date with its file.
 const PICKER_WIDTH: u64 = 36
 
-/// The file in blt's settings folder that holds the name of the chosen theme.
-priv fn choice_file(config: str) -> str { "$config/theme" }
-
 /// Puts on the theme the reader chose last time. Says so if that isn't possible.
 pub fn start_theme(mut app: App) needs { std.sys.Fs } {
-    if app.config.is_empty() || kind_of(choice_file(app.config)) != .File { return }
-    let bytes = std.sys.Fs.read(choice_file(app.config)) catch {
-        std.sys.IoError { .. } => { return }
-    }
-    let name = clean(bytes).trim().clone()
+    app.choice_stamp = stamp_of(choice_file(app.config))
+    wear_chosen(mut app)
+}
+
+/// Switches when another blt or `--use-theme` chose a theme. Returns whether there is something new
+/// to draw.
+pub fn check_chosen_theme(mut app: App, mut watch: Watch) -> bool needs { std.sys.Fs } {
+    // The reader is choosing one here, and that choice counts.
+    if app.mode == .Themes { return false }
+    let now = stamp_of(choice_file(app.config))
+    if !watch.ready(app.choice_stamp, now) { return false }
+    app.choice_stamp = now
+    if chosen_theme(app.config) == app.wearing.name { return false }
+    wear_chosen(mut app)
+    true
+}
+
+priv fn wear_chosen(mut app: App) needs { std.sys.Fs } {
+    let name = chosen_theme(app.config)
     let .Some(t) = load_theme(app.config, name) else { app.notice = "Can't find the theme $name"; return }
     wear(mut app, t)
 }
@@ -74,10 +85,7 @@ pub fn update_themes(mut app: App) -> bool needs { std.sys.Fs } {
 priv fn save_choice(mut app: App) needs { std.sys.Fs } {
     if app.config.is_empty() { app.notice = "Can't save the theme: no home folder"; return }
     let name = app.wearing.name.clone()
-    try {
-        std.sys.Fs.make_dir_all(app.config)?
-        std.sys.write_text(choice_file(app.config), "$name\n")?
-    } catch {
+    save_theme_name(app.config, name) catch {
         std.sys.IoError { kind, .. } => { app.notice = "Can't save the theme: ${kind.message()}" }
     }
 }

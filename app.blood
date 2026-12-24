@@ -28,6 +28,8 @@ pub struct App {
     pub save_theme: bool = false
     /// The folder for blt's settings.
     pub config: str = ""
+    /// What the file with the chosen theme looked like when it was read.
+    pub choice_stamp: Option<Stamp> = .None
     /// The first visible row, and how many rows fit on screen.
     pub top: u64 = 0
     pub height: u64 = 1
