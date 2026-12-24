@@ -72,12 +72,14 @@ priv fn window_size(fd: std.os.Fd) -> batatui.Rect needs { WinConsole, std.sys.T
     batatui.rect(0, 0, if cols > 0 { cols.to_u64() } else { 0 }, if rows > 0 { rows.to_u64() } else { 0 })
 }
 
-/// Gives mouse clicks to blt. Without this, old console windows use them to select text.
-priv fn take_mouse() needs { WinConsole } {
+/// Asks Windows to send arrows and other special keys as text, like every other system does, and to send
+/// the mouse. Without this, old console windows use the mouse to select text. `Tty.restore` undoes it.
+priv fn take_keys_and_mouse() needs { WinConsole } {
     if !(std.os.target() is .Windows) { return }
     let mode: u32 = 0
     if WinConsole.get_mode(win_input(), mut mode) == 0 { return }
-    let _ = WinConsole.set_mode(win_input(), (mode & ~std.sys.WIN_ENABLE_QUICK_EDIT_MODE) | std.sys.WIN_ENABLE_EXTENDED_FLAGS | WIN_MOUSE_INPUT)
+    let _ = WinConsole.set_mode(win_input(), (mode & ~std.sys.WIN_ENABLE_QUICK_EDIT_MODE) | std.sys.WIN_ENABLE_EXTENDED_FLAGS
+        | std.sys.WIN_ENABLE_VIRTUAL_TERMINAL_INPUT | WIN_MOUSE_INPUT)
 }
 
 priv fn win_input() -> u64 needs { WinConsole } { win_handle(WIN_INPUT) }
