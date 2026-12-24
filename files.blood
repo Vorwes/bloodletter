@@ -106,7 +106,7 @@ pub fn update_files(mut app: App) -> bool needs { std.sys.Fs, std.sys.Clock } {
         let first = app.explorer.finding_at == 0
         let from = app.explorer.found.len()
         find_files(mut app.explorer, std.sys.Clock.now() + (if first { SCAN_NS } else { SLICE_NS }))
-        return add_matches(mut app.explorer, from) || first || !is_searching(app)
+        return add_matches(mut app.explorer, from, files_height(app)) || first || !is_searching(app)
     }
     if app.explorer.followed != app.path {
         app.explorer.followed = app.path.clone()
@@ -259,11 +259,12 @@ priv fn apply_filter(mut x: Explorer) {
     x.choice = 0
     x.top = 0
     x.seen = .None
-    let _ = add_matches(mut x, 0)
+    let _ = add_matches(mut x, 0, 0)
 }
 
-/// Adds the matches among the files found since `from`. Returns whether there are any.
-priv fn add_matches(mut x: Explorer, from: u64) -> bool {
+/// Adds the matches among the files found since `from` to a list with `height` rows on screen. Returns
+/// whether there are any.
+priv fn add_matches(mut x: Explorer, from: u64, height: u64) -> bool {
     let words: Vec<str> = []
     for w in std.text.split_whitespace(x.filter) { words.push(fold(w)) }
     let near: Vec<Node> = []
@@ -284,12 +285,14 @@ priv fn add_matches(mut x: Explorer, from: u64) -> bool {
         }
         all.append_move(move near)
         x.nodes = move all
-        // Someone who moved down the list keeps their choice in the same place on screen. At the top is
-        // always the best match.
-        if x.choice > 0 && x.choice >= x.near {
+        // Someone who moved down the list keeps their choice in the same place on screen, or the rows they
+        // scrolled to, so that a click opens what they see. At the top is always the best match.
+        let moves = x.choice > 0 && x.choice >= x.near
+        let visible = x.choice >= x.top && x.choice < x.top + height
+        if (if visible { moves } else { x.top > 0 && x.top >= x.near }) { x.top += added }
+        if moves {
             if x.seen == .Some(x.choice) { x.seen = .Some(x.choice + added) }
             x.choice += added
-            x.top += added
         }
         x.near += added
     }

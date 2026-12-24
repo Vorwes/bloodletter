@@ -1510,7 +1510,7 @@ test "the file filter goes on until it has seen every folder, and the choice sta
         press(mut app, "/")
         // No time at all still means one folder at a time.
         find_files(mut app.explorer, 0)
-        assert add_matches(mut app.explorer, 0) && tree(app) == "Alpha.md beta.MARKDOWN zeta.md " && is_searching(app)
+        assert add_matches(mut app.explorer, 0, 11) && tree(app) == "Alpha.md beta.MARKDOWN zeta.md " && is_searching(app)
         assert screen(mut app, 100, 14).plain().contains("Searching…")
         press(mut app, "notes")
         assert app.explorer.nodes.is_empty() && !screen(mut app, 100, 14).plain().contains("No matches")
@@ -1518,7 +1518,7 @@ test "the file filter goes on until it has seen every folder, and the choice sta
         while !tree(app).contains("two.md") {
             let from = app.explorer.found.len()
             find_files(mut app.explorer, 0)
-            let _ = add_matches(mut app.explorer, from)
+            let _ = add_matches(mut app.explorer, from, 11)
             steps += 1
         }
         assert steps > 1 && tree(app) == "notes/deep/zebra notes.md notes/one.md notes/deep/two.md "
@@ -1527,7 +1527,7 @@ test "the file filter goes on until it has seen every folder, and the choice sta
         assert chosen(app) == "notes/one.md"
         // A better match that is found later comes first, but doesn't move the choice.
         app.explorer.found.push(Node { path: "/w/x/notes.md", name: "x/notes.md", folder: false, depth: 0, open: false })
-        assert add_matches(mut app.explorer, app.explorer.found.len() - 1) && chosen(app) == "notes/one.md" && app.explorer.nodes[1].name == "x/notes.md"
+        assert add_matches(mut app.explorer, app.explorer.found.len() - 1, 11) && chosen(app) == "notes/one.md" && app.explorer.nodes[1].name == "x/notes.md"
         let _ = update_files(mut app)
         assert !is_searching(app) && !update_files(mut app) && !screen(mut app, 100, 14).plain().contains("Searching…")
         press(mut app, "\x1b")
@@ -1567,4 +1567,29 @@ test "y prefers a block that starts on screen over the end of another" {
     assert app.copy == .Some("next")
     press(mut app, "y")
     assert app.copy == .Some("\t1\n2\n3\n4\n5\n6")
+}
+
+test "the rows on screen stay in place when better matches are found above them" {
+    let app = reader_at("/w/zeta.md", 100)
+    app.files = true
+    app.mode = .Filtering
+    app.explorer.filter = "notes"
+    for i in 10..60u64 { app.explorer.found.push(Node { path: "/w/notes/$i.md", name: "notes/$i.md", folder: false, depth: 0, open: false }) }
+    assert add_matches(mut app.explorer, 0, 11)
+    for i in 0..4u64 {
+        // Scrolled down with the choice at the top, scrolled up with the choice far down, and both together.
+        let before = app.explorer.found.len()
+        let _ = screen(mut app, 100, 14)
+        app.explorer.choice = [0u64, 45, 32, 0][i]
+        app.explorer.seen = .Some(app.explorer.choice)
+        app.explorer.top = [30u64, 20, 30, 0][i]
+        let row = app.explorer.nodes[app.explorer.top].path.clone()
+        let choice = app.explorer.nodes[app.explorer.choice].path.clone()
+        for n in 0..5u64 { app.explorer.found.push(Node { path: "/w/$i/$n notes.md", name: "$i/$n notes.md", folder: false, depth: 0, open: false }) }
+        assert add_matches(mut app.explorer, before, 11)
+        let _ = screen(mut app, 100, 14)
+        if i < 3 { assert app.explorer.nodes[app.explorer.top].path == row }
+        if app.explorer.choice > 0 { assert app.explorer.nodes[app.explorer.choice].path == choice } else { assert app.explorer.nodes[0].name == "0/0 notes.md" }
+        if i == 3 { assert app.explorer.top == 0 }
+    }
 }
