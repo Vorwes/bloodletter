@@ -7,7 +7,7 @@ description: Make, change or add a color theme for blt (bloodletter), the termin
 # Themes for blt
 
 blt is a Markdown reader for the terminal. Its settings are in `~/.config/bloodletter/`, or in
-`$XDG_CONFIG_HOME/bloodletter/` if that is set:
+`$XDG_CONFIG_HOME/bloodletter/` if that is set. On Windows they are in `%APPDATA%\bloodletter\`:
 
 ```
 AGENTS.md          this file
