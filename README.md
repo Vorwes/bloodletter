@@ -1,8 +1,21 @@
-![The bloodletter logo: a # dripping blood](docs/logo.svg)
+<div align="center">
+
+<p>
+  <img src="docs/logo.svg" alt="The bloodletter logo: a # dripping blood" width="132">
+</p>
 
 # bloodletter
 
-A Markdown reader for the terminal. The command is `blt`.
+A Markdown reader for the terminal.
+
+<p>
+  <a href="https://github.com/Vorwes/bloodletter/releases/latest"><img src="https://img.shields.io/github/v/release/Vorwes/bloodletter?label=release&amp;labelColor=4d2733&amp;color=a01230" alt="Latest release"></a>
+  <a href="https://blood-lang.org"><img src="https://img.shields.io/badge/written_in-Blood-a01230?labelColor=4d2733" alt="Written in Blood"></a>
+  <a href="#install"><img src="https://img.shields.io/badge/runs_on-Linux_%7C_macOS_%7C_Windows-a01230?labelColor=4d2733" alt="Runs on Linux, macOS and Windows"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/github/license/Vorwes/bloodletter?labelColor=4d2733&amp;color=a01230" alt="MIT license"></a>
+</p>
+
+</div>
 
 ![blt showing a Markdown file, with the file tree on the left](docs/blt.png)
 
