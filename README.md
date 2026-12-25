@@ -1,3 +1,5 @@
+![The bloodletter logo: a # dripping blood](docs/logo.svg)
+
 # bloodletter
 
 A Markdown reader for the terminal. The command is `blt`.

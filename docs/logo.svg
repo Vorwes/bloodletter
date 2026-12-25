@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="132" height="132" viewBox="0 0 22 22" role="img" aria-label="bloodletter">
+  <rect width="22" height="22" rx="4" fill="#14090e"/>
+  <g transform="translate(5.5 3)" shape-rendering="crispEdges">
+    <path fill="#f7e6dc" d="M2 0h2v2h-2zM7 0h2v2h-2zM0 2h11v2h-11zM2 4h2v2h-2zM7 4h2v2h-2zM0 6h11v2h-11z"/>
+    <path fill="#f03a57" d="M2 8h2v3h-2zM7 8h2v3h-2zM7 11h2v2h-2zM6 13h4v2h-4zM7 15h2v1h-2z"/>
+  </g>
+</svg>
