@@ -756,6 +756,25 @@ test "without a document the explorer stays until a file is opened or the reader
     }
 }
 
+test "the logo shows above the welcome text when there is room" {
+    provide { std.sys.MemFs, std.sys.Clock.Test } {
+        make_folders()?
+        let app = sample_app("", 100, 24)
+        app.path = ""
+        app.files = true
+        app.mode = .Files
+        app.explorer.root = "/w"
+        let _ = update_files(mut app)
+        let b = screen(mut app, 100, 24)
+        assert b.plain().contains("███████████") && b.plain().contains("▀██▀") && b.plain().contains("Choose a file on the left")
+        for size in [(100u64, 12u64), (44, 24)] {
+            let small = screen(mut app, size.0, size.1).plain()
+            assert !small.contains("██")
+        }
+        for w in [1u64, 9, 40, 64, 65, 72, 90] { for h in 1..20u64 { let _ = screen(mut app, w, h) } }
+    }
+}
+
 test "folders that can't be read keep the tree as it was" {
     provide { std.sys.MemFs, std.sys.Clock.Test } {
         make_folders()?

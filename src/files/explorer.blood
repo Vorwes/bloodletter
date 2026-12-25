@@ -1,5 +1,20 @@
 namespace bloodletter
 
+/// The heading sign of Markdown, bleeding. The same picture as `docs/logo.svg`.
+const LOGO: [str; 8] = [
+    "  ██   ██",
+    "███████████",
+    "  ██   ██",
+    "███████████",
+    "  ██   ██",
+    "  ▀▀   ██",
+    "      ▄██▄",
+    "      ▀██▀",
+]
+const LOGO_WIDTH: u64 = 11
+/// The row where the blood starts.
+const LOGO_DRIPS: u64 = 4
+
 @derive(Eq)
 pub struct Entry { pub name: str, pub folder: bool, pub link: bool = false }
 
@@ -623,7 +638,15 @@ priv fn draw_tree(mut app: App, area: batatui.Rect, border: bool, mut b: batatui
 priv fn draw_welcome(theme: Theme, area: batatui.Rect, mut b: batatui.Buffer) {
     let text = "Choose a file on the left"
     let w = batatui.min(area.w, batatui.width(text))
-    let _ = b.write(batatui.rect(area.x + (area.w - w) / 2, area.y + area.h / 2, w, 1), text, theme.muted_style())
+    let logo = if area.w >= LOGO_WIDTH + 4 && area.h >= LOGO.len() + 6 { LOGO.len() + 1 } else { 0 }
+    let top = area.y + (area.h - logo) / 2
+    if logo > 0 {
+        for i in 0..LOGO.len() {
+            let style = if i < LOGO_DRIPS { batatui.fg(theme.text) } else { theme.marker_style() }
+            let _ = b.write(batatui.rect(area.x + (area.w - LOGO_WIDTH) / 2, top + i, LOGO_WIDTH, 1), LOGO[i], style)
+        }
+    }
+    let _ = b.write(batatui.rect(area.x + (area.w - w) / 2, top + logo, w, 1), text, theme.muted_style())
 }
 
 /// A folder as shown to the reader, with `~` for the home folder.
