@@ -17,7 +17,7 @@ A Markdown reader for the terminal.
 
 </div>
 
-![blt showing a Markdown file, with the file tree on the left](docs/blt.png)
+![blt opening a file, showing its contents, searching all files and changing the theme](docs/demo.gif)
 
 - Headings, lists, tables, callouts and highlighted code, wrapped to your window
 - A file tree, a table of contents, and search through one file or all of them
