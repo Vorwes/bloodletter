@@ -3,7 +3,7 @@ Package {
     version: "0.3.0"
     src: "src"
     entry: "bloodletter.main"
-    toolchain: "0.0.22"
+    toolchain: "0.0.23"
     // Lets `main` wire `std.os.Libc`, which batatui uses to poll the terminal. The names are
     // functions of the system for the keyboard and the window. No C code of our own.
     ffi: Ffi {

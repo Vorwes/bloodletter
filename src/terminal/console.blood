@@ -80,7 +80,7 @@ priv fn read_input(mut bytes: std.bytes.Bytes) -> bool needs { WinConsole, std.s
     }
 }
 
-/// The size of the window. Blood 0.0.22 can't tell on Windows.
+/// The size of the window. Asks Windows directly, because Blood before 0.0.23 couldn't.
 priv fn window_size(fd: std.os.Fd) -> batatui.Rect needs { WinConsole, std.sys.Tty } fails { std.sys.IoError } {
     if !(std.os.target() is .Windows) {
         let size = std.sys.Tty.winsize(fd)?
