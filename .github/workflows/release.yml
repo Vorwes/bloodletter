@@ -120,6 +120,17 @@ jobs:
             Windows) "/c/Program Files/LLVM/bin/llvm-readobj" --coff-imports out/blt.exe | tee imports.txt | grep Name: | sort -u; ! grep -iE 'vcruntime|msvcp|api-ms-win-crt' imports.txt ;;
           esac
 
+      # Builds blt as an old version and lets it replace itself with the latest release.
+      - name: Try an update
+        run: |
+          exe=blt; [ "$RUNNER_OS" = Windows ] && exe=blt.exe
+          sed -i.bak 's/^const VERSION: str = .*/const VERSION: str = "0.0.1"/' src/main.blood
+          blood build --dev --target ${{ matrix.target }} -o "$RUNNER_TEMP/old/$exe"
+          mv src/main.blood.bak src/main.blood
+          "$RUNNER_TEMP/old/$exe" update
+          version=$("$RUNNER_TEMP/old/$exe" --version | tr -d '\r'); echo "$version"
+          [ "$version" != "blt 0.0.1" ]
+
       - name: Pack
         run: |
           cp README.md LICENSE out/
