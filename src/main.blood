@@ -1,7 +1,7 @@
 namespace bloodletter
 
 const VERSION: str = "0.3.1"
-const USAGE: str = "Usage: blt [FILE.md | FOLDER | -]\n\nRead a Markdown file in the terminal. Press ? inside for the keys.\nWithout a file, starts in the file explorer, or reads what comes through a pipe.\nWhen the output is a pipe, prints the page as plain text.\n\n  --use-theme NAME          Switch to a color theme\n  --new-theme NAME [FROM]   Create a theme to change, as a copy of another one\n  --check-theme NAME        Find mistakes and hard to read colors in a theme\n  -h, --help                Show this help\n  -V, --version             Show the version\n"
+const USAGE: str = "Usage: blt [FILE.md | FOLDER | -]\n\nRead a Markdown file in the terminal. Press ? inside for the keys.\nWithout a file, starts in the file explorer, or reads what comes through a pipe.\nWhen the output is a pipe, prints the page as plain text.\n\n  update                    Update blt to the latest version\n  --use-theme NAME          Switch to a color theme\n  --new-theme NAME [FROM]   Create a theme to change, as a copy of another one\n  --check-theme NAME        Find mistakes and hard to read colors in a theme\n  -h, --help                Show this help\n  -V, --version             Show the version\n"
 const PIPE_WIDTH: u64 = 80
 /// What the status bar calls text from a pipe.
 const PIPE_NAME: str = "(pipe)"
@@ -19,6 +19,7 @@ pub fn main() -> u8 {
 
 priv fn run(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Tty, std.sys.Stdio, std.sys.Clock, std.sys.FsSys, std.sys.Env, std.sys.Process, std.sys.Signals, WinConsole, UnixInput, std.os.Libc } fails { std.sys.IoError } {
     let config = if std.sys.config_dir() is .Some(folder) { "${own_path(folder)}/bloodletter" } else { "" }
+    if args.len() == 1 && args[0] == "update" { return update(VERSION)? }
     if args.len() == 2 && args[0] == "--check-theme" { return check_theme(config, args[1])? }
     let creates = (args.len() == 2 || args.len() == 3) && args[0] == "--new-theme"
     let uses = args.len() == 2 && args[0] == "--use-theme"

@@ -50,6 +50,16 @@ The programs aren't signed. If you download with a browser, macOS blocks `blt` u
 `xattr -d com.apple.quarantine blt`, and Windows may ask before the first start. On Windows, use
 [Windows Terminal](https://aka.ms/terminal).
 
+### Update
+
+```sh
+blt update
+```
+
+This downloads the latest release, checks it and replaces `blt`. It uses `curl` and `tar`, which come with
+Windows, macOS and most Linux systems. On Windows the old version stays beside the new one as `blt.exe.old`
+until the next update. To read a file or folder called `update`, write `blt ./update`.
+
 ### Build it yourself
 
 You need [Blood](https://github.com/anomalyco/blood).

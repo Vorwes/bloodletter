@@ -1867,3 +1867,42 @@ test "the list of the search through all files stays where the wheel moved it" {
         assert app.finder.choice == 0 && app.finder.top == 0
     }
 }
+
+test "only a higher version is an update" {
+    assert is_newer("0.4.0", "0.3.1") && is_newer("0.10.0", "0.9.9") && is_newer("1.0.0", "0.99.99")
+    assert !is_newer("0.3.1", "0.3.1") && !is_newer("0.3.0", "0.3.1") && !is_newer("0.4", "0.3.1")
+}
+
+test "the latest version comes from the address of its release" {
+    assert version_in("$RELEASES/tag/v0.4.0\n") == .Some("0.4.0")
+    for address in ["", RELEASES, "$RELEASES/tag/v", "$RELEASES/tag/v1.2", "$RELEASES/tag/v1.2.3/../x", "https://example.com/tag/v1.2.3"] {
+        assert version_in(address) is .None
+    }
+}
+
+test "every system gets its own download" {
+    assert release_name(.Linux, .Some(.X86_64)) == .Some("blt-linux-x86_64")
+    assert release_name(.Linux, .Some(.Aarch64)) == .Some("blt-linux-arm64")
+    assert release_name(.MacOs, .Some(.Aarch64)) == .Some("blt-macos-arm64")
+    assert release_name(.Windows, .Some(.X86_64)) == .Some("blt-windows-x86_64")
+    assert release_name(.MacOs, .Some(.X86_64)) is .None && release_name(.Linux, .None) is .None
+}
+
+test "a download needs the checksum listed for that file" {
+    let sums = "aa11  blt-linux-arm64.tar.gz\nbb22  blt-windows-x86_64.zip\n"
+    assert has_checksum(sums, "blt-linux-arm64.tar.gz", "aa11") && has_checksum(sums, "blt-windows-x86_64.zip", "bb22")
+    assert !has_checksum(sums, "blt-linux-arm64.tar.gz", "bb22") && !has_checksum("", "blt-linux-arm64.tar.gz", "aa11")
+}
+
+test "an update replaces the program, and on Windows moves the running one away" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/bin")?
+        std.sys.write_text("/bin/blt", "one")?
+        replace_program("/bin/blt", std.bytes.of_str("two"), false)?
+        assert std.sys.Fs.read_text("/bin/blt")? == "two" && !std.sys.Fs.exists("/bin/blt.old")?
+        replace_program("/bin/blt", std.bytes.of_str("three"), true)?
+        assert std.sys.Fs.read_text("/bin/blt")? == "three" && std.sys.Fs.read_text("/bin/blt.old")? == "two"
+        replace_program("/bin/blt", std.bytes.of_str("four"), true)?
+        assert std.sys.Fs.read_text("/bin/blt")? == "four" && std.sys.Fs.read_text("/bin/blt.old")? == "three"
+    }
+}
