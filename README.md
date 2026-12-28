@@ -229,6 +229,8 @@ folder as your bookmarks:
 Links to other Markdown files, to code and to sections (`guide.md`, `main.rs`, `#keys`, `guide.md#keys`) open inside blt. So do
 wiki links as in Obsidian: `[[guide]]`, `[[guide#Keys]]` and `[[guide|the guide]]`, from the folder of the file.
 
+A link to a folder opens it in the list of files.
+
 Footnotes are at the end of the page. Choose a number with `l` to see its note in the status bar, and press
 Enter to go there.
 

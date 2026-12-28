@@ -458,15 +458,29 @@ priv fn toggle_files(mut app: App) {
     if !app.path.is_empty() && !is_remote(app.path) && !is_under(app.explorer.root, app.path) {
         app.explorer.root = folder_of(app.path)
     }
+    start_files(mut app)
+    // Shows the open file again, even if its folder was folded.
+    app.explorer.followed = ""
+}
+
+priv fn start_files(mut app: App) {
     app.files = true
     app.contents = false
     app.mode = .Files
     app.explorer.useful = Set.new<str>()
     app.explorer.useless = []
     app.explorer.searches = []
-    // Shows the open file again, even if its folder was folded.
-    app.explorer.followed = ""
     app.explorer.stale = true
+}
+
+/// Opens the explorer at a folder that a link leads to.
+priv fn show_folder(mut app: App, path: str) {
+    start_files(mut app)
+    if !is_under(app.explorer.root, path) { app.explorer.root = path.clone() }
+    open_parents(mut app.explorer, path)
+    let _ = app.explorer.open.insert(path.clone())
+    app.explorer.select = path.clone()
+    app.explorer.followed = app.path.clone()
 }
 
 priv fn close_files(mut app: App) {

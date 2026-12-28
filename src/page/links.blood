@@ -8,7 +8,7 @@ pub struct Link { pub url: str, pub spots: Vec<Spot> }
 
 /// Where a link leads. `Section` and `section` are the part after `#`.
 @derive(Eq)
-pub enum Target { Section(str), File { path: str, section: str }, Web, Other }
+pub enum Target { Section(str), File { path: str, section: str }, Folder(str), Web, Other }
 
 /// A file the reader asked for. `run_reader` opens it, because the app itself can't read files.
 pub struct Request { pub path: str, pub section: str, pub place: Option<Place> = .None, pub line: u64 = 0 }
@@ -30,7 +30,14 @@ pub fn target(url: str) -> Target {
     let path = decode(url[0..end])
     // Decoding can bring back characters that were cleaned out of the document.
     if clean(path) != path { return .Other }
-    if is_readable(path) { .File { path, section } } else { .Other }
+    if is_readable(path) { return .File { path, section } }
+    if is_folder_name(path) { .Folder(path) } else { .Other }
+}
+
+/// Whether a path is that of a folder, going by its name: `docs/`, `..`, `docs` or `.github`.
+priv fn is_folder_name(path: str) -> bool {
+    let name = last_part(path)
+    path.ends_with("/") || name == "." || name == ".." || (std.text.rfind(name, ".") ?? 0) == 0
 }
 
 priv fn decode(s: view str) -> str {
@@ -159,6 +166,10 @@ priv fn follow(mut app: App, url: str) -> batatui.Action {
             if full != app.path {
                 app.request = .Some(Request { path: full, section })
             } else { visit_section(mut app, section) }
+        }
+        .Folder(path) => {
+            if is_remote(app.path) { app.notice = "Can't show the folders of a page from the web" }
+            else { app.request = .Some(Request { path: resolve(app.path, path), section: "" }) }
         }
         .Web => { app.browse = .Some(if url.starts_with("//") { "https:$url" } else { url.clone() }) }
         .Other => { app.notice = "Can't show this kind of file: $url" }

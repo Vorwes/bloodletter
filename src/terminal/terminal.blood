@@ -144,6 +144,7 @@ priv fn ended_by(s: std.sys.Signal) -> u8 { 128 + s.number().to_u8() }
 
 /// Opens the file the reader asked for, at the place they chose.
 priv fn answer(mut app: App, r: Request) needs { std.sys.Fs } {
+    if kind_of(r.path) == .Dir { show_folder(mut app, r.path); return }
     open_file(mut app, r.path, r.section)
     if app.path != r.path { return }
     if r.place is .Some(p) { go_to_place(mut app, p) }

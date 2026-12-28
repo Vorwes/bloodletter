@@ -205,6 +205,19 @@ press("r"); expect("lists the bookmark", "long.md")
 press("\r"); press("m"); expect("goes to the bookmark", "Bookmark removed")
 quit()
 
+os.makedirs(os.path.join(folder, "guides", "more"))
+for name in "guides/start.md", "guides/more/deep.md":
+    with open(os.path.join(folder, name), "w") as f:
+        f.write("# Page of a guide\n")
+with open(os.path.join(folder, "index.md"), "w") as f:
+    f.write("# Index\n\n[all](guides/more)\n")
+start(blt, "index.md")
+expect("opens a page with a link to a folder", "Index")
+press("l"); expect("finds the link", "guides/more")
+press("\r"); expect("shows the folder", "deep.md")
+press("j\r"); expect("opens the file in it", "of a guide")
+quit()
+
 with open(os.path.join(folder, "box.svg"), "w") as f:
     f.write('<svg xmlns="http://www.w3.org/2000/svg" width="160" height="80"><rect width="160" height="80" fill="#00ff00"/></svg>')
 with open(os.path.join(folder, "art.md"), "w") as f:

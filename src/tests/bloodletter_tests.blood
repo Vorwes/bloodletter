@@ -381,7 +381,7 @@ test "link addresses are sorted into sections, files and the rest" {
     assert target("#set-up") == .Section("set-up")
     assert target("docs/My%20Guide.MD?plain=1#a%2Db") == .File { path: "docs/My Guide.MD", section: "a-b" }
     assert target("https://a.org/x.md") == .Web && target("mailto:a@b.md") == .Web && target("//a.org/x.md") == .Web
-    assert target("LICENSE") is .File { .. } && target("src/main.rs") is .File { .. } && target("a.png") == .Other && target("docs/") == .Other && target("a%1b]0;x.md") == .Other
+    assert target("LICENSE") is .File { .. } && target("src/main.rs") is .File { .. } && target("a.png") == .Other && target("docs/") == .Folder("docs/") && target("docs/api") == .Folder("docs/api") && target(".github") == .Folder(".github") && target("..") == .Folder("..") && target("a/b.zip") == .Other && target("a%1b]0;x.md") == .Other
 }
 
 test "paths are relative to the file with the link" {
@@ -2861,4 +2861,21 @@ test "settings wait while the reader chooses a theme" {
         for _ in 0..3u64 { let _ = check_settings(mut app, mut watch) }
         assert app.wearing.name == "bone"
     }
+}
+
+test "links to folders open the explorer" {
+    let app = sample_app("[a](docs/api/) and [b](..)", 100, 10)
+    app.path = "/w/a.md"
+    app.explorer.root = "/w"
+    press(mut app, "l\r")
+    assert app.request is .Some(r) && r.path == "/w/docs/api"
+    show_folder(mut app, "/w/docs/api")
+    assert app.files && app.mode == .Files && app.explorer.root == "/w" && app.explorer.select == "/w/docs/api" && app.explorer.open.contains("/w/docs")
+    show_folder(mut app, "/other")
+    assert app.explorer.root == "/other"
+    // There is no list of files on the web.
+    let web = sample_app("[a](docs/)", 100, 10)
+    web.path = "https://example.com/a.md"
+    press(mut web, "l\r")
+    assert web.request is .None && web.notice.contains("from the web")
 }
