@@ -95,7 +95,7 @@ priv fn read_file_changes(mut doc: Document, lines: Vec<str>, mut i: u64, mut to
     let note = ""
     if starts_file(lines[i]) {
         new = name_in_header(lines[i])
-        if !new.is_empty() || lines[i].starts_with("diff --") { doc.from_git = true }
+        for start in ["diff --git ", "diff --cc ", "diff --combined "] { if lines[i].starts_with(start) { doc.from_git = true } }
         i += 1
         while i < lines.len() {
             let line = lines[i].clone()
@@ -462,9 +462,9 @@ priv fn changed_place(app: App) -> Result<(str, u64), str> {
     .Ok((resolve(app.path, app.doc.headings[t].name), line))
 }
 
-/// Asks Git for changes. `more` is what the reader typed after `--diff`. Returns the folder that the names in it
-/// start from too.
-priv fn git_changes(more: Vec<str>) -> Result<(str, str), str> needs { std.sys.Process, std.sys.FsSys, std.sys.Fs } {
+/// Asks Git for changes. `more` is what the reader typed after `--diff`. Returns the folder that the names in
+/// them start from too.
+priv fn git_changes(more: Vec<str>) -> Result<(str, Document), str> needs { std.sys.Process, std.sys.FsSys, std.sys.Fs } {
     let args: Vec<str> = ["-c", "core.quotePath=false", "-c", "diff.relative=false", "diff", "--no-color", "--no-ext-diff", "--no-textconv", "--src-prefix=a/", "--dst-prefix=b/"]
     let relative: Option<str> = .None
     let own_names = false
@@ -484,13 +484,31 @@ priv fn git_changes(more: Vec<str>) -> Result<(str, str), str> needs { std.sys.P
     let here = full_path(".") ?? ""
     match run_git(args, true) {
         .Ok(text) => {
+            let doc = read_document(DIFF_NAME, std.bytes.of_str(text))
             let top = project_folder()
-            if own_names || top.is_empty() { return .Ok((here, text)) }
-            if relative is .Some(part) && !part.is_empty() { top = "$top/$part" }
-            .Ok((top, text))
+            let folders: Vec<str> = []
+            if own_names || top.is_empty() { folders.push(here.clone()) }
+            if relative is .Some(part) && !part.is_empty() { folders.push(path_from(top, part)) }
+            if !top.is_empty() { folders.push(top) }
+            // Git can also compare files outside a project, and leaves out the first `/` of a whole path.
+            folders.push(here)
+            folders.push("/")
+            .Ok((base_folder(doc, folders), doc))
         }
         .Err(problem) => .Err(problem)
     }
+}
+
+/// The folder that has the most of the changed files, or the first of the ones that have as many.
+priv fn base_folder(doc: Document, folders: Vec<str>) -> str needs { std.sys.Fs } {
+    let best = ""
+    let most: u64 = 0
+    for folder in folders {
+        let found: u64 = 0
+        for h in doc.headings { if h.level == 2 && kind_of(path_from(folder, h.name)) != .Other { found += 1 } }
+        if best.is_empty() || found > most { best = folder.clone(); most = found }
+    }
+    best
 }
 
 /// The folder at the top of the project that the current folder is in, or nothing.
@@ -509,7 +527,9 @@ priv fn run_git(args: Vec<str>, differs: bool) -> Result<str, str> needs { std.s
     for a in args { std.sys.arg(mut command, a.clone()) }
     let output = std.sys.Process.run_status(command) catch { std.sys.IoError { .. } => { return .Err("Can't start git") } }
     if output.status is .Code { code: 0 } { return .Ok(output.stdout) }
-    if differs && output.status is .Code { code: 1 } && output.stderr.trim().is_empty() { return .Ok(output.stdout) }
+    // Git writes warnings next to the changes too.
+    let failed = output.stderr.contains("error:") || output.stderr.contains("fatal:")
+    if differs && output.status is .Code { code: 1 } && (!output.stdout.is_empty() || !failed) { return .Ok(output.stdout) }
     let problem = clean(std.bytes.of_str(output.stderr)).trim().clone()
     .Err(if problem.is_empty() { "git stopped early" } else { problem })
 }

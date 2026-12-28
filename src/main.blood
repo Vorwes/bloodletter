@@ -81,12 +81,11 @@ priv fn run(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Tty, std.sys.Stdio
         match git_changes(app.diff_args) {
             .Err(problem) => { std.sys.Stdio.eprintln("blt: $problem"); return 1 }
             .Ok(changes) => {
-                let (root, text) = changes
-                if text.trim().is_empty() { std.sys.Stdio.eprintln("blt: there are no changes"); return 0 }
-                let doc = read_document("$root/$DIFF_NAME", std.bytes.of_str(text))
+                let (root, doc) = changes
+                if doc.diff && doc.headings.is_empty() { std.sys.Stdio.eprintln("blt: there are no changes"); return 0 }
                 if printing { return print_page(doc, options, app.theme)? }
                 app.explorer.root = root.clone()
-                app.open("$root/$DIFF_NAME", move doc, "")
+                app.open(path_from(root, DIFF_NAME), move doc, "")
             }
         }
     } else if address is .Some(url) {
@@ -122,8 +121,11 @@ priv fn run(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Tty, std.sys.Stdio
         if printing { return print_page(doc, options, app.theme)? }
         app.explorer.root = full_path(".") ?? ""
         // Git writes the names of files from the top of the project.
-        let top = if from_pipe && doc.from_git { project_folder() } else { "" }
-        app.open(if top.is_empty() { path } else { "$top/$PIPE_NAME" }, move doc, "")
+        if from_pipe && doc.from_git {
+            let top = project_folder()
+            if !top.is_empty() { path = path_from(base_folder(doc, [top, full_path(".") ?? ""]), PIPE_NAME) }
+        }
+        app.open(path, move doc, "")
         app.stamp = stamp
     }
     if !keyboard && !use_keyboard() {

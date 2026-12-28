@@ -65,21 +65,28 @@ priv fn read_duration(text: str) -> Option<i64> {
     .Some((n * unit + 0.5).to_i64())
 }
 
-/// Whether nobody works on a day: `weekends`, `friday` or a date.
-priv fn is_free(day: i64, free: Vec<str>) -> bool {
+/// The days without work: `weekends`, names of days and dates. The ones in `kept` have work anyway.
+priv struct FreeDays { names: Vec<str> = [], kept: Vec<str> = [], format: str = "YYYY-MM-DD", from_friday: bool = false }
+
+priv fn is_free(day: i64, free: FreeDays) -> bool { is_named(day, free.names, free) && !is_named(day, free.kept, free) }
+
+priv fn is_named(day: i64, names: Vec<str>, free: FreeDays) -> bool {
     // The first day of 1970 was a Thursday.
-    let names: [str; 7] = ["thursday", "friday", "saturday", "sunday", "monday", "tuesday", "wednesday"]
-    let name = names[(((day % 7) + 7) % 7).to_u64()].clone()
-    for f in free {
-        if f == name || (f == "weekends" && (name == "saturday" || name == "sunday")) { return true }
-        if read_date(f, "YYYY-MM-DD") is .Some(minutes) && minutes / MINUTES_A_DAY == day { return true }
+    let days: [str; 7] = ["thursday", "friday", "saturday", "sunday", "monday", "tuesday", "wednesday"]
+    let name = days[(((day % 7) + 7) % 7).to_u64()].clone()
+    let other = if free.from_friday { "friday" } else { "sunday" }
+    for f in names {
+        if f == name || (f == "weekends" && (name == "saturday" || name == other)) { return true }
+        for format in [free.format.clone(), "YYYY-MM-DD"] {
+            if read_date(f, format) is .Some(minutes) && minutes / MINUTES_A_DAY == day { return true }
+        }
     }
     false
 }
 
 /// The end of a task moves by each free day in it.
-priv fn without_free(start: i64, end: i64, free: Vec<str>) -> i64 {
-    if free.is_empty() { return end }
+priv fn without_free(start: i64, end: i64, free: FreeDays) -> i64 {
+    if free.names.is_empty() { return end }
     let out = end
     let day = start
     for _ in 0..4000u64 {
@@ -93,17 +100,22 @@ priv fn without_free(start: i64, end: i64, free: Vec<str>) -> i64 {
 priv fn read_plan(t: ChartText) -> Option<Vec<Planned>> {
     let format = "YYYY-MM-DD"
     let section = ""
-    let free: Vec<str> = []
+    let free = FreeDays {}
+    // Whether the day that a task ends on is part of it.
+    let last_day = false
     let tasks: Vec<Planned> = []
     for raw in t.lines {
         let line = raw.trim().clone()
         let space = line.find(" ") ?? line.len()
         let rest = line[space..].trim().clone()
         match line[0..space] {
-            "dateFormat" => { format = rest.clone(); continue }
+            "dateFormat" => { format = rest.clone(); free.format = rest.clone(); continue }
             "section" => { section = chart_text(rest); continue }
-            "excludes" => { for f in rest.replace(",", " ").split(" ") { if !f.is_empty() { free.push(small_letters(f)) } }; continue }
-            "axisFormat" | "tickInterval" | "todayMarker" | "includes" | "inclusiveEndDates" | "topAxis" | "weekday" | "weekend" | "click" | "displayMode" => { continue }
+            "excludes" => { for f in rest.replace(",", " ").split(" ") { if !f.is_empty() { free.names.push(small_letters(f)) } }; continue }
+            "includes" => { for f in rest.replace(",", " ").split(" ") { if !f.is_empty() { free.kept.push(small_letters(f)) } }; continue }
+            "weekend" => { free.from_friday = small_letters(rest) == "friday"; continue }
+            "inclusiveEndDates" => { last_day = true; continue }
+            "axisFormat" | "tickInterval" | "todayMarker" | "topAxis" | "weekday" | "click" | "displayMode" => { continue }
             _ => {}
         }
         // The name can have a colon too, but what follows the last one says when.
@@ -132,7 +144,7 @@ priv fn read_plan(t: ChartText) -> Option<Vec<Planned>> {
         let last = parts[parts.len() - 1].clone()
         let end = start
         if read_duration(last) is .Some(minutes) { end = without_free(start, start + minutes, free) }
-        else if read_date(last, format) is .Some(at) { end = at }
+        else if read_date(last, format) is .Some(at) { end = if last_day { at + MINUTES_A_DAY } else { at } }
         else { return .None }
         if end < start { return .None }
         tasks.push(Planned { name, id, start, end, look, section: section.clone() })

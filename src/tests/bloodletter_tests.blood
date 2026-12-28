@@ -3193,8 +3193,11 @@ test "dates turn into days and back" {
     assert read_date("2024-13-01", "YYYY-MM-DD") is .None && read_date("x", "YYYY年") is .None && read_date("2024年", "YYYY年") is .Some(_)
     // 2026-01-02 is a Friday, so two days of work end on Monday evening.
     let friday = days_of(2026, 1, 2) * 1440
-    assert without_free(friday, friday + 2 * 1440, ["weekends"]) == friday + 4 * 1440
-    assert is_free(days_of(2026, 1, 1), ["2026-01-01"]) && !is_free(days_of(2026, 1, 2), ["2026-01-01"])
+    assert without_free(friday, friday + 2 * 1440, FreeDays { names: ["weekends"] }) == friday + 4 * 1440
+    let new_year = FreeDays { names: ["01-01-2026", "friday"], kept: ["09-01-2026"], format: "DD-MM-YYYY" }
+    assert is_free(days_of(2026, 1, 1), new_year) && is_free(days_of(2026, 1, 2), new_year) && !is_free(days_of(2026, 1, 9), new_year)
+    let friday_off = FreeDays { names: ["weekends"], from_friday: true }
+    assert is_free(days_of(2026, 1, 2), friday_off) && !is_free(days_of(2026, 1, 4), friday_off)
 }
 
 test "a plan has a bar for each task" {
@@ -3209,7 +3212,7 @@ test "a plan has a bar for each task" {
 
 test "trees, commits and bars show what the source says" {
     let tree = mermaid_page("mindmap\n  root((Plan))\n    A[First]\n      B\n    C(Second (x))", 60)
-    assert tree.contains("Plan\n") && tree.contains("├─ First\n") && tree.contains("│  └─ B\n") && tree.contains("└─ Second (x")
+    assert tree.contains("Plan\n") && tree.contains("├─ First\n") && tree.contains("│  └─ B\n") && tree.contains("└─ Second (x)\n")
     let graph = mermaid_page("gitGraph\ncommit id: \"a\"\nbranch dev\ncommit id: \"b\"\ncheckout main\nmerge dev", 60)
     assert graph.contains("main: a") && graph.contains("dev: b") && graph.contains("merge dev") && graph.contains("├─┐") && graph.contains("●─┘")
     let bars = mermaid_page("xychart-beta\nx-axis [a, \"b c\"]\nbar [10, 5]", 60)
@@ -3217,4 +3220,19 @@ test "trees, commits and bars show what the source says" {
     let boxes = mermaid_page("erDiagram\nA ||--o{ B : has\nA {\nstring name PK \"note\"\n}", 60)
     assert boxes.contains("│ string name PK │") && boxes.contains("0..*") && boxes.contains("has") && !boxes.contains("note")
     assert mermaid_page("---\ntitle: Year\n---\ntimeline\n2026 : one : two\n     : three", 60).contains("● 2026  one")
+}
+
+test "charts can be written in other ways too" {
+    let words = mermaid_page("erDiagram\naccDescr {\n  Shows all: orders\n}\nCAR 1 to zero or more DRIVER : allows\nCAR only one optionally to 1+ PART : has", 60)
+    assert words.contains("│ CAR │") && words.contains("│ DRIVER │") && words.contains("0..*") && words.contains("1..*") && !words.contains("orders") && !words.contains("only one")
+    assert mermaid_page("erDiagram\nCAR is near DRIVER", 60).contains("CAR is near DRIVER\n") && !mermaid_page("erDiagram\nCAR is near DRIVER", 60).contains("┌")
+    let tree = mermaid_page("mindmap\n  root\n    title page\n    [Call foo()]\n    list (old)", 60)
+    assert tree.contains("├─ title page\n") && tree.contains("├─ Call foo()\n") && tree.contains("└─ old")
+    let years = mermaid_page("timeline\n2002: LinkedIn at 10:30\n2004: Facebook: Google", 60)
+    assert years.contains("● 2002  LinkedIn at 10:30") && years.contains("● 2004  Facebook\n") && years.contains("  Google")
+    let bars = mermaid_page("xychart-beta\nx-axis \"Year\" 2010 --> 2012\ny-axis Sales 0 --> 10\nbar [5, 6, 7]", 60)
+    assert bars.contains("Sales\n") && bars.contains("2010  █") && bars.contains("2011  █") && bars.contains("2012  █") && bars.contains("Year\n")
+    assert axis_parts("Low 0.5 --> 2") == ("Low", "0.5 --> 2") && axis_parts("[a, b]") == ("", "[a, b]") && axis_parts("\"") == ("", "") && short_number(0.0 - 2.25) == "-2.3"
+    let plan = mermaid_page("gantt\ndateFormat YYYY-MM-DD\ninclusiveEndDates\nOne : 2026-01-01, 2026-01-09", 60)
+    assert plan.contains("2026-01-10")
 }

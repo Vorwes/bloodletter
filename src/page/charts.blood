@@ -56,11 +56,14 @@ priv fn read_chart(source: str) -> Option<ChartText> {
     let head = ""
     let lines: Vec<str> = []
     let header = false
+    // In a description of several lines.
+    let described = false
     let first = true
     for raw in source.split("\n") {
         let line = raw.trim().clone()
         if line == "---" && (first || header) { header = !header; first = false; continue }
         if header { if line.starts_with("title:") { title = chart_text(line["title:".len()..].clone()) }; continue }
+        if described { described = !line.ends_with("}"); continue }
         if line.is_empty() || line.starts_with("%%") { continue }
         first = false
         if chart is .None {
@@ -85,8 +88,10 @@ priv fn read_chart(source: str) -> Option<ChartText> {
             head = line[end..].trim().clone()
             continue
         }
-        if line.starts_with("accTitle") || line.starts_with("accDescr") { continue }
-        if line.starts_with("title ") || line.starts_with("title:") { title = chart_text(line["title:".len()..].clone()); continue }
+        if line.starts_with("accTitle") || line.starts_with("accDescr") { described = line.contains("{") && !line.ends_with("}"); continue }
+        // In the others, this is text like any other.
+        let has_title = !(chart is .Some(.Mindmap)) && !(chart is .Some(.Board)) && !(chart is .Some(.Flows))
+        if has_title && (line.starts_with("title ") || line.starts_with("title:")) { title = chart_text(line["title:".len()..].clone()); continue }
         lines.push(raw.clone())
     }
     let .Some(kind) = chart else { return .None }
@@ -157,6 +162,7 @@ priv fn entity_source(t: ChartText) -> str {
         }
         if line.starts_with("direction ") { head.push("$line\n"); continue }
         if line.starts_with("classDef ") || line.starts_with("class ") || line.starts_with("style ") { continue }
+        line = with_signs(line)
         let dash = line.find("--") ?? line.find("..") ?? line.len()
         if dash < line.len() && dash >= 2 && dash + 4 <= line.len() && line.is_char_boundary(dash - 2) && line.is_char_boundary(dash + 4) {
             let (from_mark, to_mark) = (line[dash - 2..dash].clone(), line[dash + 2..dash + 4].clone())
@@ -164,6 +170,7 @@ priv fn entity_source(t: ChartText) -> str {
             let rest = line[dash + 4..].clone()
             let colon = rest.find(":") ?? rest.len()
             let label = if colon < rest.len() { member_text(rest[colon + 1..].clone()) } else { "" }
+            if !is_entity(line[0..dash - 2]) || !is_entity(rest[0..colon]) { return "" }
             let a = entity(mut names, mut titles, mut members, line[0..dash - 2].clone())
             let b = entity(mut names, mut titles, mut members, rest[0..colon].clone())
             links.push("N$a \"${how_many(from_mark)}\" ${if line[dash..dash + 2] == ".." { ".." } else { "--" }} \"${how_many(to_mark)}\" N$b${if label.is_empty() { "" } else { " : $label" }}")
@@ -172,11 +179,45 @@ priv fn entity_source(t: ChartText) -> str {
         let opens = line.ends_with("{")
         let closed = line.ends_with("}")
         let brace = line.find("{") ?? line.len()
+        if !is_entity(line[0..brace]) { return "" }
         let i = entity(mut names, mut titles, mut members, line[0..brace].clone())
         if opens { inside = .Some(i) } else if closed && brace + 1 < line.len() - 1 { members[i].push(line[brace + 1..line.len() - 1].trim().clone()) }
     }
     if names.is_empty() || inside is .Some(_) { return "" }
     class_source(head, names, titles, members, links)
+}
+
+/// Whether this can be the name of an entity. Only one in quotes has spaces.
+priv fn is_entity(written: str) -> bool {
+    let name = written.trim().clone()
+    name = name[0..name.find("[") ?? name.len()].clone()
+    !name.is_empty() && (name.starts_with("\"") || (!name.contains(" ") && !name.replace(":::", "").contains(":")))
+}
+
+/// The ways to write how many there are. Longer ones come before the ones they end with.
+const AMOUNTS: [(str, str); 15] = [
+    ("one or zero", "o|"), ("zero or one", "o|"), ("one or more", "|{"), ("one or many", "|{"), ("zero or more", "o{"), ("zero or many", "o{")
+    ("only one", "||"), ("many(0)", "o{"), ("many(1)", "|{"), ("many", "o{"), ("0+", "o{"), ("1+", "|{"), ("one", "||"), ("1", "||"), ("0", "o|")
+]
+
+/// A relation in words, such as `CAR 1 to zero or more DRIVER : allows`, with the signs for them.
+priv fn with_signs(line: str) -> str {
+    let end = line.find(":") ?? line.len()
+    let words = line[0..end].clone()
+    let maybe = words.find(" optionally to ") ?? end
+    let to = if maybe < end { maybe } else { words.find(" to ") ?? end }
+    if to == end || words.contains("\"") { return line.clone() }
+    let left = words[0..to].trim().clone()
+    let right = words[to + (if maybe < end { " optionally to " } else { " to " }).len()..].trim().clone()
+    let from_mark = ""
+    let to_mark = ""
+    for a in AMOUNTS {
+        let (word, mark) = a
+        if from_mark.is_empty() && left.ends_with(" $word") { from_mark = mark.clone(); left = left[0..left.len() - word.len() - 1].trim().clone() }
+        if to_mark.is_empty() && right.starts_with("$word ") { to_mark = mark.clone(); right = right[word.len() + 1..].trim().clone() }
+    }
+    if from_mark.is_empty() || to_mark.is_empty() { return line.clone() }
+    "$left $from_mark${if maybe < end { ".." } else { "--" }}$to_mark $right ${line[end..]}"
 }
 
 /// Finds or adds an entity, which can have another name to show: `p[Person]`.
@@ -245,23 +286,23 @@ priv fn depth_of(line: str) -> u64 {
     depth
 }
 
+/// The marks around the text of a node. Longer ones come before the ones they start with.
+const SHAPES: [(str, str); 8] = [("((", "))"), ("{{", "}}"), ("))", "(("), ("(-", "-)"), ("(", ")"), ("[", "]"), (")", "("), ("{", "}")]
+
 /// The text of a node: what is in its brackets, or its name.
 priv fn node_text(written: str) -> str {
     let text = written[0..written.find("@{") ?? written.len()].trim().clone()
     text = text[0..text.find(":::") ?? text.len()].trim().clone()
     let open = text.len()
-    for mark in ["((", "))", "(", "[", "{{", ")"] { open = batatui.min(open, text.find(mark) ?? text.len()) }
-    if open == text.len() { return chart_text(text) }
-    let from = open
-    let to = text.len()
-    while from < to && is_bracket(text.byte(from)) { from += 1 }
-    while to > from && is_bracket(text.byte(to - 1)) { to -= 1 }
-    // Brackets in the middle belong to the text.
-    if to == text.len() { return chart_text(text) }
-    chart_text(text[from..to].clone())
+    for shape in SHAPES { open = batatui.min(open, text.find(shape.0) ?? text.len()) }
+    for shape in SHAPES {
+        let (start, end) = shape
+        if text[open..].starts_with(start) && text.ends_with(end) && text.len() > open + start.len() + end.len() {
+            return chart_text(text[open + start.len()..text.len() - end.len()].clone())
+        }
+    }
+    chart_text(text)
 }
-
-priv fn is_bracket(c: u8) -> bool { c == '(' || c == ')' || c == '[' || c == ']' || c == '{' || c == '}' }
 
 /// Mind maps and boards: every line belongs to the one above it with fewer spaces.
 priv fn draw_mindmap(t: ChartText, room: u64) -> Option<Canvas> {
@@ -302,6 +343,17 @@ priv fn goes_on(depths: Vec<u64>, i: u64, depth: u64) -> bool {
     false
 }
 
+/// The period and its events. A colon without a space after it, as in 10:30, belongs to the text.
+priv fn event_parts(line: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let from: u64 = 0
+    for i in 0..line.len() {
+        if line.byte(i) == ':' && (i + 1 == line.len() || line.byte(i + 1) == ' ') { out.push(chart_text(line[from..i].clone())); from = i + 1 }
+    }
+    out.push(chart_text(line[from..].clone()))
+    out
+}
+
 priv fn draw_timeline(t: ChartText, room: u64) -> Option<Canvas> {
     let periods: Vec<str> = []
     let events: Vec<Vec<str>> = []
@@ -311,12 +363,10 @@ priv fn draw_timeline(t: ChartText, room: u64) -> Option<Canvas> {
         let line = raw.trim().clone()
         if line.starts_with("section ") { sections.push((periods.len(), chart_text(line["section ".len()..].clone()))); continue }
         if line.starts_with("direction ") { continue }
-        let parts: Vec<str> = []
-        for p in line.split(" : ") { parts.push(chart_text(if p.starts_with(":") { p[1..].clone() } else { p.clone() })) }
-        let from: u64 = 0
-        if !line.starts_with(":") { periods.push(parts[0].clone()); events.push([]); from = 1 }
+        let parts = event_parts(line)
+        if !line.starts_with(":") { periods.push(parts[0].clone()); events.push([]) }
         if periods.is_empty() { return .None }
-        for k in from..parts.len() { if !parts[k].is_empty() { events[periods.len() - 1].push(parts[k].clone()) } }
+        for k in 1..parts.len() { if !parts[k].is_empty() { events[periods.len() - 1].push(parts[k].clone()) } }
     }
     let widest: u64 = 0
     for p in periods { widest = batatui.max(widest, batatui.width(p)) }
@@ -472,6 +522,27 @@ priv fn number_in(text: str) -> Option<f64> {
     .Some(n)
 }
 
+/// The name of an axis, and what comes after it: a list, or a range such as `1 --> 5`.
+priv fn axis_parts(written: str) -> (str, str) {
+    let text = written.trim().clone()
+    if text.starts_with("\"") {
+        let end = text.find_from("\"", 1) ?? text.len() - 1
+        return (chart_text(text[1..batatui.max(end, 1)].clone()), text[end + 1..].trim().clone())
+    }
+    let split = text.find("[") ?? text.len()
+    let arrow = text.find("-->") ?? text.len()
+    // The last word before the arrow is a number.
+    if split == text.len() && arrow < text.len() { split = (std.text.rfind(text[0..arrow].trim_end(), " ") ?? 0) }
+    (chart_text(text[0..split].clone()), text[split..].trim().clone())
+}
+
+/// A number with at most one digit after the point.
+priv fn short_number(n: f64) -> str {
+    let below_zero = n < 0.0
+    let tenths = ((if below_zero { 0.0 - n } else { n }) * 10.0 + 0.5).to_u64()
+    "${if below_zero { "-" } else { "" }}${tenths / 10}${if tenths % 10 == 0 { "" } else { ".${tenths % 10}" }}"
+}
+
 /// Charts with bars and lines. Every value is a bar here, with its number.
 priv fn draw_bars(t: ChartText, room: u64) -> Option<Canvas> {
     let names: Vec<str> = []
@@ -479,12 +550,25 @@ priv fn draw_bars(t: ChartText, room: u64) -> Option<Canvas> {
     let low: f64 = 0.0
     let high: f64 = 0.0
     let axis = ""
+    let below = ""
+    let range: Option<(f64, f64)> = .None
     for raw in t.lines {
         let line = raw.trim().clone()
-        if line.starts_with("x-axis") { names = list_parts(line); continue }
+        if line.starts_with("x-axis") {
+            let (name, rest) = axis_parts(line["x-axis".len()..].clone())
+            below = name
+            names = list_parts(rest)
+            let arrow = rest.find("-->") ?? rest.len()
+            if arrow < rest.len() {
+                let (a, b) = (number_in(rest[0..arrow].clone()), number_in(rest[arrow + 3..].clone()))
+                let .Some(low_end) = a else { return .None }
+                let .Some(high_end) = b else { return .None }
+                range = .Some((low_end, high_end))
+            }
+            continue
+        }
         if line.starts_with("y-axis") {
-            let quote = line.find("\"") ?? line.len()
-            if quote < line.len() { axis = chart_text(line[quote + 1..line.find_from("\"", quote + 1) ?? line.len()].clone()) }
+            axis = axis_parts(line["y-axis".len()..].clone()).0.clone()
             continue
         }
         if !line.starts_with("bar") && !line.starts_with("line") { return .None }
@@ -500,6 +584,9 @@ priv fn draw_bars(t: ChartText, room: u64) -> Option<Canvas> {
     let count: u64 = 0
     let wide: u64 = 0
     for list in values { count = batatui.max(count, list.len()); for v in list { wide = batatui.max(wide, batatui.width(v)) } }
+    if range is .Some(r) {
+        for i in 0..count { names.push(short_number(if count == 1 { r.0 } else { r.0 + (r.1 - r.0) * i.to_f64() / (count - 1).to_f64() })) }
+    }
     while names.len() < count { names.push("${names.len() + 1}") }
     let widest: u64 = 0
     for n in names { widest = batatui.max(widest, batatui.width(n)) }
@@ -518,6 +605,7 @@ priv fn draw_bars(t: ChartText, room: u64) -> Option<Canvas> {
         }
         if values.len() > 1 && i + 1 < count { add_row(mut s, []) }
     }
+    if !below.is_empty() { add_row(mut s, [Bit { x: 0, text: shorten(below, room), ink: .Line }]) }
     sheet_canvas(s, room)
 }
 

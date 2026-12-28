@@ -119,7 +119,7 @@ pub fn run_reader(mut app: App) -> u8 needs { std.sys.FsSys, std.sys.Signals, st
         }
         if std.mem.replace(mut app.ask_git, false) && last_part(app.path) == DIFF_NAME {
             match git_changes(app.diff_args) {
-                .Ok(changes) => { if app.reload(read_document(app.path, std.bytes.of_str(changes.1))) { redraw = true } }
+                .Ok(changes) => { if app.reload(changes.1.clone()) { redraw = true } }
                 .Err(problem) => { app.notice = problem; redraw = true }
             }
         }
