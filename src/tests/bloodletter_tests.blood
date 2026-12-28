@@ -3692,7 +3692,7 @@ test "more ways to write blocks and their lines" {
 test "odd lines between blocks" {
     let cases: Vec<(str, str)> = [
         ("a -. text -.-> b", "a ─ text ─► b"), ("a --> x--> b", "x ──► b"), ("a -- text ==> b", "a ─ text ─► b")
-        ("a b c\na b --> c", "b ──► c"), ("block:g:200\na\nend", "│ a "), ("block:\na\nend", "│ a ")
+        ("a b c\na b --> c", "b ──► c"), ("block:g:200\na\nend", "│ a "), ("block:g[\"T\"]:200\na\nend\ng --> d", "T ──► d"), ("block:\na\nend", "│ a ")
         ("block:g[\"A fairly long description of this group of services\"]\na\nend", "┌─ A … ─┐")
     ]
     for c in cases {

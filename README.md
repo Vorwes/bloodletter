@@ -298,7 +298,7 @@ When the file changes, blt shows the new version, keeps your place and says `Upd
   Radars are drawn as bars, treemaps as a tree, and the lines between blocks are listed below them.
 - Pictures are drawn with colored blocks, so small details get lost. Ones from the web show as their description, and so do
   icons, badges and SVG files with text in them.
-- Links to folders, pictures and other files that aren't text don't open. When you read on another computer, as with SSH, there is no
+- Links to pictures and other files that aren't text don't open, and neither do links to folders in a page from the web. When you read on another computer, as with SSH, there is no
   browser for web links. Your terminal may open them itself, often with `ctrl` and a click.
 - Copying needs a terminal that lets programs use the clipboard. Most do, but macOS Terminal doesn't.
   tmux needs `set -g set-clipboard on`.

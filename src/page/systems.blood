@@ -230,7 +230,8 @@ priv fn read_tiles(lines: Vec<str>, mut i: u64, mut links: Vec<TileLink>, depth:
             let .Some(tile) = inner else { return .None }
             if line.starts_with("block:") {
                 let header = line["block:".len()..].trim().clone()
-                let names = tiles_in(header) ?? []
+                // A width that makes no sense is left out.
+                let names = tiles_in(header) ?? tiles_in(header[0..std.text.rfind(header, ":") ?? header.len()].clone()) ?? []
                 if names.len() == 1 {
                     tile.id = names[0].id.clone()
                     tile.span = names[0].span
