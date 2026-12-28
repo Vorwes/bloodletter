@@ -11,7 +11,7 @@ permissions:
   contents: read
 
 env:
-  BLOOD: "0.0.23"
+  BLOOD: "0.0.25"
   # Without this, blt only starts on computers from about 2015 on, and not on a Raspberry Pi 4.
   BLOOD_CPU: generic
   # GitHub's file servers sometimes fail for a moment.
@@ -31,23 +31,23 @@ jobs:
             target: x86_64-unknown-linux-musl
             blood: linux-x86_64.tar.gz
             old: qemu-x86_64 -cpu Nehalem
-            sha256: 22bc7b4896607dfc0d69dab91db54416b94367b81646e77d12054f682866ec9a
+            sha256: 0c5e90877eda2a174500dbe02f37b35b0c5e771a7e60919b3eb42cb517fd7e84
           - name: linux-arm64
             runner: ubuntu-24.04-arm
             target: aarch64-unknown-linux-musl
             blood: linux-arm64.tar.gz
             old: qemu-aarch64 -cpu cortex-a72
-            sha256: d91624e00ac7560d213b17b6e0e44bd147710971a15a4fbd6985bf6efb506d7e
+            sha256: 68a0dd09f4386ee8a39c4120857e015fc94afa1830ca98341bb7a0fb294b2249
           - name: macos-arm64
             runner: macos-15
             target: aarch64-apple-darwin
             blood: macos-arm64.tar.gz
-            sha256: f211878a859e2c230a952092a10b07979783afc18d68ab321f4ea927c3e34355
+            sha256: d480f13c805a11a829297fd5dcc9cb0cef71fbcbbacae87725dd3edaabdbe566
           - name: windows-x86_64
             runner: windows-2025
             target: x86_64-pc-windows-msvc
             blood: windows-x86_64.zip
-            sha256: 5db3eb5c56217271f373b0000e5e6f8943a2eb22bf043af9d9da8aa95a2869dc
+            sha256: 5a1b0c39c73243f5371d05e60f9f9880255f1d8e3b5069a86c4c77f4bf81b914
     defaults:
       run:
         shell: bash
