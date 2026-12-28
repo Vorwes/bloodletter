@@ -106,6 +106,8 @@ pub fn run_reader(mut app: App) -> u8 needs { std.sys.Signals, std.sys.Fs, std.s
                 std.sys.Stdio.write_out(ENTER_SCREEN)?
                 if mouse { std.sys.Stdio.write_out(MOUSE_ON)? }
                 if app.notice.is_empty() && stamp_of(settings_file(app.config)) != app.settings_stamp { load_settings(mut app) }
+                // Leaving the screen also stopped the news about the color.
+                app.asks_color = !app.settings.light_theme.is_empty()
                 // The screen is empty now, and the file can be read right away: the editor is done with it.
                 terminal = batatui.Terminal {}
                 app.explorer.stale = true

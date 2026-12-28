@@ -98,6 +98,8 @@ priv fn use_settings(mut app: App, settings: Settings) {
 /// Opens the settings if the reader asked for them, and sees when they change. Returns whether there is something
 /// new to draw.
 pub fn check_settings(mut app: App, mut watch: Watch) -> bool needs { std.sys.Fs } {
+    // They can change the theme, so they wait while the reader is choosing one.
+    if app.mode == .Themes { return false }
     if app.config.is_empty() || !watch.ready(app.settings_stamp, stamp_of(settings_file(app.config))) { return false }
     load_settings(mut app)
     true

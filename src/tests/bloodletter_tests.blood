@@ -2844,3 +2844,21 @@ test "the names of themes have each one once" {
         assert theme_names("/c") == ["ash", "blood", "bone", "bruise", "iron"] && theme_names("") == ["blood", "bone", "bruise", "iron"]
     }
 }
+
+test "settings wait while the reader chooses a theme" {
+    provide { std.sys.MemFs } {
+        let app = sample_app("# A", 40, 10)
+        app.config = "/c"
+        start_theme(mut app)
+        app.light = true
+        std.sys.Fs.make_dir_all("/c") ?? ()
+        press(mut app, "T")
+        let _ = update_themes(mut app)
+        std.sys.write_text("/c/settings.toml", "light_theme = bone") ?? ()
+        let watch = Watch {}
+        for _ in 0..3u64 { assert !check_settings(mut app, mut watch) }
+        press(mut app, "q")
+        for _ in 0..3u64 { let _ = check_settings(mut app, mut watch) }
+        assert app.wearing.name == "bone"
+    }
+}
