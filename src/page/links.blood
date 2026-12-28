@@ -158,6 +158,7 @@ priv fn link_at(app: App, x: u64, y: u64) -> Option<str> {
 /// Goes where a link leads. Another file is only asked for here, and `run_reader` opens it.
 priv fn follow(mut app: App, url: str) -> batatui.Action {
     if find_fold(url) is .Some(start) { let _ = toggle_fold(mut app, start); return .Redraw }
+    if find_task(url) is .Some(block) { ask_to_tick(mut app, block); return .Redraw }
     match target(url) {
         .Section(name) => visit_section(mut app, name)
         .File { path, section } => {
@@ -214,6 +215,7 @@ priv fn find_note(doc: Document, url: str) -> Option<u64> {
 /// What the status bar says about the selected link: where it leads, or the text of the footnote.
 priv fn describe_link(doc: Document, url: str) -> str {
     if find_fold(url) is .Some(_) { return "Show or hide this part" }
+    if find_task(url) is .Some(block) { return if box_of(doc.blocks[block]) == .Some(true) { "Press enter to clear this box in the file" } else { "Press enter to check this box in the file" } }
     let .Some(n) = find_note(doc, url) else { return "→ $url" }
     "${n + 1}. ${plain_text(doc.blocks[doc.notes[n]].pieces)}"
 }

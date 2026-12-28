@@ -208,6 +208,9 @@ priv fn push_row(mut page: Page, block: Block, index: u64, group: u64, gs: Vec<G
         row.panel = .Some(edge)
         row.line.spans.push(batatui.span(margin, page.theme.code_style().patch(page.theme.muted_style())))
     }
+    if page.rows.len() == page.starts[index] && box_of(block) is .Some(_) {
+        row.links.push(LinkSpan { x: batatui.width(block.first.trim_end()) - 1, cols: 1, url: "$TASK_LINK$index" })
+    }
     let x = indent
     let run = ""
     for i in cut.start..cut.end {

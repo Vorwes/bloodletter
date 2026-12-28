@@ -193,7 +193,7 @@ const HELP: [(str, str); 27] = [
     ("tab", "move to the sidebar and back"),
     ("o", "pick a heading from a list"),
     ("l L", "next or previous link"),
-    ("enter", "open the link"),
+    ("enter", "open the link, or check the box"),
     ("c", "copy the link"),
     ("B F", "go back or forward"),
     ("m", "set or remove a bookmark here"),

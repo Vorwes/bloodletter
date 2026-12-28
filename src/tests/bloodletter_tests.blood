@@ -2879,3 +2879,64 @@ test "links to folders open the explorer" {
     press(mut web, "l\r")
     assert web.request is .None && web.notice.contains("from the web")
 }
+
+priv fn task_app(source: str) -> App needs { std.sys.Fs } {
+    std.sys.Fs.make_dir_all("/w") ?? ()
+    std.sys.write_text("/w/a.md", source) ?? ()
+    let app = sample_app(source, 60, 12)
+    app.path = "/w/a.md"
+    app
+}
+
+priv fn text_of(path: str) -> str needs { std.sys.Fs } {
+    let bytes: Vec<u8> = std.sys.Fs.read(path) catch { std.sys.IoError { .. } => [] }
+    std.text.from_utf8_lossy(bytes)
+}
+
+test "enter checks a task in the file and clears it again" {
+    provide { std.sys.MemFs } {
+        let source = "# Tasks\r\n\r\n- [ ] one [link](b.md)\r\n- plain\r\n  > 1. [X] two\r\n\r\n[ ] no task\r\n"
+        let app = task_app(source)
+        press(mut app, "l\r")
+        tick_task(mut app)
+        assert text_of("/w/a.md") == source.replace("[ ] one", "[x] one") && app.notice == "Checked" && app.page.to_text().contains("☑ one") && !app.updated
+        press(mut app, "\r")
+        tick_task(mut app)
+        assert text_of("/w/a.md") == source && app.page.to_text().contains("☐ one")
+        // The link, and then the box in the quote.
+        press(mut app, "ll\r")
+        tick_task(mut app)
+        assert text_of("/w/a.md") == source.replace("[X]", "[ ]")
+    }
+}
+
+test "a file that changed in the meantime isn't written" {
+    provide { std.sys.MemFs } {
+        let app = task_app("- [ ] one\n- [ ] two\n")
+        std.sys.write_text("/w/a.md", "- [ ] new\n- [ ] one\n- [ ] two\n") ?? ()
+        press(mut app, "l\r")
+        tick_task(mut app)
+        assert text_of("/w/a.md") == "- [ ] new\n- [ ] one\n- [ ] two\n" && app.notice.contains("has changed")
+        // Lines that only moved are found again.
+        std.sys.write_text("/w/a.md", "\n\n- [ ] one\n- [ ] two\n") ?? ()
+        press(mut app, "\r")
+        tick_task(mut app)
+        assert text_of("/w/a.md") == "\n\n- [x] one\n- [ ] two\n"
+        let _ = std.sys.Fs.remove("/w/a.md") ?? ()
+        press(mut app, "\r")
+        tick_task(mut app)
+        assert app.notice.contains("Can't change the file") && !(std.sys.Fs.exists("/w/a.md") ?? true)
+    }
+}
+
+test "only boxes of tasks can be checked" {
+    // A link in the text can't pass for a box.
+    let app = sample_app("[a](\x01task:0) and [b](&#1;task:0) and [c](%01task:0)\n\n- [ ] x", 60, 10)
+    for link in page_links(app.page) { assert find_task(link.url) is .None || link.spots[0].row == 2 }
+    let web = sample_app("- [ ] x", 60, 10)
+    web.path = "https://example.com/a.md"
+    press(mut web, "l\r")
+    assert web.tick is .None && web.notice.contains("from the web")
+    press(mut web, "c")
+    assert web.copy is .None
+}

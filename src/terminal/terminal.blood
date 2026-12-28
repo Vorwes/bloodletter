@@ -93,6 +93,7 @@ pub fn run_reader(mut app: App) -> u8 needs { std.sys.Signals, std.sys.Fs, std.s
                     if r.line > 0 && app.path == r.path { visit_line(mut app, r.line) }
                 } else { answer(mut app, r) }
             }
+            tick_task(mut app)
             open_settings(mut app)
             if std.mem.replace(mut app.edit, .None) is .Some(edit) {
                 std.sys.Stdio.write_out(LEAVE_SCREEN)?

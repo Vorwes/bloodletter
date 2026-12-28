@@ -123,7 +123,7 @@ Press `?` for the keys and `q` to quit. When the output is a pipe, blt prints th
 | `tab` | Move between the page and the sidebar |
 | `o` | Outline: pick a heading with `j` `k` and Enter |
 | `l` `L` | Next or previous link |
-| Enter or click | Open the link. Web links open in your browser |
+| Enter or click | Open the link, or check the box of a task. Web links open in your browser |
 | `c` | Copy the address of the chosen link |
 | `backspace` or `B`, `F` | Go back, or forward again |
 | `e` | Show or hide the files |
@@ -230,6 +230,9 @@ Links to other Markdown files, to code and to sections (`guide.md`, `main.rs`, `
 wiki links as in Obsidian: `[[guide]]`, `[[guide#Keys]]` and `[[guide|the guide]]`, from the folder of the file.
 
 A link to a folder opens it in the list of files.
+
+To check off a task such as `- [ ] Buy milk`, choose its box with `l` and press Enter, or click it. The same again
+clears it. This is the only thing blt changes in your files, and it writes just that one letter.
 
 Footnotes are at the end of the page. Choose a number with `l` to see its note in the status bar, and press
 Enter to go there.

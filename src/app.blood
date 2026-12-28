@@ -89,6 +89,8 @@ pub struct App {
     /// The web address to open, which `run_reader` does.
     pub browse: Option<str> = .None
     pub request: Option<Request> = .None
+    /// The task whose box to check or clear, which `tick_task` does.
+    pub tick: Option<u64> = .None
     /// The file to open in the editor, which `run_reader` does.
     pub edit: Option<Edit> = .None
     /// Whether the file explorer is open. It takes the place of the contents.
@@ -433,6 +435,7 @@ priv fn code_in(block: Block) -> str { if block.kind is .Code { source, .. } { s
 priv fn copy_link(mut app: App) {
     let .Some(url) = picked_url(app) else { app.notice = "Choose a link with l first, then c copies it"; return }
     if find_fold(url) is .Some(_) { app.notice = "This is no link. Press enter to open or close it"; return }
+    if find_task(url) is .Some(_) { app.notice = "This is no link. Press enter to check or clear the box"; return }
     app.notice = "Copied $url"
     app.copy = .Some(url)
 }

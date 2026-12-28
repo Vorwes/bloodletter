@@ -218,6 +218,23 @@ press("\r"); expect("shows the folder", "deep.md")
 press("j\r"); expect("opens the file in it", "of a guide")
 quit()
 
+tasks = os.path.join(folder, "tasks.md")
+with open(tasks, "w") as f:
+    f.write("# Tasks\n\n- [x] first\n- [ ] second\n")
+os.chmod(tasks, 0o640)
+before = os.stat(tasks)
+start(blt, "tasks.md")
+expect("opens a list of tasks", "second")
+press("ll"); expect("finds the box", "check this box")
+press("\r"); expect("checks it", "Checked")
+quit()
+with open(tasks) as f:
+    if f.read() != "# Tasks\n\n- [x] first\n- [x] second\n":
+        sys.exit("failed: the file has something else")
+after = os.stat(tasks)
+if (after.st_ino, after.st_mode) != (before.st_ino, before.st_mode):
+    sys.exit("failed: the file was replaced")
+
 with open(os.path.join(folder, "box.svg"), "w") as f:
     f.write('<svg xmlns="http://www.w3.org/2000/svg" width="160" height="80"><rect width="160" height="80" fill="#00ff00"/></svg>')
 with open(os.path.join(folder, "art.md"), "w") as f:
