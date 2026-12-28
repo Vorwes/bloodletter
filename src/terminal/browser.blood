@@ -1,0 +1,43 @@
+namespace bloodletter
+
+/// Opens a web address in the reader's browser and doesn't wait for it. Returns what the status bar says.
+pub fn open_in_browser(url: str) -> str needs { std.sys.Process, std.sys.Env, std.sys.Fs } {
+    let words = browser_words(url)
+    if words.is_empty() { return "No browser here. Press c to copy the address" }
+    let command = std.sys.command(words[0])
+    for i in 1..words.len() { std.sys.arg(mut command, words[i]) }
+    // A browser that writes to the terminal would write over the page.
+    let options = std.sys.SpawnOptions { stdin: .Null, stdout: .Null, stderr: .Null, own_group: true, reset_sigpipe: true, detached: true }
+    let child = std.sys.spawn_io(command, options) catch {
+        std.sys.IoError { kind, .. } => { return "Can't open the browser: ${kind.message()}" }
+    }
+    match std.sys.IoChild.detach(move child) {
+        .Ok(_) => "Opened in your browser"
+        .Err(failed) => {
+            let std.sys.IoDetachError { child: still, error } = move failed
+            std.sys.IoChild.abort(move still)
+            "Can't open the browser: ${error.kind.message()}"
+        }
+    }
+}
+
+/// The program that opens an address, and its arguments. Nothing if there is no browser to be seen, as when
+/// the reader is connected to another computer.
+priv fn browser_words(url: str) -> Vec<str> needs { std.sys.Env, std.sys.Fs } {
+    if !is_web_address(url) { return [] }
+    if std.os.target() is .Windows {
+        // `start` would need cmd.exe, which gives a meaning to `&` and `%` in addresses.
+        return ["${std.sys.Env.var_non_empty("SystemRoot") ?? "C:\\Windows"}\\System32\\rundll32.exe", "url.dll,FileProtocolHandler", url.clone()]
+    }
+    if std.os.target() is .MacOs { return ["/usr/bin/open", url.clone()] }
+    if std.sys.which("wslview", .BinaryOnly) is .Some(program) { return [program, url.clone()] }
+    let has_window = std.sys.Env.var_non_empty("DISPLAY") is .Some(_) || std.sys.Env.var_non_empty("WAYLAND_DISPLAY") is .Some(_)
+    if has_window && std.sys.which("xdg-open", .BinaryOnly) is .Some(program) { return [program, url.clone()] }
+    []
+}
+
+/// Only these are handed to another program. Addresses come from documents, which can say anything.
+priv fn is_web_address(url: str) -> bool {
+    let small = small_letters(url)
+    small.starts_with("https://") || small.starts_with("http://") || small.starts_with("mailto:")
+}

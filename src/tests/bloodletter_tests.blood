@@ -404,6 +404,8 @@ test "l and L step through the links blt can open" {
     assert picked_url(app) == .Some("a.md")
     assert screen(mut app, 60, 10).plain().contains("→ a.md")
     press(mut app, "l")
+    assert picked_url(app) == .Some("https://x.org")
+    press(mut app, "l")
     assert picked_url(app) == .Some("#two")
     press(mut app, "l")
     assert picked_url(app) == .Some("d.md") && app.top > 10
@@ -440,7 +442,7 @@ test "clicking a link follows it, and other places do nothing" {
     press(mut app, "\x1b[<0;4;1M\x1b[<0;12;1M")
     assert app.request is .None
     press(mut app, "\x1b[<0;16;1M")
-    assert app.request is .None && app.notice == "Web link: https://x.org"
+    assert app.request is .None && app.browse == .Some("https://x.org")
     press(mut app, "\x1b[<0;6;1M")
     assert app.request is .Some(r) && r.path == "b.md"
 }
@@ -2113,4 +2115,90 @@ test "links find names given in HTML" {
     assert app.top > 0 && app.notice.is_empty()
     press(mut app, "\x7f")
     assert app.top == 0
+}
+
+test "F goes forward to where backspace came from, also in other files" {
+    let app = sample_app("[go](#part-20)\n\n${long_document()}", 60, 10)
+    press(mut app, "l\r")
+    let there = app.top
+    press(mut app, "\x7f")
+    assert app.top == 0 && there > 0
+    press(mut app, "F")
+    assert app.top == there
+    app.open("other.md", parse("# Other"), "")
+    press(mut app, "B")
+    assert app.path == "test.md" && app.top == there
+    press(mut app, "F")
+    assert app.path == "other.md" && app.doc.headings[0].title == "Other"
+    press(mut app, "F")
+    assert app.notice == "Nothing to go forward to"
+    press(mut app, "BB")
+    assert app.path == "test.md" && app.top == 0
+    // A new jump leaves nothing to go forward to.
+    press(mut app, "l\rF")
+    assert app.notice == "Nothing to go forward to"
+}
+
+test "a colon goes to a line of the file or a part of the page" {
+    let app = sample_app(long_document(), 60, 10)
+    press(mut app, ":41")
+    assert screen(mut app, 60, 10).plain().contains(":41")
+    press(mut app, "\r")
+    assert app.doc.lines[app.page.rows[app.top].block] == 41 && app.mode == .Reading
+    press(mut app, ":100%\r")
+    assert app.top == max_top(app)
+    press(mut app, "\x7f")
+    assert app.doc.lines[app.page.rows[app.top].block] == 41
+    press(mut app, ":x%1\x7f\x7f")
+    assert app.mode == .Reading && app.doc.lines[app.page.rows[app.top].block] == 41
+    press(mut app, ":999999999\r")
+    assert app.top == max_top(app)
+    press(mut app, ":0\r")
+    assert app.top == 0
+    let empty = sample_app("", 60, 10)
+    press(mut empty, ":3\r")
+    assert empty.top == 0
+}
+
+test "a line in the middle of code or a long paragraph is found" {
+    let app = sample_app("\n\n```\n${std.text.repeat("code\n", 30)}```\n\n${std.text.repeat("word ", 200)}\n\n${std.text.repeat("x\n\n", 20)}", 40, 8)
+    press(mut app, ":20\r")
+    assert app.doc.lines[0] + app.page.rows[app.top].below == 20
+    press(mut app, ":36\r")
+    assert app.top == app.page.starts[1]
+}
+
+test "c copies the chosen link" {
+    let app = sample_app("[web](//x.org/a)", 60, 10)
+    press(mut app, "c")
+    assert app.copy is .None && app.notice.starts_with("Choose a link")
+    press(mut app, "lc")
+    assert app.copy == .Some("//x.org/a")
+    press(mut app, "\r")
+    assert app.browse == .Some("https://x.org/a")
+}
+
+test "only web addresses are handed to a browser" {
+    for url in ["https://a.b", "HTTP://a.b", "mailto:a@b.c"] { assert is_web_address(url) }
+    for url in ["file:///etc/passwd", "javascript:x", "-x", "ssh://a", "", "https:a"] { assert !is_web_address(url) }
+}
+
+test "tables in HTML keep everything in them" {
+    assert shown("<table>\n<tr><td>a</td></tr>\n\n<tr><td>b</td></tr>\n</table>\nafter\n", 40).contains("b\n")
+    let text = shown("<table><caption>Systems</caption><tr><td>Run</td><td><pre>make\n  all</pre></td></tr></table>\n", 40)
+    assert text == "Systems\n\nRun │ make\n    │   all\n────┼──────\n"
+    let inner = shown("<table><tr><td>a<table><tr><td>b</td></tr></table></td><td>c</td></tr><tr><td>d</td></tr></table>\n", 40)
+    assert inner.starts_with("a │ c\nb │\n") && inner.contains("d")
+}
+
+test "rows of a table in HTML know their line, and names in tables can be linked to" {
+    let doc = parse("one\n\n<table id=t>\n<thead>\n<tr><th id=\"h\">N</th></tr>\n</thead>\n\n</table>\n\n| a |\n|---|\n| <a id=x></a>b |\n")
+    assert doc.lines == [1, 3, 10] && doc.blocks[1].kind is .Table { below, .. } && below == [2]
+    assert find_anchor(doc, "t") == .Some(1) && find_anchor(doc, "h") == .Some(1) && find_anchor(doc, "x") == .Some(2)
+}
+
+test "names for links are read again when the file changes" {
+    let app = sample_app("one\n\ntwo\n", 40, 8)
+    assert !app.reload(parse("one\n\n<a id=x></a>\n\ntwo\n"))
+    assert find_anchor(app.doc, "x") == .Some(1)
 }

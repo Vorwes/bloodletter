@@ -92,13 +92,15 @@ Press `?` for the keys and `q` to quit. When the output is a pipe, blt prints th
 | `space` `b`, `PgDn` `PgUp` | Scroll a page |
 | `d` `u` | Scroll half a page |
 | `g` `G` | Go to the start or the end |
+| `:` | Go to a line of the file, or to a part of the page such as `50%` |
 | `[` `]` | Previous or next heading |
 | `t` | Show or hide the table of contents. Click a heading to go to it |
 | `tab` | Move between the page and the sidebar |
 | `o` | Outline: pick a heading with `j` `k` and Enter |
 | `l` `L` | Next or previous link |
-| Enter or click | Open the link |
-| `backspace` | Go back |
+| Enter or click | Open the link. Web links open in your browser |
+| `c` | Copy the address of the chosen link |
+| `backspace` or `B`, `F` | Go back, or forward again |
 | `e` | Show or hide the files |
 | `E` | Edit the file in your editor |
 | `/` then `n` `N` | Search, then next or previous match |
@@ -175,8 +177,8 @@ can also make one by hand: the [same instructions](themes/AGENTS.md) explain eve
 Links to other Markdown files and to sections (`guide.md`, `#keys`, `guide.md#keys`) open inside blt. So do
 wiki links as in Obsidian: `[[guide]]`, `[[guide#Keys]]` and `[[guide|the guide]]`, from the folder of the file.
 
-Footnotes are at the end of the page. Choose a number with `l` to see its note in the status bar, and press Enter to go
-there.
+Footnotes are at the end of the page. Choose a number with `l` to see its note in the status bar, and press
+Enter to go there.
 
 When the file changes, blt shows the new version, keeps your place and says `Updated` for a moment.
 
@@ -184,9 +186,9 @@ When the file changes, blt shows the new version, keeps your place and says `Upd
 
 - The table of contents needs a window at least 64 columns wide. In narrower ones,
   `t` and `tab` open the outline, and the files take the whole window.
-- Images show as their description. Math shows as plain text.
-- Web links open with your terminal's own link support, if it has any. Links to other kinds of local
-  files don't open.
+- Images show as their description.
+- Links to other kinds of local files don't open. When you read on another computer, as with SSH, there is no
+  browser for web links. Your terminal may open them itself, often with `ctrl` and a click.
 - Copying needs a terminal that lets programs use the clipboard. Most do, but macOS Terminal doesn't.
   tmux needs `set -g set-clipboard on`.
 - Searching all files reads them, so OneDrive downloads the Markdown files it only keeps online.

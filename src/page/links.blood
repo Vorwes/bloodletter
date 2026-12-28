@@ -81,12 +81,12 @@ priv fn find_anchor(doc: Document, name: str) -> Option<u64> {
     .None
 }
 
-/// The links on the page that blt can open, in reading order.
+/// The links on the page that lead somewhere, in reading order.
 priv fn page_links(page: Page) -> Vec<Link> {
     let out: Vec<Link> = []
     for r in 0..page.rows.len() {
         for l in page.rows[r].links {
-            if !(target(l.url) is .Section(_)) && !(target(l.url) is .File { .. }) { continue }
+            if target(l.url) is .Other { continue }
             let spot = Spot { row: r, x: l.x, cols: l.cols }
             let n = out.len()
             if n > 0 && out[n - 1].url == l.url && wraps_into(page, out[n - 1].spots[out[n - 1].spots.len() - 1], spot) {
@@ -128,7 +128,7 @@ priv fn step_link(mut app: App, forward: bool) {
         if !forward && before { found = .Some(i) }
     }
     let .Some(i) = found else {
-        app.notice = if links.is_empty() { "No links to Markdown files here" } else if forward { "No more links below" } else { "No more links above" }
+        app.notice = if links.is_empty() { "No links here" } else if forward { "No more links below" } else { "No more links above" }
         return
     }
     let spot = links[i].spots[0]
@@ -158,7 +158,7 @@ priv fn follow(mut app: App, url: str) -> batatui.Action {
                 app.request = .Some(Request { path: full, section })
             } else { visit_section(mut app, section) }
         }
-        .Web => { app.notice = "Web link: $url" }
+        .Web => { app.browse = .Some(if url.starts_with("//") { "https:$url" } else { url.clone() }) }
         .Other => { app.notice = "Not a Markdown file: $url" }
     }
     .Redraw
@@ -169,14 +169,20 @@ priv fn visit_section(mut app: App, name: str) {
     let note = find_note(app.doc, "#$name")
     let anchor = find_anchor(app.doc, name)
     if !name.is_empty() && heading is .None && note is .None && anchor is .None { app.notice = "No section called #${clean(name)}"; return }
-    let (block, offset) = place(app.page, app.top)
-    app.history.push(Visit { file: .None, block, offset })
+    remember_place(mut app)
     app.picked = .None
     if heading is .Some(i) { go_to_heading(mut app, i) }
     else if note is .Some(n) {
         scroll_to(mut app, app.page.starts[app.doc.notes[n]])
         app.notice = "Note ${n + 1}. Press backspace to go back"
     } else { scroll_to(mut app, anchor_row(app, anchor ?? 0)) }
+}
+
+/// Keeps this place to go back to, before a jump within the document.
+priv fn remember_place(mut app: App) {
+    let (block, offset) = place(app.page, app.top)
+    app.history.push(Visit { file: .None, block, offset })
+    app.future = []
 }
 
 priv fn anchor_row(app: App, block: u64) -> u64 { if block < app.page.starts.len() { app.page.starts[block] } else { app.page.rows.len() } }
@@ -198,6 +204,7 @@ priv fn describe_link(doc: Document, url: str) -> str {
 pub fn App.open(mut app: App, path: str, move doc: Document, section: str) {
     let (block, offset) = place(app.page, app.top)
     let old = Opened { path: app.path.clone(), stamp: app.stamp, doc: show(mut app, path, move doc) }
+    app.future = []
     if !old.path.is_empty() { app.history.push(Visit { file: .Some(move old), block, offset }) }
     if find_section(app.doc, section) is .Some(i) { go_to_heading(mut app, i) }
     else if find_anchor(app.doc, section) is .Some(block) { scroll_to(mut app, anchor_row(app, block)) }
@@ -226,16 +233,31 @@ priv fn show(mut app: App, path: str, move doc: Document) -> Document {
 }
 
 priv fn go_back(mut app: App) {
-    let visit = app.history.pop() catch {
-        std.NotFound { .. } => { app.notice = "Nothing to go back to"; return }
-    }
+    let visit = app.history.pop() catch { std.NotFound { .. } => { app.notice = "Nothing to go back to"; return } }
+    let here = return_to(mut app, move visit)
+    app.future.push(here)
+}
+
+priv fn go_forward(mut app: App) {
+    let visit = app.future.pop() catch { std.NotFound { .. } => { app.notice = "Nothing to go forward to"; return } }
+    let here = return_to(mut app, move visit)
+    app.history.push(here)
+}
+
+/// Goes to a place the reader was at, and returns the one they leave.
+priv fn return_to(mut app: App, move visit: Visit) -> Visit {
     let Visit { file, block, offset } = move visit
+    let (here, below) = place(app.page, app.top)
+    let left: Option<Opened> = .None
     if file is .Some(old) {
         let Opened { path, doc, stamp } = move old
-        let _ = show(mut app, path, move doc)
+        let from = app.path.clone()
+        let from_stamp = app.stamp
+        left = .Some(Opened { path: from, doc: show(mut app, path, move doc), stamp: from_stamp })
         // If the file changed in the meantime, this no longer matches it and it is read again.
         app.stamp = stamp
     }
     app.picked = .None
     scroll_to(mut app, row_at(app.page, block, offset))
+    Visit { file: left, block: here, offset: below }
 }

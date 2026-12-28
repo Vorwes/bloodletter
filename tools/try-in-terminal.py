@@ -19,11 +19,18 @@ with open(editor, "w") as f:
 os.chmod(editor, 0o755)
 
 
+# Stands in for a browser on Linux.
+browser = os.path.join(folder, "xdg-open")
+with open(browser, "w") as f:
+    f.write('#!/bin/sh\necho SHOULD NOT SHOW\nprintf "%s" "$1" > "$(dirname "$0")/opened"\n')
+os.chmod(browser, 0o755)
+
+
 def start(*command):
     global pid, terminal
     pid, terminal = pty.fork()
     if pid == 0:
-        os.environ.update(TERM="xterm-256color", VISUAL="", EDITOR=editor, XDG_CONFIG_HOME=os.path.join(folder, "config"))
+        os.environ.update(TERM="xterm-256color", VISUAL="", EDITOR=editor, XDG_CONFIG_HOME=os.path.join(folder, "config"), DISPLAY=":9", PATH=folder + ":" + os.environ["PATH"])
         os.chdir(folder)
         time.sleep(0.5)  # until the window has its size
         os.execvp(command[0], command)
@@ -116,6 +123,21 @@ press("second PAGE"); expect("finds it in another file", "in 1 file")
 press("\r"); expect("opens that file at the match", "1/1")
 press("\x7f"); expect("goes back to the first file", "First page")
 quit()
+
+if sys.platform == "linux":
+    with open(os.path.join(folder, "web.md"), "w") as f:
+        f.write("# Web page\n\n[a](https://example.com/?a=1&b=%20;x)\n")
+    start(blt, "web.md")
+    expect("opens a file with a web link", "Web page")
+    press("l"); expect("finds the web link", "example.com")
+    press("\r"); expect("opens the browser", "Opened in your browser")
+    time.sleep(0.5)
+    with open(os.path.join(folder, "opened")) as f:
+        if f.read() != "https://example.com/?a=1&b=%20;x":
+            sys.exit("failed: the browser got another address")
+    press(":2"); expect("asks for a line", "line, or 50%")
+    press("\x1b"); time.sleep(0.3)
+    quit()
 
 start("sh", "-c", 'cat page.md | "$0"', blt)
 expect("reads from a pipe", "First page")

@@ -65,6 +65,16 @@ priv fn moved_to(c: Change, block: u64) -> u64 {
     batatui.min(block, batatui.max(c.from, batatui.sub(c.new_end, 1)))
 }
 
+/// Keeps the places to go back or forward to at the same text. The ones from the end up to the last change of
+/// file are in this document.
+priv fn move_places(mut visits: Vec<Visit>, change: Change) {
+    let i = visits.len()
+    while i > 0 && visits[i - 1].file is .None {
+        i -= 1
+        visits[i].block = moved_to(change, visits[i].block)
+    }
+}
+
 /// Shows a new version of the open file. The reader, their search and the places they can go back to
 /// stay at the same text, even if something was added or removed above it. Returns false if the new
 /// version reads the same, as after saving without an edit.
@@ -73,17 +83,14 @@ pub fn App.reload(mut app: App, move doc: Document) -> bool {
     if change.from == app.doc.blocks.len() && change.from == doc.blocks.len() {
         // Empty lines can still have moved it.
         app.doc.lines = doc.lines.clone()
+        app.doc.anchors = doc.anchors.clone()
         return false
     }
     let page = layout(doc, app.page.width, app.theme)
     let top = moved_row(app.page, page, change, app.top)
     app.origin = moved_row(app.page, page, change, app.origin)
-    // Entries from the end up to the last change of file are places in this document.
-    let i = app.history.len()
-    while i > 0 && app.history[i - 1].file is .None {
-        i -= 1
-        app.history[i].block = moved_to(change, app.history[i].block)
-    }
+    move_places(mut app.history, change)
+    move_places(mut app.future, change)
     let jumped: Option<u64> = .None
     if app.jumped is .Some(h) {
         let block = moved_to(change, app.doc.headings[h].block)

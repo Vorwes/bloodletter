@@ -4,7 +4,7 @@ const MAX_WIDTH: u64 = 100
 const WHEEL_ROWS: u64 = 3
 
 @derive(Copy, Eq)
-pub enum Mode { Reading, Searching, Contents, Outline, Files, Filtering, Finding, Themes, Help }
+pub enum Mode { Reading, Searching, Jumping, Contents, Outline, Files, Filtering, Finding, Themes, Help }
 
 pub struct App {
     /// The file as given, and the same without characters that could harm the terminal.
@@ -59,6 +59,12 @@ pub struct App {
     pub contents_seen: Option<u64> = .None
     pub picked: Option<Link> = .None
     pub history: Vec<Visit> = []
+    /// The places the reader went back from.
+    pub future: Vec<Visit> = []
+    /// The line to go to, while it is typed.
+    pub line: str = ""
+    /// The web address to open, which `run_reader` does.
+    pub browse: Option<str> = .None
     pub request: Option<Request> = .None
     /// The file to open in the editor, which `run_reader` does.
     pub edit: Option<Edit> = .None
@@ -237,6 +243,7 @@ pub fn App.handle(mut app: App, event: batatui.Event) -> batatui.Action {
             match app.mode {
                 .Reading => reading_key(mut app, key)
                 .Searching => searching_key(mut app, key)
+                .Jumping => jumping_key(mut app, key)
                 .Contents => contents_key(mut app, key)
                 .Outline => outline_key(mut app, key)
                 .Files => files_key(mut app, key)
@@ -274,7 +281,10 @@ priv fn reading_key(mut app: App, key: str) -> batatui.Action {
         }
         "l" => step_link(mut app, true)
         "L" => step_link(mut app, false)
-        "\x7f" | "\x08" => go_back(mut app)
+        "\x7f" | "\x08" | "B" | "\x1b[1;3D" => go_back(mut app)
+        "F" | "\x1b[1;3C" => go_forward(mut app)
+        "c" => copy_link(mut app)
+        ":" => { app.line = ""; app.mode = .Jumping }
         "j" | "\x1b[B" => scroll_to(mut app, app.top + 1)
         "k" | "\x1b[A" => scroll_to(mut app, batatui.sub(app.top, 1))
         " " | "f" | "\x06" | "\x1b[6~" => scroll_to(mut app, app.top + page)
@@ -347,6 +357,13 @@ priv fn copy_code(mut app: App) {
 
 priv fn code_in(block: Block) -> str { if block.kind is .Code { source, .. } { source.clone() } else { "" } }
 
+/// Copies the address of the chosen link.
+priv fn copy_link(mut app: App) {
+    let .Some(url) = picked_url(app) else { app.notice = "Choose a link with l first, then c copies it"; return }
+    app.notice = "Copied $url"
+    app.copy = .Some(url)
+}
+
 priv fn edit_page(mut app: App) {
     if last_part(app.path) == PIPE_NAME { app.notice = "This came through a pipe, so there is no file to edit"; return }
     app.edit = .Some(Edit { path: app.path.clone(), line: line_here(app) })
@@ -396,6 +413,46 @@ priv fn searching_key(mut app: App, key: str) -> batatui.Action {
         }
     }
     .Redraw
+}
+
+/// Reads the line of the file to go to, or a part of the page such as `50%`.
+priv fn jumping_key(mut app: App, key: str) -> batatui.Action {
+    match key {
+        "\r" | "\n" => {
+            app.mode = .Reading
+            go_to_line(mut app)
+        }
+        "\x1b" => { app.mode = .Reading }
+        "\x7f" | "\x08" => { if app.line.is_empty() { app.mode = .Reading } else { app.line = drop_last(app.line) } }
+        _ => {
+            let digit = key.len() == 1 && key.byte(0) >= '0' && key.byte(0) <= '9'
+            if app.line.ends_with("%") || app.line.len() >= 9 || !(digit || (key == "%" && !app.line.is_empty())) { return .Continue }
+            app.line.push(key)
+        }
+    }
+    .Redraw
+}
+
+priv fn go_to_line(mut app: App) {
+    if app.line.is_empty() || app.page.rows.is_empty() { return }
+    let share = app.line.ends_with("%")
+    let n = std.num.parse_u64(app.line.replace("%", "")) catch { std.Malformed { .. } | std.Overflow { .. } => { return } }
+    let row = if share { batatui.min(n, 100) * max_top(app) / 100 } else { row_of_line(app, n) }
+    remember_place(mut app)
+    scroll_to(mut app, row)
+}
+
+/// The last row that starts at this line of the file or above it.
+priv fn row_of_line(app: App, line: u64) -> u64 {
+    let found: u64 = 0
+    for r in 0..app.page.rows.len() {
+        let row = app.page.rows[r]
+        // The empty row above a block belongs to it, and a line that takes several rows starts at the first one.
+        if r < app.page.starts[row.block] || app.doc.lines[row.block] + row.below > line { continue }
+        let same = app.page.rows[found].block == row.block && app.page.rows[found].below == row.below
+        if !same || found < app.page.starts[row.block] { found = r }
+    }
+    found
 }
 
 priv fn drop_last(s: str) -> str {
