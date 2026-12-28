@@ -88,7 +88,10 @@ priv fn read_chart(source: str) -> Option<ChartText> {
             head = line[end..].trim().clone()
             continue
         }
-        if line.starts_with("accTitle") || line.starts_with("accDescr") { described = line.contains("{") && !line.ends_with("}"); continue }
+        if line.starts_with("accTitle") || line.starts_with("accDescr") {
+            described = line["accDescr".len()..].trim().starts_with("{") && !line.ends_with("}")
+            continue
+        }
         // In the others, this is text like any other.
         let has_title = !(chart is .Some(.Mindmap)) && !(chart is .Some(.Board)) && !(chart is .Some(.Flows))
         if has_title && (line.starts_with("title ") || line.starts_with("title:")) { title = chart_text(line["title:".len()..].clone()); continue }
@@ -536,11 +539,18 @@ priv fn axis_parts(written: str) -> (str, str) {
     (chart_text(text[0..split].clone()), text[split..].trim().clone())
 }
 
-/// A number with at most one digit after the point.
-priv fn short_number(n: f64) -> str {
-    let below_zero = n < 0.0
-    let tenths = ((if below_zero { 0.0 - n } else { n }) * 10.0 + 0.5).to_u64()
-    "${if below_zero { "-" } else { "" }}${tenths / 10}${if tenths % 10 == 0 { "" } else { ".${tenths % 10}" }}"
+/// A number with as many digits after the point as it takes to tell it from the next one, `step` away.
+priv fn short_number(n: f64, step: f64) -> str {
+    let size = if step < 0.0 { 0.0 - step } else { step }
+    let digits: u64 = 1
+    let scale: f64 = 10.0
+    while digits < 6 && size * scale < 10.0 { digits += 1; scale = scale * 10.0 }
+    let whole = ((if n < 0.0 { 0.0 - n } else { n }) * scale + 0.5).to_u64()
+    let one = (scale + 0.5).to_u64()
+    let after = "${whole % one}"
+    after = "${std.text.repeat("0", batatui.sub(digits, after.len()))}$after"
+    while after.ends_with("0") { after = after[0..after.len() - 1].clone() }
+    "${if n < 0.0 && whole > 0 { "-" } else { "" }}${whole / one}${if after.is_empty() { "" } else { ".$after" }}"
 }
 
 /// Charts with bars and lines. Every value is a bar here, with its number.
@@ -559,7 +569,7 @@ priv fn draw_bars(t: ChartText, room: u64) -> Option<Canvas> {
             below = name
             names = list_parts(rest)
             let arrow = rest.find("-->") ?? rest.len()
-            if arrow < rest.len() {
+            if arrow < rest.len() && !rest.starts_with("[") {
                 let (a, b) = (number_in(rest[0..arrow].clone()), number_in(rest[arrow + 3..].clone()))
                 let .Some(low_end) = a else { return .None }
                 let .Some(high_end) = b else { return .None }
@@ -585,7 +595,8 @@ priv fn draw_bars(t: ChartText, room: u64) -> Option<Canvas> {
     let wide: u64 = 0
     for list in values { count = batatui.max(count, list.len()); for v in list { wide = batatui.max(wide, batatui.width(v)) } }
     if range is .Some(r) {
-        for i in 0..count { names.push(short_number(if count == 1 { r.0 } else { r.0 + (r.1 - r.0) * i.to_f64() / (count - 1).to_f64() })) }
+        let step = if count < 2 { 1.0 } else { (r.1 - r.0) / (count - 1).to_f64() }
+        for i in 0..count { names.push(short_number(r.0 + step * i.to_f64(), step)) }
     }
     while names.len() < count { names.push("${names.len() + 1}") }
     let widest: u64 = 0

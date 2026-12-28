@@ -3232,7 +3232,9 @@ test "charts can be written in other ways too" {
     assert years.contains("● 2002  LinkedIn at 10:30") && years.contains("● 2004  Facebook\n") && years.contains("  Google")
     let bars = mermaid_page("xychart-beta\nx-axis \"Year\" 2010 --> 2012\ny-axis Sales 0 --> 10\nbar [5, 6, 7]", 60)
     assert bars.contains("Sales\n") && bars.contains("2010  █") && bars.contains("2011  █") && bars.contains("2012  █") && bars.contains("Year\n")
-    assert axis_parts("Low 0.5 --> 2") == ("Low", "0.5 --> 2") && axis_parts("[a, b]") == ("", "[a, b]") && axis_parts("\"") == ("", "") && short_number(0.0 - 2.25) == "-2.3"
+    assert axis_parts("Low 0.5 --> 2") == ("Low", "0.5 --> 2") && axis_parts("[a, b]") == ("", "[a, b]") && axis_parts("\"") == ("", "") && short_number(0.0 - 2.5, 0.5) == "-2.5" && short_number(0.025, 0.025) == "0.025" && short_number(2010.0, 1.0) == "2010" && short_number(0.1, 0.025) == "0.1"
+    let arrows = mermaid_page("xychart-beta\naccDescr: Orders by {id} per day\nx-axis [\"A --> B\", \"C\"]\nbar [5, 6]", 60)
+    assert arrows.contains("A --> B  █") && arrows.contains("C        █")
     let plan = mermaid_page("gantt\ndateFormat YYYY-MM-DD\ninclusiveEndDates\nOne : 2026-01-01, 2026-01-09", 60)
     assert plan.contains("2026-01-10")
 }
