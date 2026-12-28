@@ -74,6 +74,13 @@ priv fn find_section(doc: Document, name: str) -> Option<u64> {
     .None
 }
 
+/// Finds the block with a name from HTML, such as `<a id="top">`.
+priv fn find_anchor(doc: Document, name: str) -> Option<u64> {
+    let wanted = fold(name)
+    for a in doc.anchors { if fold(a.name) == wanted { return .Some(a.block) } }
+    .None
+}
+
 /// The links on the page that blt can open, in reading order.
 priv fn page_links(page: Page) -> Vec<Link> {
     let out: Vec<Link> = []
@@ -160,7 +167,8 @@ priv fn follow(mut app: App, url: str) -> batatui.Action {
 priv fn visit_section(mut app: App, name: str) {
     let heading = find_section(app.doc, name)
     let note = find_note(app.doc, "#$name")
-    if !name.is_empty() && heading is .None && note is .None { app.notice = "No section called #${clean(name)}"; return }
+    let anchor = find_anchor(app.doc, name)
+    if !name.is_empty() && heading is .None && note is .None && anchor is .None { app.notice = "No section called #${clean(name)}"; return }
     let (block, offset) = place(app.page, app.top)
     app.history.push(Visit { file: .None, block, offset })
     app.picked = .None
@@ -168,8 +176,10 @@ priv fn visit_section(mut app: App, name: str) {
     else if note is .Some(n) {
         scroll_to(mut app, app.page.starts[app.doc.notes[n]])
         app.notice = "Note ${n + 1}. Press backspace to go back"
-    } else { scroll_to(mut app, 0) }
+    } else { scroll_to(mut app, anchor_row(app, anchor ?? 0)) }
 }
+
+priv fn anchor_row(app: App, block: u64) -> u64 { if block < app.page.starts.len() { app.page.starts[block] } else { app.page.rows.len() } }
 
 /// The footnote a link leads to, counted from 0.
 priv fn find_note(doc: Document, url: str) -> Option<u64> {
@@ -189,7 +199,9 @@ pub fn App.open(mut app: App, path: str, move doc: Document, section: str) {
     let (block, offset) = place(app.page, app.top)
     let old = Opened { path: app.path.clone(), stamp: app.stamp, doc: show(mut app, path, move doc) }
     if !old.path.is_empty() { app.history.push(Visit { file: .Some(move old), block, offset }) }
-    if find_section(app.doc, section) is .Some(i) { go_to_heading(mut app, i) } else if !section.is_empty() {
+    if find_section(app.doc, section) is .Some(i) { go_to_heading(mut app, i) }
+    else if find_anchor(app.doc, section) is .Some(block) { scroll_to(mut app, anchor_row(app, block)) }
+    else if !section.is_empty() {
         app.notice = "No section called #${clean(section)}"
     }
     if app.history.len() == 1 && app.notice.is_empty() { app.notice = "Press backspace to go back" }

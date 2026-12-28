@@ -20,6 +20,7 @@ A Markdown reader for the terminal.
 ![blt opening a file, showing its contents, searching all files and changing the theme](docs/demo.gif)
 
 - Headings, lists, tables, callouts, footnotes and highlighted code, wrapped to your window
+- Headings, links, lists and tables written in HTML, as at the top of many READMEs
 - Formulas (`$x^2$`, `$$` and `math` blocks) drawn as text, with fractions, roots and matrices
 - A file tree, a table of contents, and search through one file or all of them
 - Links between Markdown files and to footnotes open inside blt, and `backspace` goes back

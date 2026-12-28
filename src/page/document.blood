@@ -12,6 +12,8 @@ pub struct Piece {
     pub mark: bool = false
     /// The text in the file, if `text` has smaller letters for it.
     pub typed: str = ""
+    /// A name that links can lead to, from the `id` of an HTML tag.
+    pub anchor: str = ""
     /// Text the reader adds itself, such as the frame around an image description.
     pub note: bool = false
     pub link: str = ""
@@ -42,6 +44,9 @@ pub struct Block {
     pub gap_prefix: str = ""
 }
 
+/// A place in the text with a name of its own. `block` can be one after the last.
+pub struct Anchor { pub name: str, pub block: u64 }
+
 /// `name` is the title that links to it are made from.
 pub struct Heading { pub title: str, pub name: str, pub level: u64, pub block: u64 }
 
@@ -55,6 +60,7 @@ pub struct Document {
     pub headings: Vec<Heading> = []
     /// The block each footnote starts at, in the order of their numbers.
     pub notes: Vec<u64> = []
+    pub anchors: Vec<Anchor> = []
 }
 
 /// An open quote or list item around the current block.
@@ -109,8 +115,7 @@ pub fn parse(source: str) -> Document {
                 }
                 .Heading { level, text } => {
                     let pieces = read_inlines(text.slice(batch.text), b.numbers, mut inlines)
-                    b.doc.headings.push(Heading { title: plain_text(pieces), name: typed_text(pieces), level, block: b.doc.blocks.len() })
-                    add(mut b, .Heading { level }, move pieces)
+                    add_heading(mut b, level, move pieces)
                 }
                 .Para { text, .. } => {
                     if only_formula(std.text.from_utf8_lossy(text.slice(batch.text))) is .Some(formula) {
@@ -121,6 +126,8 @@ pub fn parse(source: str) -> Document {
                     let first_in_quote = depth > 0 && b.containers[depth - 1].quote && !b.containers[depth - 1].used
                     let pieces = if first_in_quote { read_quote(text.slice(batch.text), b.numbers, mut inlines) }
                         else { read_inlines(text.slice(batch.text), b.numbers, mut inlines) }
+                    // A line with only a comment or a name for links has nothing to show.
+                    if plain_text(pieces).trim().is_empty() && (depth == 0 || b.containers[depth - 1].used) { add_anchors(mut b, pieces); continue }
                     add(mut b, .Paragraph, move pieces)
                 }
                 .Rule => { add(mut b, .Rule, []) }
@@ -134,8 +141,7 @@ pub fn parse(source: str) -> Document {
                     if fenced { b.doc.lines[b.doc.lines.len() - 1] += 1 }
                 }
                 .Raw { text } => {
-                    let shown = html_text(clean(text.slice(batch.text)))
-                    if !shown.is_empty() { add(mut b, .Paragraph, [Piece { text: shown }]) }
+                    read_html(mut b, without_formulas(clean(text.slice(batch.text))))
                 }
                 .Table { text, layout } => {
                     let table = text.slice(batch.text)
@@ -196,6 +202,11 @@ priv fn close(mut b: Builder, count: u64) {
     }
 }
 
+priv fn add_heading(mut b: Builder, level: u64, move pieces: Vec<Piece>) {
+    b.doc.headings.push(Heading { title: plain_text(pieces), name: typed_text(pieces), level, block: b.doc.blocks.len() })
+    add(mut b, .Heading { level }, move pieces)
+}
+
 priv fn add(mut b: Builder, move kind: Kind, move pieces: Vec<Piece>) {
     let first = ""
     let rest = ""
@@ -215,8 +226,14 @@ priv fn add(mut b: Builder, move kind: Kind, move pieces: Vec<Piece>) {
     let outer_list_starts = b.list_starts && b.tight.len() == 1
     let gap = b.doc.blocks.len() > 0 && (!in_tight_list || outer_list_starts)
     b.list_starts = false
+    add_anchors(mut b, pieces)
     b.doc.blocks.push(Block { kind, pieces, first, rest, gap, gap_prefix })
     b.doc.lines.push(b.line)
+}
+
+/// Gives the names in the pieces to the block that comes next.
+priv fn add_anchors(mut b: Builder, pieces: Vec<Piece>) {
+    for p in pieces { if !p.anchor.is_empty() { b.doc.anchors.push(Anchor { name: p.anchor.clone(), block: b.doc.blocks.len() }) } }
 }
 
 priv fn count_lines(text: str) -> u64 {
@@ -275,6 +292,14 @@ priv struct InlineState {
     link: str = ""
 }
 
+/// A piece without text that looks as the state says.
+priv fn look_of(state: InlineState) -> Piece {
+    Piece {
+        text: "", bold: state.bold > 0, italic: state.italic > 0, strike: state.strike > 0
+        code: state.code > 0, mark: state.marked || state.mark_tag, link: state.link.clone()
+    }
+}
+
 priv fn read_inlines(source: [u8], numbers: Map<str, u64>, mut inlines: md.Inlines) -> Vec<Piece> {
     let out: Vec<Piece> = []
     let state = InlineState {}
@@ -285,42 +310,19 @@ priv fn read_inlines(source: [u8], numbers: Map<str, u64>, mut inlines: md.Inlin
 }
 
 priv fn read_inline(event: md.Inline, extras: Vec<Extra>, mut state: InlineState, mut out: Vec<Piece>) {
-    let piece = Piece {
-        text: "", bold: state.bold > 0, italic: state.italic > 0, strike: state.strike > 0
-        code: state.code > 0, mark: state.marked || state.mark_tag, link: state.link.clone()
-    }
+    let piece = look_of(state)
     match event {
         .Text { text } => {
             let first = out.len()
             add_text(mut out, mut state, piece, clean(text), extras)
             if state.above == 0 && state.below == 0 { return }
-            for i in first..out.len() {
-                let typed = out[i].text.clone()
-                out[i].text = if state.above > 0 { raised(typed) } else { in_letters(typed, LOWERED) ?? typed.clone() }
-                out[i].typed = typed
-            }
+            for i in first..out.len() { small_text(mut out[i], state) }
             return
         }
         .Code { text } => { piece.text = without_extras(clean(text), extras); piece.code = true }
         .Html { text } => {
             let tag = clean(text)
-            let opens = !tag.starts_with("</")
-            match tag_name(tag) {
-                "br" => { piece.text = "\n" }
-                "b" | "strong" => count(mut state.bold, opens)
-                "i" | "em" | "cite" | "var" => count(mut state.italic, opens)
-                "s" | "del" | "strike" => count(mut state.strike, opens)
-                "kbd" | "code" | "samp" | "tt" => count(mut state.code, opens)
-                "sup" => count(mut state.above, opens)
-                "sub" => count(mut state.below, opens)
-                "mark" => { state.mark_tag = opens }
-                "a" => { state.link = if opens { address_in(tag, "href") } else { "" } }
-                "img" => {
-                    piece.text = "[image: ${attribute(tag, "alt") ?? ""}]"
-                    piece.note = true
-                }
-                _ => {}
-            }
+            inline_tag(tag, mut state, mut piece)
         }
         .Autolink { kind, text, safe } => {
             piece.text = without_extras(clean(text), extras)
@@ -343,7 +345,7 @@ priv fn read_inline(event: md.Inline, extras: Vec<Extra>, mut state: InlineState
         .EndImage => { piece.text = "]"; piece.note = true }
         .Break { kind } => { piece.text = if kind is .Hard { "\n" } else { " " } }
     }
-    if !piece.text.is_empty() { out.push(piece) }
+    if !piece.text.is_empty() || !piece.anchor.is_empty() { out.push(piece) }
 }
 
 priv fn typed_text(pieces: Vec<Piece>) -> str {

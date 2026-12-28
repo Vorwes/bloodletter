@@ -2079,3 +2079,38 @@ test "a found line of a formula is shown even if it has fewer rows" {
     go_to_place(mut app, Place { query: "y", block, below: 2 })
     assert app.top > 0
 }
+
+test "headings, links and images in HTML look as in Markdown" {
+    let doc = parse("<h1 align=\"center\">\n  <a href=\"https://a.b\"><img src=\"docs/logo.png\"></a><br>\n  My &copy; <i>Page</i>\n</h1>\n<p>One\n  two</p>\n")
+    assert doc.headings.len() == 1 && doc.headings[0].title == "[image: logo.png] My © Page" && doc.headings[0].level == 1
+    assert doc.blocks[0].pieces[0].link == "https://a.b" && doc.blocks[0].pieces[doc.blocks[0].pieces.len() - 1].italic
+    assert plain_text(doc.blocks[1].pieces) == "One two" && doc.lines == [2, 5]
+}
+
+test "lists, quotes, tables and code in HTML" {
+    assert shown("<ul>\n<li>One\n<li>Two\n<ol><li>In</li><li>Second</li></ol></li>\n</ul>\nafter\n", 40) == "• One\n• Two\n  1. In\n  2. Second\n\nafter\n"
+    assert shown("<blockquote>a<p>b</p></blockquote>\n<hr>\n", 8) == "▌ a\n▌\n▌ b\n\n────────\n"
+    assert shown("<table>\n<tr><th>N</th><th align=right>Size</th></tr>\n<tr><td>a</td><td align=right>1</td></tr>\n<tr><td>b</td></tr></table>\n", 40) == "N │ Size\n──┼─────\na │    1\nb │\n"
+    assert shown("<pre><code class=\"language-rust\">let x;\n\nif a &lt; b\n</code></pre>\n", 40) == " let x;\n\n if a < b\n"
+    assert shown("<div>1 < 2, <script>a>b</script><a title=\"x > y\">c</a> &#27;[1m</div>\n", 40) == "1 < 2, c [1m\n"
+}
+
+test "HTML that isn't closed or opened doesn't change what follows" {
+    for text in ["<ul><li>a\n\n", "<blockquote>a\n\n", "</ul></li></table></td>a\n\n", "<table><tr><td>a\n\n", "<h2>a\n\n", "<td>a</td>\n\n", "<li>a\n\n", "<b><i>a\n\n"] {
+        let doc = parse("${text}last\n\n- x\n")
+        assert doc.blocks[doc.blocks.len() - 2].rest.is_empty() && plain_text(doc.blocks[doc.blocks.len() - 2].pieces) == "last"
+        assert doc.lines[doc.lines.len() - 1] == 5
+    }
+}
+
+test "links find names given in HTML" {
+    let doc = parse("<a id=\"top\"></a>\n\none\n\n<!-- x --> <!-- y -->\n\n## <a name=\"Old\"></a>Two\n\n<p id=third>three</p>\n")
+    assert doc.blocks.len() == 3 && doc.headings[0].title == "Two"
+    assert find_anchor(doc, "top") == .Some(0) && find_anchor(doc, "old") == .Some(1) && find_anchor(doc, "third") == .Some(2) && find_anchor(doc, "x") is .None
+    let app = sample_app("[go](#end)\n\n${std.text.repeat("a\n\n", 20)}<a id=end></a>\n", 40, 8)
+    press(mut app, "l")
+    press(mut app, "\r")
+    assert app.top > 0 && app.notice.is_empty()
+    press(mut app, "\x7f")
+    assert app.top == 0
+}
