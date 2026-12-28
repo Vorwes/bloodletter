@@ -69,8 +69,12 @@ pub fn html_text(html: str) -> str {
         out.push(" ")
     }
     let words = std.text.split_whitespace(out)
-    std.text.join(words, " ")
-        .replace("&nbsp;", " ").replace("&lt;", "<").replace("&gt;", ">")
+    named_letters(std.text.join(words, " "))
+}
+
+/// Replaces the letters that HTML most often writes as names.
+priv fn named_letters(text: str) -> str {
+    text.replace("&nbsp;", " ").replace("&lt;", "<").replace("&gt;", ">")
         .replace("&quot;", "\"").replace("&amp;", "&")
 }
 
@@ -85,6 +89,51 @@ priv fn skip_tag(html: str, open: u64) -> u64 {
         }
     }
     after(html, ">", open)
+}
+
+/// The name of a tag such as `<a href="...">` or `</a>`, in small letters.
+priv fn tag_name(tag: str) -> str {
+    let from: u64 = if tag.starts_with("</") { 2 } else { 1 }
+    let end = from
+    while end < tag.len() && std.text.is_ascii_alnum(tag.byte(end)) { end += 1 }
+    small_letters(tag[from..end].clone())
+}
+
+priv fn small_letters(text: str) -> str { std.text.ascii_lower_str(text).clone() }
+
+/// The value of an attribute in a tag.
+priv fn attribute(tag: str, name: str) -> Option<str> {
+    let at: u64 = 1
+    while at < tag.len() {
+        while at < tag.len() && !is_space(tag.byte(at)) && tag.byte(at) != '"' && tag.byte(at) != '\'' { at += 1 }
+        while at < tag.len() && (is_space(tag.byte(at)) || tag.byte(at) == '"' || tag.byte(at) == '\'') { at += 1 }
+        let from = at
+        while at < tag.len() && (std.text.is_ascii_alnum(tag.byte(at)) || tag.byte(at) == '-') { at += 1 }
+        let found = small_letters(tag[from..at].clone()) == name
+        while at < tag.len() && is_space(tag.byte(at)) { at += 1 }
+        if at >= tag.len() || tag.byte(at) != '=' { continue }
+        at += 1
+        while at < tag.len() && is_space(tag.byte(at)) { at += 1 }
+        if at >= tag.len() { break }
+        let quote = tag.byte(at)
+        let start = at
+        if quote == '"' || quote == '\'' {
+            start += 1
+            at = tag.find_from(if quote == '"' { "\"" } else { "'" }, start) ?? tag.len()
+        } else { while at < tag.len() && !is_space(tag.byte(at)) && tag.byte(at) != '>' { at += 1 } }
+        if found { return .Some(named_letters(tag[start..at].clone())) }
+    }
+    .None
+}
+
+/// The address in a tag, or nothing if it is one that could run something, such as `javascript:`.
+priv fn address_in(tag: str, name: str) -> str {
+    let address = (attribute(tag, name) ?? "").trim().clone()
+    let colon = address.find(":") ?? address.len()
+    let end = batatui.min(address.find("/") ?? address.len(), batatui.min(address.find("#") ?? address.len(), address.find("?") ?? address.len()))
+    if colon >= end { return address }
+    let scheme = small_letters(address[0..colon].clone())
+    if scheme == "http" || scheme == "https" || scheme == "mailto" { address } else { "" }
 }
 
 priv fn after(s: str, needle: str, from: u64) -> u64 {

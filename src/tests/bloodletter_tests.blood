@@ -1943,3 +1943,56 @@ test "a footnote's number leads to the note and backspace leads back" {
     press(mut app, "\x7f")
     assert app.top == 0
 }
+
+test "highlighted text keeps its other Markdown" {
+    let pieces = parse("a ==b **c**== d").blocks[0].pieces.clone()
+    assert plain_text(pieces) == "a b c d"
+    assert !pieces[0].mark && pieces[1].mark && pieces[2].mark && pieces[2].bold && !pieces[3].mark
+    assert shown("<mark>x</mark> a==b and c==d, a == b == c, `==x==` ==not", 80) == "x a==b and c==d, a == b == c, ==x== ==not\n"
+    assert parse("<http://a.b/?c&==d==>").blocks[0].pieces[0].link == "http://a.b/?c&==d=="
+}
+
+priv fn first_link(source: str) -> str { parse(source).blocks[0].pieces[0].link.clone() }
+
+test "wiki links open the page they name" {
+    assert first_link("[[Other page]]") == "./Other page.md" && shown("[[Other page]]", 40) == "Other page\n"
+    assert first_link("[[dir/a: 100%|the text]]") == "./dir/a: 100%25.md" && shown("[[a|the text]]", 40) == "the text\n"
+    assert first_link("[[Page#My Section]]") == "./Page.md#my-section" && first_link("[[#My Section]]") == "#my-section"
+    assert first_link("![[map.png]]") == "./map.png" && first_link("[[Version 1.2]]") == "./Version 1.2.md"
+    assert target(first_link("[[a: 100%?]]")) == .File { path: "./a: 100%?.md", section: "" }
+    assert shown("[[1, 2], [3]] if [[ -f x ]] [[1]](http://a)", 60) == "[[1, 2], [3]] if [[ -f x ]] [1]\n"
+    assert shown("| a |\n|---|\n| [[b\\|c]] |\n", 40).ends_with("c\n")
+}
+
+test "callouts can have a title and any name" {
+    assert shown("> [!tip]- Read *this*\n> Text\n", 40) == "▌ Tip: Read this\n▌ Text\n"
+    assert shown("> [!Question]\n", 40) == "▌ Question\n"
+    assert shown("> [!note] Note\n> a\n", 40) == "▌ Note\n▌ a\n"
+    assert shown("> a\n>\n> [!NOTE] b\n", 40).ends_with("▌ [!NOTE] b\n")
+    assert shown("> [!a](b)\n", 40) == "▌ !a\n"
+}
+
+test "HTML within a line has its usual look" {
+    let pieces = parse("<b>a</b><kbd>Esc</kbd><a href='x.md'>l</a>").blocks[0].pieces.clone()
+    assert pieces[0].bold && !pieces[1].bold && pieces[1].code && pieces[2].link == "x.md"
+    assert shown("H<sub>2</sub>O x<sup>2n</sup> <sup>Q</sup> <img src=a alt=\"A &amp; b\">", 40) == "H₂O x²ⁿ Q [image: A & b]\n"
+    assert parse("<a href=\"javascript:x\">l</a>").blocks[0].pieces[0].link.is_empty()
+}
+
+test "bold text can end right before a footnote" {
+    let pieces = parse("**Note.**[^1] _word_[^1] **a**==b==\n\n[^1]: x\n").blocks[0].pieces.clone()
+    assert plain_text(pieces) == "Note.¹ word¹ ab" && pieces[0].bold && pieces[3].italic
+}
+
+test "a footnote can start with an empty line" {
+    let doc = parse("a[^1]\n\n[^1]:\n\n    text\n")
+    assert doc.blocks[doc.notes[0]].first == "1. " && plain_text(doc.blocks[doc.notes[0]].pieces) == "text"
+    assert doc.lines[doc.notes[0]] == 5
+}
+
+test "code in a quote or a list ends with it" {
+    for start in ["> ```\n> code\n", "- ```\n  code\n", "text\n\n    ```\n", "1. a\n\n   ```\n   b\n   ```\n", "- ```\n  a\n  ```\n"] {
+        assert parse("$start\nafter[^1]\n\n[^1]: x\n").notes.len() == 1
+        assert shown("$start\nafter[^1]\n\n[^1]: x\n", 40).contains("after¹")
+    }
+}

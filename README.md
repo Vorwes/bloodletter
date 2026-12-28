@@ -19,7 +19,7 @@ A Markdown reader for the terminal.
 
 ![blt opening a file, showing its contents, searching all files and changing the theme](docs/demo.gif)
 
-- Headings, lists, tables, callouts and highlighted code, wrapped to your window
+- Headings, lists, tables, callouts, footnotes and highlighted code, wrapped to your window
 - A file tree, a table of contents, and search through one file or all of them
 - Links between Markdown files and to footnotes open inside blt, and `backspace` goes back
 - The page updates when the file changes, and `E` opens it in your editor
@@ -170,7 +170,8 @@ can also make one by hand: the [same instructions](themes/AGENTS.md) explain eve
 
 ## Links and changes
 
-Links to other Markdown files and to sections (`guide.md`, `#keys`, `guide.md#keys`) open inside blt.
+Links to other Markdown files and to sections (`guide.md`, `#keys`, `guide.md#keys`) open inside blt. So do
+wiki links as in Obsidian: `[[guide]]`, `[[guide#Keys]]` and `[[guide|the guide]]`, from the folder of the file.
 
 Footnotes are at the end of the page. Choose a number with `l` to see its note in the status bar, and press Enter to go
 there.
