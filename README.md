@@ -26,7 +26,7 @@ A Markdown reader for the terminal.
 - A file tree, a table of contents, and search through one file or all of them
 - Links between Markdown files and to footnotes open inside blt, and `backspace` goes back
 - The page updates when the file changes, and `E` opens it in your editor
-- Reads from a pipe, and copies code blocks
+- Reads from a pipe or the web, and copies code blocks
 - Four color themes, and your coding agent can make you more
 
 It is written in [Blood](https://blood-lang.org) with [batatui](https://github.com/orhun/batatui).
@@ -81,6 +81,9 @@ blt              # pick a file from this folder
 blt notes/       # pick a file from another folder
 
 git show v1.0:README.md | blt    # read what another program prints
+
+blt github.com/anomalyco/blood   # read the README of a project
+blt https://example.com/page.md  # read a page from the web
 
 blt --width 120 README.md        # use more of a wide window
 blt --print README.md            # print the page with colors instead of opening it
@@ -191,6 +194,8 @@ Enter to go there.
 
 A `<details>` starts closed, as on GitHub. Choose its title with `l` and press Enter, or click it. Searching and
 links open the parts they lead to.
+
+In a page from the web, links to other pages there open too. blt gets them with `curl`, and only when you open one.
 
 When the file changes, blt shows the new version, keeps your place and says `Updated` for a moment.
 

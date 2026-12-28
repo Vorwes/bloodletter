@@ -41,7 +41,7 @@ priv fn decode(s: view str) -> str {
 
 /// A path written in the file `from`, as a path that can be opened.
 pub fn resolve(from: str, path: str) -> str {
-    path_from(folder_of(from), path)
+    if is_remote(from) { resolve_address(from, path) } else { path_from(folder_of(from), path) }
 }
 
 /// The name GitHub gives a heading in links: `Set up, fast!` becomes `set-up-fast`.

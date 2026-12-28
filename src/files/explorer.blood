@@ -455,7 +455,7 @@ priv fn files_width(app: App) -> u64 {
 
 priv fn toggle_files(mut app: App) {
     if files_width(app) > 0 || files_whole(app) { return close_files(mut app) }
-    if !app.path.is_empty() && !is_under(app.explorer.root, app.path) {
+    if !app.path.is_empty() && !is_remote(app.path) && !is_under(app.explorer.root, app.path) {
         app.explorer.root = folder_of(app.path)
     }
     app.files = true

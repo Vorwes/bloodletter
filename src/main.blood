@@ -1,7 +1,7 @@
 namespace bloodletter
 
 const VERSION: str = "0.4.0"
-const USAGE: str = "Usage: blt [OPTIONS] [FILE | FOLDER | -]\n\nRead a Markdown file in the terminal. Press ? inside for the keys.\nWithout a file, starts in the file explorer, or reads what comes through a pipe.\nWhen the output is a pipe, prints the page as plain text.\n\n  -w, --width COLUMNS       The widest the page gets. 100 if not set, and 80 when printing\n  -p, --print               Print the page instead of opening it\n  --color                   Print with colors into a pipe too, such as to less -R\n\n  update                    Update blt to the latest version\n  --use-theme NAME          Switch to a color theme\n  --new-theme NAME [FROM]   Create a theme to change, as a copy of another one\n  --check-theme NAME        Find mistakes and hard to read colors in a theme\n  -h, --help                Show this help\n  -V, --version             Show the version\n"
+const USAGE: str = "Usage: blt [OPTIONS] [FILE | FOLDER | ADDRESS | -]\n\nRead a Markdown file in the terminal. Press ? inside for the keys.\nWithout a file, starts in the file explorer, or reads what comes through a pipe.\nAn address is a page on the web, or a project such as github.com/owner/name.\nWhen the output is a pipe, prints the page as plain text.\n\n  -w, --width COLUMNS       The widest the page gets. 100 if not set, and 80 when printing\n  -p, --print               Print the page instead of opening it\n  --color                   Print with colors into a pipe too, such as to less -R\n\n  update                    Update blt to the latest version\n  --use-theme NAME          Switch to a color theme\n  --new-theme NAME [FROM]   Create a theme to change, as a copy of another one\n  --check-theme NAME        Find mistakes and hard to read colors in a theme\n  -h, --help                Show this help\n  -V, --version             Show the version\n"
 const PIPE_WIDTH: u64 = 80
 /// What the status bar calls text from a pipe.
 const PIPE_NAME: str = "(pipe)"
@@ -41,14 +41,26 @@ priv fn run(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Tty, std.sys.Stdio
     let piped = !std.sys.Stdio.is_tty(0)
     let from_pipe = piped && (options.path is .None || given == "-")
     if (printing && options.path is .None || given == "-") && !piped { return wrong_usage() }
+    let address: Option<str> = if from_pipe { .None } else { find_address(options.path ?? "") }
     let app = App.new("", parse(""))
     app.home = own_path(std.sys.home_dir() ?? "")
     app.config = config
     if options.width is .Some(width) { app.max_width = width }
     start_theme(mut app)
     // Links in piped text start from the current folder, as if a file with this name were there.
-    let path = full_path(if from_pipe { PIPE_NAME } else { given })?
-    if !from_pipe && !printing && kind_of(given) == .Dir {
+    let path = if address is .Some(_) { "" } else { full_path(if from_pipe { PIPE_NAME } else { given })? }
+    if address is .Some(url) {
+        if !printing { std.sys.Stdio.eprintln("Getting ${clean(url)}") }
+        match fetch(url) {
+            .Failed(problem) => { std.sys.Stdio.eprintln("blt: ${clean(url)}: $problem"); return 1 }
+            .Page { address: from, text } => {
+                let doc = read_document(from, text)
+                if printing { return print_page(doc, options, app.theme)? }
+                app.explorer.root = full_path(".") ?? ""
+                app.open(from, move doc, target_section(url))
+            }
+        }
+    } else if !from_pipe && !printing && kind_of(given) == .Dir {
         // Fails here if the folder can't be read, before the screen changes.
         let _ = read_folder(given)?
         app.explorer.root = path
@@ -67,12 +79,7 @@ priv fn run(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Tty, std.sys.Stdio
             return 1
         }
         let doc = read_document(path, bytes)
-        if printing {
-            let page = layout(doc, options.width ?? PIPE_WIDTH, app.theme)
-            let colored = options.color || (std.sys.Stdio.is_tty(1) && std.sys.Env.var_non_empty("NO_COLOR") is .None && std.sys.enable_vt_fd(1))
-            std.sys.Stdio.write_out_or_broken_pipe(if colored { page.to_ansi() } else { page.to_text() })?
-            return 0
-        }
+        if printing { return print_page(doc, options, app.theme)? }
         app.explorer.root = full_path(".") ?? ""
         app.open(path, move doc, "")
         app.stamp = stamp
@@ -87,6 +94,20 @@ priv fn run(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Tty, std.sys.Stdio
     }
     app.has_guide = write_guide(app.config)
     run_reader(mut app)?
+}
+
+/// The address of a page on the web. A file or folder here with the same name comes first.
+priv fn find_address(typed: str) -> Option<str> needs { std.sys.Fs } {
+    let address = typed_address(typed)
+    if address is .Some(_) && !typed.contains("://") && kind_of(own_path(typed)) != .Other { return .None }
+    address
+}
+
+priv fn print_page(doc: Document, options: Options, theme: Theme) -> u8 needs { std.sys.Stdio, std.sys.Env, std.os.Libc } fails { std.sys.IoError } {
+    let page = layout(doc, options.width ?? PIPE_WIDTH, theme)
+    let colored = options.color || (std.sys.Stdio.is_tty(1) && std.sys.Env.var_non_empty("NO_COLOR") is .None && std.sys.enable_vt_fd(1))
+    std.sys.Stdio.write_out_or_broken_pipe(if colored { page.to_ansi() } else { page.to_text() })?
+    0
 }
 
 /// What the reader typed after `blt`.

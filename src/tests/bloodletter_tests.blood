@@ -2391,3 +2391,42 @@ test "a line in details without a title opens them" {
     press(mut app, ":5\r")
     assert app.page.to_text().contains("in")
 }
+
+test "projects and files on GitHub and GitLab are read from where their text is" {
+    assert file_addresses("https://github.com/a/b")[0] == "https://raw.githubusercontent.com/a/b/HEAD/README.md" && file_addresses("https://github.com/a/b/").len() == 5
+    assert file_addresses("https://github.com/a/b.git#x")[0] == "https://raw.githubusercontent.com/a/b/HEAD/README.md"
+    assert file_addresses("https://github.com/a/b/blob/main/docs/x.md?plain=1#y") == ["https://raw.githubusercontent.com/a/b/main/docs/x.md"]
+    assert file_addresses("https://github.com/a/b/tree/main/docs")[0] == "https://raw.githubusercontent.com/a/b/main/docs/README.md"
+    assert file_addresses("https://gitlab.com/a/b/-/blob/main/x.md") == ["https://gitlab.com/a/b/-/raw/main/x.md"]
+    assert file_addresses("https://github.com/a/b/issues/1") == ["https://github.com/a/b/issues/1"]
+    assert file_addresses("https://x.org/a/b/c.md?v=1#s") == ["https://x.org/a/b/c.md?v=1"]
+}
+
+test "addresses can be typed in short" {
+    assert typed_address("github.com/a/b") == .Some("https://github.com/a/b") && typed_address("HTTPS://x.org/A.md") == .Some("https://x.org/A.md")
+    assert typed_address("docs/a.md") is .None && typed_address("github.com") is .None && typed_address("ftp://x") is .None
+    assert target_section("https://x.org/a.md#my%20part") == "my part" && target_section("https://x.org/a.md").is_empty()
+}
+
+test "links in a page from the web lead to the web" {
+    let raw = "https://raw.githubusercontent.com/a/b/main/docs/x.md"
+    assert resolve(raw, "y.md") == "https://raw.githubusercontent.com/a/b/main/docs/y.md"
+    assert resolve(raw, "../z z?.md") == "https://raw.githubusercontent.com/a/b/main/z%20z%3F.md"
+    assert resolve(raw, "/LICENSE") == "https://raw.githubusercontent.com/a/b/main/LICENSE"
+    assert resolve("https://x.org/a/b.md?v=/1", "/c.md") == "https://x.org/c.md" && resolve("https://x.org/a/b.md", "./c.md") == "https://x.org/a/c.md"
+    assert resolve("https://x.org", "../../c.md") == "https://x.org/c.md" && resolve("https://x.org/a.md", "ü.md") == "https://x.org/%C3%BC.md"
+    let app = App.new(raw, parse("[a](y.md#s) [b](#t)\n\n# T"))
+    let _ = screen(mut app, 40, 10)
+    press(mut app, "l\r")
+    assert app.request is .Some(r) && r.path == "https://raw.githubusercontent.com/a/b/main/docs/y.md" && r.section == "s"
+    press(mut app, "E")
+    assert app.edit is .None && app.notice.contains("from the web")
+}
+
+test "the files and the search stay in the folder while reading from the web" {
+    let app = App.new("https://x.org/a.md", parse("a"))
+    app.explorer.root = "/home/me"
+    let _ = screen(mut app, 80, 10)
+    press(mut app, "e")
+    assert app.explorer.root == "/home/me"
+}

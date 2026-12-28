@@ -2,7 +2,7 @@
 
 For Linux and macOS. The settings go in a temporary folder.
 """
-import fcntl, os, pty, re, select, signal, struct, sys, tempfile, termios, time
+import fcntl, functools, http.server, os, pty, re, select, signal, struct, sys, tempfile, termios, threading, time
 
 blt = os.path.abspath(sys.argv[1])
 folder = tempfile.mkdtemp()
@@ -138,6 +138,25 @@ if sys.platform == "linux":
     press(":2"); expect("asks for a line", "line, or 50%")
     press("\x1b"); time.sleep(0.3)
     quit()
+
+class Quiet(http.server.SimpleHTTPRequestHandler):
+    def log_message(self, *_):
+        pass
+
+
+site = http.server.ThreadingHTTPServer(("127.0.0.1", 0), functools.partial(Quiet, directory=folder))
+threading.Thread(target=site.serve_forever, daemon=True).start()
+address = f"http://127.0.0.1:{site.server_port}"
+start(blt, address + "/page.md")
+expect("opens a page from the web", "First page")
+press("l"); expect("finds a link", "other.md")
+press("\r"); expect("gets the page it leads to", "Second page")
+press("\x7f"); expect("goes back", "First page")
+press("E"); expect("has nothing to edit", "from the web")
+quit()
+start(blt, address + "/missing.md")
+expect("says that there is no page", "There is no page to read at that address")
+os.waitpid(pid, 0)
 
 start("sh", "-c", 'cat page.md | "$0"', blt)
 expect("reads from a pipe", "First page")

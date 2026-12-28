@@ -409,6 +409,7 @@ priv fn copy_link(mut app: App) {
 
 priv fn edit_page(mut app: App) {
     if last_part(app.path) == PIPE_NAME { app.notice = "This came through a pipe, so there is no file to edit"; return }
+    if is_remote(app.path) { app.notice = "This is from the web, so there is no file to edit"; return }
     app.edit = .Some(Edit { path: app.path.clone(), line: line_here(app) })
 }
 
