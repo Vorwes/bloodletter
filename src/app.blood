@@ -167,8 +167,7 @@ priv fn wrap_page(mut app: App) {
 priv fn lay_again(mut app: App, width: u64) {
     let (top_block, top_offset) = place(app.page, app.top)
     let (origin_block, origin_offset) = place(app.page, app.origin)
-    let below = if app.top < app.page.rows.len() { app.page.rows[app.top].below } else { 0 }
-    let origin_below = if app.origin < app.page.rows.len() { app.page.rows[app.origin].below } else { 0 }
+    let (below, origin_below) = (below_at(app.page, app.top), below_at(app.page, app.origin))
     app.page = layout_folded(app.doc, width, app.theme, folds_now(app), app.numbers, app.whole)
     app.matches = search(app.page, app.query)
     app.current = batatui.min(app.current, batatui.sub(app.matches.hits.len(), 1))
@@ -176,6 +175,9 @@ priv fn lay_again(mut app: App, width: u64) {
     app.origin = same_line(app.page, row_at(app.page, origin_block, origin_offset), origin_below)
     app.picked = .None
 }
+
+/// How many lines below the start of its block a row is.
+priv fn below_at(page: Page, row: u64) -> u64 { if row < page.rows.len() { page.rows[row].below } else { 0 } }
 
 /// The row itself, or if it is in code and shows another line than before, the first row of that line.
 priv fn same_line(page: Page, row: u64, below: u64) -> u64 {

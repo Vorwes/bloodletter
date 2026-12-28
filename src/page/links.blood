@@ -17,7 +17,8 @@ pub struct Request { pub path: str, pub section: str, pub place: Option<Place> =
 pub struct Opened { pub path: str, pub doc: Document, pub stamp: Option<Stamp> }
 
 /// A place to go back to. `file` is empty when the link stayed in the same document.
-pub struct Visit { pub file: Option<Opened>, pub block: u64, pub offset: u64 }
+/// `below` is the line of the block, which stays the same when code wraps another way.
+pub struct Visit { pub file: Option<Opened>, pub block: u64, pub offset: u64, pub below: u64 = 0 }
 
 pub fn target(url: str) -> Target {
     let hash = std.text.find(url, "#") ?? url.len()
@@ -196,7 +197,7 @@ priv fn visit_section(mut app: App, name: str) {
 /// Keeps this place to go back to, before a jump within the document.
 priv fn remember_place(mut app: App) {
     let (block, offset) = place(app.page, app.top)
-    app.history.push(Visit { file: .None, block, offset })
+    app.history.push(Visit { file: .None, block, offset, below: below_at(app.page, app.top) })
     app.future = []
 }
 
@@ -223,9 +224,10 @@ priv fn describe_link(doc: Document, url: str) -> str {
 /// Shows another document, starting at `section`, and remembers this one if there is one.
 pub fn App.open(mut app: App, path: str, move doc: Document, section: str) {
     let (block, offset) = place(app.page, app.top)
+    let below = below_at(app.page, app.top)
     let old = Opened { path: app.path.clone(), stamp: app.stamp, doc: show(mut app, path, move doc) }
     app.future = []
-    if !old.path.is_empty() { app.history.push(Visit { file: .Some(move old), block, offset }) }
+    if !old.path.is_empty() { app.history.push(Visit { file: .Some(move old), block, offset, below }) }
     if find_section(app.doc, section) is .Some(i) { open_heading(mut app, i) }
     else if find_anchor(app.doc, section) is .Some(block) { go_to_block(mut app, block) }
     else if !section.is_empty() {
@@ -270,8 +272,9 @@ priv fn go_forward(mut app: App) {
 
 /// Goes to a place the reader was at, and returns the one they leave.
 priv fn return_to(mut app: App, move visit: Visit) -> Visit {
-    let Visit { file, block, offset } = move visit
-    let (here, below) = place(app.page, app.top)
+    let Visit { file, block, offset, below } = move visit
+    let (here, here_offset) = place(app.page, app.top)
+    let here_below = below_at(app.page, app.top)
     let left: Option<Opened> = .None
     if file is .Some(old) {
         let Opened { path, doc, stamp } = move old
@@ -283,6 +286,6 @@ priv fn return_to(mut app: App, move visit: Visit) -> Visit {
     }
     app.picked = .None
     reveal(mut app, block)
-    scroll_to(mut app, row_at(app.page, block, offset))
-    Visit { file: left, block: here, offset: below }
+    scroll_to(mut app, same_line(app.page, row_at(app.page, block, offset), below))
+    Visit { file: left, block: here, offset: here_offset, below: here_below }
 }

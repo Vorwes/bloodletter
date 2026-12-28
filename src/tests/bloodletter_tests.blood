@@ -3033,3 +3033,21 @@ test "code stays whole with the setting" {
     use_settings(mut app, read_settings("wrap_code = false"))
     assert app.whole && app.settings.problem.is_empty()
 }
+
+test "going back finds the same line after the wrapping changed" {
+    let source = "```\n"
+    for i in 1..60u64 { source.push("line $i ${std.text.repeat("long ", 20)}\n") }
+    source.push("```\n")
+    let app = sample_app(source, 40, 10)
+    app.path = "/w/a.md"
+    let _ = screen(mut app, 40, 10)
+    visit_line(mut app, 12)
+    let line = below_at(app.page, app.top)
+    app.open("/w/b.md", parse("b"), "")
+    press(mut app, "w")
+    let _ = screen(mut app, 40, 10)
+    press(mut app, "B")
+    assert line > 5 && below_at(app.page, app.top) == line
+    let _ = screen(mut app, 40, 10)
+    assert below_at(app.page, app.top) == line
+}
