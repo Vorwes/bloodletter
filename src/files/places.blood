@@ -93,7 +93,8 @@ pub fn return_to_place(mut app: App) {
     let line = for p in app.places { if !p.bookmark && p.path == app.path { break p.line } } else { 1 }
     if line < 2 { return }
     visit_line(mut app, line)
-    if app.top > 0 { app.notice = "Back where you left. Press g for the start" }
+    // A mistake in the settings is more important.
+    if app.top > 0 && app.notice.is_empty() { app.notice = "Back where you left. Press g for the start" }
 }
 
 /// Saves what changed, and reads the places if the list of them opens. Returns whether there is something new to draw.
@@ -129,6 +130,7 @@ pub fn update_places(mut app: App) -> bool needs { std.sys.Fs } {
 priv fn listed_places(app: App) -> Vec<Known> {
     let out: Vec<Known> = []
     for p in app.places { if p.bookmark { out.push(p.clone()) } }
+    if !app.settings.remember { return out }
     for p in app.places { if !p.bookmark && p.path != app.path { out.push(p.clone()) } }
     out
 }

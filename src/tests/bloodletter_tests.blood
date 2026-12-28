@@ -2589,3 +2589,21 @@ test "headings that can't reach the top have bookmarks of their own" {
     press(mut app, "grj\rm")
     assert app.notice == "Bookmark removed" && app.places == [Known { path: "/w/a.md", line: 5, title: "C", bookmark: true }]
 }
+
+test "the Windows console sends the mouse only if blt uses it" {
+    let edit = std.sys.WIN_ENABLE_QUICK_EDIT_MODE
+    let keys = std.sys.WIN_ENABLE_EXTENDED_FLAGS | std.sys.WIN_ENABLE_VIRTUAL_TERMINAL_INPUT
+    assert reading_mode(edit, true, edit) == (keys | WIN_MOUSE_INPUT)
+    assert reading_mode(keys | WIN_MOUSE_INPUT, false, edit) == (keys | edit) && reading_mode(0, false, 0) == keys
+}
+
+test "the list and the notices follow the settings" {
+    let app = App.new("/w/a.md", parse(long_document()))
+    app.places = [Known { path: "/w/a.md", line: 41 }, Known { path: "/w/b.md", line: 1 }, Known { path: "/w/c.md", line: 1, bookmark: true }]
+    assert listed_places(app).len() == 2
+    use_settings(mut app, Settings { problem: "Settings, line 1: oops" })
+    return_to_place(mut app)
+    assert app.top > 0 && app.notice == "Settings, line 1: oops"
+    app.settings.remember = false
+    assert listed_places(app) == [Known { path: "/w/c.md", line: 1, bookmark: true }]
+}

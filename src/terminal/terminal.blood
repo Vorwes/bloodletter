@@ -23,9 +23,10 @@ pub fn run_reader(mut app: App) -> u8 needs { std.sys.Signals, std.sys.Fs, std.s
     defer { let _ = std.os.into_raw(move fd) }
     let saved = std.sys.Tty.raw_mode(fd)?
     defer { std.sys.Tty.restore(fd, saved) ?? () }
-    take_keys_and_mouse()
-    std.sys.Stdio.write_out(ENTER_SCREEN)?
     let mouse = app.settings.mouse
+    let mode_before = input_mode()
+    take_input(mouse, mode_before)
+    std.sys.Stdio.write_out(ENTER_SCREEN)?
     if mouse { std.sys.Stdio.write_out(MOUSE_ON)? }
     defer { std.sys.Stdio.write_out(LEAVE_SCREEN) ?? () }
     let terminal = batatui.Terminal {}
@@ -48,6 +49,7 @@ pub fn run_reader(mut app: App) -> u8 needs { std.sys.Signals, std.sys.Fs, std.s
         if update_finder(mut app) { redraw = true }
         if app.settings.mouse != mouse {
             mouse = app.settings.mouse
+            take_input(mouse, mode_before)
             std.sys.Stdio.write_out(if mouse { MOUSE_ON } else { MOUSE_OFF })?
         }
         if redraw {
@@ -86,7 +88,7 @@ pub fn run_reader(mut app: App) -> u8 needs { std.sys.Signals, std.sys.Fs, std.s
                 while std.sys.Signals.try_recv(signals)? is .Some(s) { if s is .Term || s is .Hup { return ended_by(s) } }
                 let _ = std.sys.Tty.raw_mode(fd)?
                 let _ = std.sys.enable_vt_fd(1)
-                take_keys_and_mouse()
+                take_input(mouse, mode_before)
                 std.sys.Stdio.write_out(ENTER_SCREEN)?
                 if mouse { std.sys.Stdio.write_out(MOUSE_ON)? }
                 if app.notice.is_empty() && stamp_of(settings_file(app.config)) != app.settings_stamp { load_settings(mut app) }
