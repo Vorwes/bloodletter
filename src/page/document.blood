@@ -79,8 +79,9 @@ priv struct Builder {
 
 pub fn parse(source: str) -> Document {
     let b = Builder { doc: Document {}, containers: [], tight: [], list_starts: false }
-    let rest = front_matter(mut b, source)
-    let above = count_lines(source[0..source.len() - rest.len()])
+    let markdown = front_matter(mut b, source)
+    let above = count_lines(source[0..source.len() - markdown.len()])
+    let rest = fence_formulas(markdown)
     b.line += above
     let Gathered { text: body, numbers, kept, moved } = gather_notes(rest)
     b.numbers = move numbers
@@ -112,6 +113,10 @@ pub fn parse(source: str) -> Document {
                     add(mut b, .Heading { level }, move pieces)
                 }
                 .Para { text, .. } => {
+                    if only_formula(std.text.from_utf8_lossy(text.slice(batch.text))) is .Some(formula) {
+                        add(mut b, .Code { language: "math", source: clean(formula) }, [])
+                        continue
+                    }
                     let depth = b.containers.len()
                     let first_in_quote = depth > 0 && b.containers[depth - 1].quote && !b.containers[depth - 1].used
                     let pieces = if first_in_quote { read_quote(text.slice(batch.text), b.numbers, mut inlines) }
@@ -122,9 +127,11 @@ pub fn parse(source: str) -> Document {
                 .Code { info, text } => {
                     let words = std.text.split_whitespace(clean(info.slice(batch.text)))
                     let language = if words.len() > 0 { words[0].clone() } else { "" }
-                    add(mut b, .Code { language, source: clean(text.slice(batch.text)) }, [])
+                    let fenced = start < body.len() && (body.byte(start) == '`' || body.byte(start) == '~')
+                    let code = clean(text.slice(batch.text))
+                    add(mut b, .Code { language, source: if fenced { code } else { without_formulas(code) } }, [])
                     // Code between fences starts below the first one.
-                    if start < body.len() && (body.byte(start) == '`' || body.byte(start) == '~') { b.doc.lines[b.doc.lines.len() - 1] += 1 }
+                    if fenced { b.doc.lines[b.doc.lines.len() - 1] += 1 }
                 }
                 .Raw { text } => {
                     let shown = html_text(clean(text.slice(batch.text)))

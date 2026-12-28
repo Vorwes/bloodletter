@@ -188,6 +188,52 @@ priv fn after_quotes(line: str, from: u64, most: u64) -> (u64, u64, u64) {
     (quotes, indent, at)
 }
 
+/// What stands in for the lines with `$$` around a formula. The parser doesn't know those and would find lists and
+/// titles in the formula.
+const FORMULA_FENCE: str = "~~~~~~"
+
+/// Turns formulas between lines with `$$` into code blocks. Every line stays where it is.
+priv fn fence_formulas(source: str) -> str {
+    if !source.contains("$$$$") { return source.clone() }
+    let lines = source.split("\n")
+    let out: Vec<str> = []
+    let fence = Fence {}
+    let end: u64 = 0
+    // The last line that can end a formula, so that one without an end isn't looked for again and again.
+    let last: u64 = 0
+    for n in 0..lines.len() { if is_formula_mark(lines[n]) { last = n } }
+    for n in 0..lines.len() {
+        let line = lines[n].clone()
+        if fence.is_open() {
+            if n == end { line = line.replace("$$$$", FORMULA_FENCE) }
+        } else if n < last && is_formula_mark(line) {
+            end = n + 1
+            while !is_formula_mark(lines[end]) { end += 1 }
+            line = line.replace("$$$$", "${FORMULA_FENCE}math")
+        }
+        fence.pass(line)
+        out.push(line)
+    }
+    std.text.join(out, "\n")
+}
+
+priv fn is_formula_mark(line: str) -> bool {
+    if !line.contains("$$$$") { return false }
+    let (_, _, from) = line_start(line)
+    line[from..].trim() == "$$$$"
+}
+
+/// Code that isn't between fences, with what was in it before.
+priv fn without_formulas(code: str) -> str { code.replace("${FORMULA_FENCE}math", "$$$$").replace(FORMULA_FENCE, "$$$$") }
+
+/// The formula in a paragraph that is nothing else, as in `$$x^2$$`.
+priv fn only_formula(text: str) -> Option<str> {
+    let t = text.trim()
+    if t.len() <= 4 || !t.starts_with("$$$$") || !t.ends_with("$$$$") { return .None }
+    let inside = t[2..t.len() - 2].clone()
+    if inside.contains("$$$$") { .None } else { .Some(inside) }
+}
+
 /// How many quotes a line is in, how much space the next lines of its list item have, and where its text starts.
 priv fn line_start(line: str) -> (u64, u64, u64) {
     let quotes: u64 = 0
@@ -278,12 +324,30 @@ priv fn extra_at(text: str, at: u64, numbers: Map<str, u64>) -> (Piece, u64) {
     if reference_at(text, at) is .Some(label) && numbers.lookup(label) is .Some(n) {
         return (Piece { text: raised("$n"), link: "$NOTE_LINK$n" }, at + label.len() + 3)
     }
+    if text.byte(at) == '$' { return formula_at(text, at) }
     if has_at(text, at, "[[") { return wiki_link(text, at) }
     if has_at(text, at, "![[") {
         let (piece, end) = wiki_link(text, at + 1)
         if end > at + 1 { return (piece, end) }
     }
     (Piece { text: "" }, at)
+}
+
+/// The formula that starts here, as in `$x^2$`. The rules are GitHub's, and by them the prices in "$5 or $6"
+/// are not a formula.
+priv fn formula_at(text: str, at: u64) -> (Piece, u64) {
+    let nothing = (Piece { text: "" }, at)
+    if at > 0 && (is_letter(text.byte(at - 1)) || text.byte(at - 1) == '$') { return nothing }
+    let (start, stop) = if has_at(text, at, "$$$$") { ("$$$$", "$$$$") } else if has_at(text, at, "$$`") { ("$$`", "`$$") } else { ("$$", "$$") }
+    let from = at + start.len()
+    let to = from
+    while to < text.len() && !has_at(text, to, stop) { to += if text.byte(to) == '\\' { 2 } else { 1 } }
+    let end = to + stop.len()
+    if to == from || end > text.len() { return nothing }
+    if start.len() == 1 && (is_space(text.byte(from)) || is_space(text.byte(to - 1))) { return nothing }
+    if end < text.len() && (is_letter(text.byte(end)) || text.byte(end) == '$') { return nothing }
+    let rows = formula_rows(text[from..to], true) ?? []
+    if rows.is_empty() || rows[0].is_empty() { nothing } else { (Piece { text: rows[0].clone() }, end) }
 }
 
 /// The end of the highlighted text that starts here with `==`: the place of the `==` after it. In code such

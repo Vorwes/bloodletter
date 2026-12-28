@@ -2018,3 +2018,42 @@ test "a list marker in code doesn't end the code" {
         assert parse("$code\nafter[^1]\n\n[^1]: x\n").notes.len() == 1
     }
 }
+
+test "formulas within a line use the letters there are" {
+    assert shown("$$E = mc^2$$, $$\\alpha_{i+1} \\leq \\sqrt{x+1}$$ and $$\\frac{a+b}{2}$$", 80) == "E = mc², αᵢ₊₁ ≤ √(x + 1) and (a + b)/2\n"
+    assert shown("$$`\\sum_{i=0}^n i`$$ $$-x$$ $$f'(x)$$ $$\\mathbb{R}^n$$ $$$$a$$$$ $$x^q$$", 80) == "∑ᵢ₌₀ⁿ i −x f′(x) ℝⁿ a x^q\n"
+    assert shown("$$a_1 * b_1 * c$$ **$$x$$**", 80) == "a₁ * b₁ * c x\n"
+}
+
+test "prices and code are not formulas" {
+    for text in ["$$5 or $$6", "a$$b$$c", "$$HOME/$$USER", "$$ x$$", "$$x $$y", "cost: $$5", "$$\\foo$$", "$$$$", "$$"] {
+        assert shown(text, 80) == "$text\n"
+    }
+    assert shown("`$$x^2$$` \\$$x^2$$", 80) == "$$x^2$$ $$x^2$$\n"
+}
+
+test "formulas on their own are drawn in full" {
+    let text = shown("$$$$\nx = \\frac{a}{b+1}\n$$$$\n", 21)
+    assert text == "            a\n     x = ───────\n          b + 1\n"
+    assert shown("$$$$\\sum_{i=1}^{n} i$$$$", 8) == "   n\n   ∑ i\n  i=1\n"
+    assert shown("- $$$$\n  a\n  $$$$\n\n> $$$$\n> b\n> $$$$\n", 20) == "• a\n\n▌ b\n"
+    assert shown("```math\nx^2\n```\n", 9).trim() == "x²"
+    assert shown("$$$$\na \\\\\nb\n$$$$\n", 9) == "    a\n    b\n"
+}
+
+test "matrices have tall brackets" {
+    let text = shown("$$$$\n\\begin{pmatrix} 1 & 2 \\\\ 3 & 4 \\\\ 5 & 6 \\end{pmatrix}\n$$$$\n", 8)
+    assert text == "⎛ 1  2 ⎞\n⎜ 3  4 ⎟\n⎝ 5  6 ⎠\n"
+}
+
+test "a formula that can't be drawn is shown as it is written" {
+    assert shown("$$$$\n\\foo{\n$$$$\n", 40) == " \\foo{\n"
+    assert shown("$$$$\nabcdefghijkl\n$$$$\n", 10).contains("abcdef")
+    assert shown("$$$$\na\n", 40) == "$$$$ a\n"
+    assert shown("text\n\n    $$$$\n    a\n    $$$$\n", 40) == "text\n\n $$$$\n a\n $$$$\n"
+}
+
+test "text after a formula keeps its line" {
+    let doc = parse("$$$$\n= a\n\n- b\n$$$$\n\nafter\n")
+    assert doc.blocks.len() == 2 && doc.lines == [2, 7] && doc.headings.is_empty()
+}
