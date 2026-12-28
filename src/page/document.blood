@@ -42,6 +42,8 @@ pub enum Kind {
     Rule
     /// The title of a `<details>`.
     Summary
+    /// A part of a diff.
+    Hunk { language: str, lines: Vec<DiffLine> }
 }
 
 @derive(Eq)
@@ -77,6 +79,8 @@ pub struct Document {
     pub folds: Vec<Fold> = []
     /// The pictures that were read so far.
     pub pictures: Vec<Picture> = []
+    /// Whether these are changes and not a page.
+    pub diff: bool = false
 }
 
 /// An open quote or list item around the current block.
@@ -445,6 +449,9 @@ priv fn text_lines(doc: Document) -> Vec<TextLine> {
                     add_line(mut lines, TextLine { block, below, text: expand_tabs(line) })
                     below += 1
                 }
+            }
+            .Hunk { lines: changes, .. } => {
+                for below in 0..changes.len() { add_line(mut lines, TextLine { block, below, text: expand_tabs(changes[below].text) }) }
             }
             .Table { rows, below } => {
                 for r in 0..rows.len() {

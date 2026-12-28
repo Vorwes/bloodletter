@@ -60,7 +60,7 @@ priv fn change_places(places: Vec<Known>, change: PlaceChange) -> Vec<Known> {
 /// Where the reader is, or nothing if it can't be found again: text from a pipe has no file, and a web address
 /// with a `?` can have a secret in it.
 priv fn known_here(app: App) -> Option<Known> {
-    if app.path.is_empty() || last_part(app.path) == PIPE_NAME || app.page.rows.is_empty() { return .None }
+    if app.path.is_empty() || has_no_file(app.path) || app.page.rows.is_empty() { return .None }
     if app.path.contains("\t") || app.path.contains("\n") || clean(app.path) != app.path || (is_remote(app.path) && app.path.contains("?")) { return .None }
     // Near the end of a file, the heading the reader jumped to is further down than the top row.
     let at = if app.jumped is .Some(h) { heading_row(app, h) } else { app.top }

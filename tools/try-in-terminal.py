@@ -237,6 +237,28 @@ press("\x1b[C" * 12); expect("moves to its end", "LAST PART")
 press("\x1b[D"); expect("moves back", "›")
 quit()
 
+project = os.path.join(folder, "project")
+os.makedirs(os.path.join(project, "sub"))
+git = ["git", "-C", project, "-c", "user.name=a", "-c", "user.email=a@example.com"]
+with open(os.path.join(project, "notes.md"), "w") as f:
+    f.write("# Notes\n\nfirst version\n")
+for command in ["init", "-q"], ["add", "."], ["commit", "-q", "-m", "start"]:
+    subprocess.run(git + command, check=True)
+start(blt, "--diff")
+expect("needs a project", "blt: ")
+os.waitpid(pid, 0)
+with open(os.path.join(project, "notes.md"), "w") as f:
+    f.write("# Notes\n\nsecond version\n")
+start("sh", "-c", 'cd project/sub && exec "$0" --diff HEAD', blt)
+expect("shows the changes of a project", "1 file changed")
+press("v"); expect("shows them side by side", "after on the right")
+press("v"); time.sleep(0.3)
+press("]"); press("E"); expect("edits the file that changed", "EDITOR +")
+press("And more\r"); expect("asks git again", "And more")
+press("l\r"); expect("opens the file itself", "Press backspace")
+press("\x7f"); expect("goes back to the changes", "1 file changed")
+quit()
+
 tasks = os.path.join(folder, "tasks.md")
 with open(tasks, "w") as f:
     f.write("# Tasks\n\n- [x] first\n- [ ] second\n")

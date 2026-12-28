@@ -35,20 +35,22 @@ pub struct Page {
     pub hidden: Vec<bool> = []
     /// The closed parts.
     pub folds: Vec<Fold> = []
-    /// Whether lines of code have numbers.
-    pub numbers: bool = false
-    /// Whether lines of code stay whole instead of wrapping. Then the page shows a part of them.
-    pub whole: bool = false
+    pub look: CodeLook = CodeLook {}
 }
+
+/// How code looks. With `whole`, lines don't wrap and the page shows a part of them. With `split`, the two versions in
+/// a diff are next to each other.
+@derive(Copy, Eq)
+pub struct CodeLook { pub numbers: bool = false, pub whole: bool = false, pub split: bool = false }
 
 const MIN_ROOM: u64 = 8
 
 /// Lays out a whole document.
-pub fn layout(doc: Document, width: u64, theme: Theme) -> Page { layout_folded(doc, width, theme, [], false, false) }
+pub fn layout(doc: Document, width: u64, theme: Theme) -> Page { layout_folded(doc, width, theme, [], CodeLook {}) }
 
-/// Lays out a document without what is in the closed parts. `numbers` and `whole` are for the lines of code.
-pub fn layout_folded(doc: Document, width: u64, theme: Theme, folds: Vec<Fold>, numbers: bool, whole: bool) -> Page {
-    let page = Page { width, theme: theme.clone(), folds: folds.clone(), numbers, whole }
+/// Lays out a document without what is in the closed parts. `look` is for the code.
+pub fn layout_folded(doc: Document, width: u64, theme: Theme, folds: Vec<Fold>, look: CodeLook) -> Page {
+    let page = Page { width, theme: theme.clone(), folds: folds.clone(), look }
     let group: u64 = 0
     let next: u64 = 0
     // The end of the part that is left out, and the row of its title.
@@ -106,6 +108,7 @@ priv fn lay_block(mut page: Page, pictures: Vec<Picture>, block: Block, index: u
             lay_text(mut page, block, index, group, gs, room)
         }
         .Code { language, source } => { lay_code(mut page, block, index, mut group, language, source, room) }
+        .Hunk { language, lines } => { lay_hunk(mut page, block, index, mut group, language, lines, room) }
         .Table { rows, below } => { lay_table(mut page, block, index, mut group, rows, below, room) }
     }
 }
@@ -248,7 +251,7 @@ priv fn lay_code(mut page: Page, block: Block, index: u64, mut group: u64, langu
     let last = lines.len()
     if last > 1 && lines[last - 1].is_empty() { last -= 1 }
     // Numbers have a space on both sides. They go when the code would get less room than they and it need.
-    let digits = if page.numbers { "$last".len() } else { 0 }
+    let digits = if page.look.numbers { "$last".len() } else { 0 }
     if room < digits + 2 + MIN_ROOM * 2 { digits = 0 }
     let margin = if digits == 0 { 1 } else { digits + 2 }
     let top = page.rows.len()
@@ -266,11 +269,9 @@ priv fn lay_code(mut page: Page, block: Block, index: u64, mut group: u64, langu
         if at < line.len() { push_glyphs(mut gs, line[at..], page.theme.code_style(), "") }
         group += 1
         let from = page.rows.len()
-        let cuts: Vec<Cut> = if page.whole { [Cut { start: 0, end: gs.len(), glue: false }] } else { wrap(gs, room - margin - 1, false) }
-        if page.whole {
-            let cols: u64 = 0
-            for g in gs { cols += g.cols }
-            widest = batatui.max(widest, cols)
+        let cuts: Vec<Cut> = if page.look.whole { [Cut { start: 0, end: gs.len(), glue: false }] } else { wrap(gs, room - margin - 1, false) }
+        if page.look.whole {
+            widest = batatui.max(widest, cols_of(gs))
         }
         for cut in cuts {
             let mark = if cut.start > 0 { "↪" } else if digits == 0 { " " } else { "${n + 1} " }

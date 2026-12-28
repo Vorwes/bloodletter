@@ -242,7 +242,7 @@ priv fn show(mut app: App, path: str, move doc: Document) -> Document {
     if !app.settings.pictures { doc.pictures = [] }
     clear_search(mut app)
     end_filter(mut app)
-    app.page = layout_folded(doc, app.page.width, app.theme, closed_folds(doc), app.numbers, app.whole)
+    app.page = layout_folded(doc, app.page.width, app.theme, closed_folds(doc), code_look(app))
     app.path = path.clone()
     app.pictures_done = false
     app.name = clean(path)

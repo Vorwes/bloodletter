@@ -53,7 +53,7 @@ priv fn wear(mut app: App, t: NamedTheme) {
 priv fn set_colors(mut app: App, theme: Theme) {
     if app.theme == theme { return }
     app.theme = theme.clone()
-    app.page = layout_folded(app.doc, app.page.width, app.theme, app.page.folds, app.numbers, app.whole)
+    app.page = layout_folded(app.doc, app.page.width, app.theme, app.page.folds, code_look(app))
 }
 
 priv fn show_themes(mut app: App) {

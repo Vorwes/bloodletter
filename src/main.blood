@@ -1,7 +1,7 @@
 namespace bloodletter
 
 const VERSION: str = "0.4.0"
-const USAGE: str = "Usage: blt [OPTIONS] [FILE | FOLDER | ADDRESS | -]\n\nRead a Markdown file in the terminal. Press ? inside for the keys.\nWithout a file, starts in the file explorer, or reads what comes through a pipe.\nAn address is a page on the web, or a project such as github.com/owner/name.\nWhen the output is a pipe, prints the page as plain text.\n\n  -w, --width COLUMNS       The widest the page gets. 100 if not set, and 80 when printing\n  -p, --print               Print the page instead of opening it\n  --color                   Print with colors into a pipe too, such as to less -R\n\n  update                    Update blt to the latest version\n  --use-theme NAME          Switch to a color theme\n  --new-theme NAME [FROM]   Create a theme to change, as a copy of another one\n  --check-theme NAME        Find mistakes and hard to read colors in a theme\n  --list-themes             List the color themes\n  --completions SHELL       Print what bash, zsh or fish needs to complete the options\n  -h, --help                Show this help\n  -V, --version             Show the version\n"
+const USAGE: str = "Usage: blt [OPTIONS] [FILE | FOLDER | ADDRESS | -]\n\nRead a Markdown file in the terminal. Press ? inside for the keys.\nWithout a file, starts in the file explorer, or reads what comes through a pipe.\nAn address is a page on the web, or a project such as github.com/owner/name.\nWhen the output is a pipe, prints the page as plain text.\n\n  -w, --width COLUMNS       The widest the page gets. 100 if not set, and 80 when printing\n  -p, --print               Print the page instead of opening it\n  --color                   Print with colors into a pipe too, such as to less -R\n  --diff [WHAT]             Show changes from Git, such as --staged or main..next\n\n  update                    Update blt to the latest version\n  --use-theme NAME          Switch to a color theme\n  --new-theme NAME [FROM]   Create a theme to change, as a copy of another one\n  --check-theme NAME        Find mistakes and hard to read colors in a theme\n  --list-themes             List the color themes\n  --completions SHELL       Print what bash, zsh or fish needs to complete the options\n  -h, --help                Show this help\n  -V, --version             Show the version\n"
 const PIPE_WIDTH: u64 = 80
 /// What the status bar calls text from a pipe.
 const PIPE_NAME: str = "(pipe)"
@@ -49,12 +49,14 @@ priv fn run(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Tty, std.sys.Stdio
         std.sys.Stdio.write_out_or_broken_pipe(script)?
         return 0
     }
-    let .Some(options) = read_options(args) else { return wrong_usage() }
+    // Everything after `--diff` is for Git.
+    let for_git = !args.is_empty() && args[0] == "--diff"
+    let .Some(options) = read_options(if for_git { [] } else { args }) else { return wrong_usage() }
     let given = own_path(options.path ?? ".")
     let printing = options.print || !std.sys.Stdio.is_tty(1)
-    let piped = !std.sys.Stdio.is_tty(0)
+    let piped = !for_git && !std.sys.Stdio.is_tty(0)
     let from_pipe = piped && (options.path is .None || given == "-")
-    if (printing && options.path is .None || given == "-") && !piped { return wrong_usage() }
+    if (printing && options.path is .None || given == "-") && !piped && !for_git { return wrong_usage() }
     let address: Option<str> = if from_pipe { .None } else { find_address(options.path ?? "") }
     let app = App.new("", parse(""))
     app.home = own_path(std.sys.home_dir() ?? "")
@@ -65,7 +67,21 @@ priv fn run(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Tty, std.sys.Stdio
     start_theme(mut app)
     // Links in piped text start from the current folder, as if a file with this name were there.
     let path = if address is .Some(_) { "" } else { full_path(if from_pipe { PIPE_NAME } else { given })? }
-    if address is .Some(url) {
+    if for_git {
+        for i in 1..args.len() { app.diff_args.push(args[i].clone()) }
+        match git_changes(app.diff_args) {
+            .Err(problem) => { std.sys.Stdio.eprintln("blt: $problem"); return 1 }
+            .Ok(changes) => {
+                let (root, text) = changes
+                if text.trim().is_empty() { std.sys.Stdio.eprintln("blt: there are no changes"); return 0 }
+                let folder = if root.is_empty() { full_path(".")? } else { root }
+                let doc = read_document("$folder/$DIFF_NAME", std.bytes.of_str(text))
+                if printing { return print_page(doc, options, app.theme)? }
+                app.explorer.root = folder.clone()
+                app.open("$folder/$DIFF_NAME", move doc, "")
+            }
+        }
+    } else if address is .Some(url) {
         if !printing { std.sys.Stdio.eprintln("Getting ${clean(url)}") }
         match fetch(url) {
             .Failed(problem) => { std.sys.Stdio.eprintln("blt: ${clean(url)}: $problem"); return 1 }

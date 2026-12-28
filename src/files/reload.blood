@@ -34,7 +34,7 @@ pub fn stamp_of(path: str) -> Option<Stamp> needs { std.sys.Fs } {
 /// Returns whether there is something new to draw.
 priv fn reload_if_changed(mut app: App, mut watch: Watch) -> bool needs { std.sys.Fs } {
     // Text from a pipe or the web has no file.
-    if last_part(app.path) == PIPE_NAME || is_remote(app.path) { return false }
+    if has_no_file(app.path) || is_remote(app.path) { return false }
     let now = stamp_of(app.path)
     if !watch.ready(app.stamp, now) { return false }
     let bytes = std.sys.Fs.read(app.path) catch {
@@ -92,7 +92,7 @@ pub fn App.reload(mut app: App, move doc: Document) -> bool {
         return false
     }
     keep_folds(app.doc, mut doc, change)
-    let page = layout_folded(doc, app.page.width, app.theme, if app.query.is_empty() { closed_folds(doc) } else { [] }, app.numbers, app.whole)
+    let page = layout_folded(doc, app.page.width, app.theme, if app.query.is_empty() { closed_folds(doc) } else { [] }, code_look(app))
     let top = moved_row(app.page, page, change, app.top)
     app.origin = moved_row(app.page, page, change, app.origin)
     move_places(mut app.history, change)

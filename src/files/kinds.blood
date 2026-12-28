@@ -17,25 +17,19 @@ const TEXT_NAMES: [str; 12] = ["license", "licence", "copying", "notice", "autho
 pub fn read_document(path: str, bytes: [u8]) -> Document {
     let language = code_language(if is_remote(path) { without_query(path) } else { path.clone() })
     let source = clean(bytes)
-    if language.is_empty() {
-        // What `git diff` prints comes through a pipe, without a name.
-        if last_part(path) != PIPE_NAME || !is_diff(source) { return parse(source) }
-        language = "diff"
+    // What `git diff` prints comes through a pipe, without a name.
+    if language == "diff" || language == "patch" || (language.is_empty() && has_no_file(path)) {
+        if is_diff(source) || (!language.is_empty() && source.contains("\n@@ ")) {
+            let doc = read_diff(source)
+            if !doc.headings.is_empty() { return doc }
+        }
     }
+    if language.is_empty() { return parse(source) }
     let doc = Document {}
     if source.trim().is_empty() { return doc }
     doc.blocks.push(Block { kind: .Code { language, source }, pieces: [], first: "", rest: "", gap: false, gap_prefix: "" })
     doc.lines.push(1)
     doc
-}
-
-/// Whether text is a list of changes, as from `git diff`, `git show` or `diff -u`.
-priv fn is_diff(source: str) -> bool {
-    // Git writes `--cc` or `--combined` for merges.
-    for start in ["diff --git ", "diff --cc ", "diff --combined "] {
-        if source.starts_with(start) || (source.starts_with("commit ") && source.contains("\n$start")) { return true }
-    }
-    source.starts_with("--- ") && source.contains("\n+++ ") && source.contains("\n@@ ")
 }
 
 /// The language of a file with code, or nothing for one that is read as Markdown.

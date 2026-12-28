@@ -3,6 +3,8 @@ namespace bloodletter
 /// The widest a page gets, if the reader doesn't say something else.
 const MAX_WIDTH: u64 = 100
 const WHEEL_ROWS: u64 = 3
+/// The widest a diff gets with two versions next to each other.
+const SPLIT_WIDTH: u64 = 240
 /// How far one key moves wide code.
 const SHIFT_COLS: u64 = 8
 
@@ -65,6 +67,11 @@ pub struct App {
     /// Whether they stay whole instead of wrapping, and how many columns of them are out of sight on the left.
     pub whole: bool = false
     pub shift: u64 = 0
+    /// Whether the two versions in a diff are next to each other.
+    pub split: bool = false
+    /// What the reader typed after `--diff`, and whether to ask Git again.
+    pub diff_args: Vec<str> = []
+    pub ask_git: bool = false
     /// Set when `load_pictures` has nothing left to read.
     pub pictures_done: bool = false
     /// The width of the whole window.
@@ -115,7 +122,7 @@ pub struct App {
 }
 
 pub fn App.new(path: str, move doc: Document) -> App {
-    let page = layout_folded(doc, 80, Theme {}, closed_folds(doc), false, false)
+    let page = layout_folded(doc, 80, Theme {}, closed_folds(doc), CodeLook {})
     App { path: path.clone(), name: clean(path), doc, page }
 }
 
@@ -157,10 +164,14 @@ priv fn fit(mut app: App, area: batatui.Rect) {
     if app.mode == .Contents && contents_width(app) == 0 { app.mode = .Reading }
 }
 
+priv fn code_look(app: App) -> CodeLook { CodeLook { numbers: app.numbers, whole: app.whole, split: app.split } }
+
 /// Lays the page out again if the window or the sidebar left it another width.
 priv fn wrap_page(mut app: App) {
-    let width = batatui.max(1, batatui.min(app.max_width, batatui.sub(app.width, side_width(app) + 4)))
-    if width != app.page.width || app.numbers != app.page.numbers || app.whole != app.page.whole || folds_now(app) != app.page.folds { lay_again(mut app, width) }
+    // Two versions next to each other need more room than text.
+    let widest = if app.split && app.doc.diff && !app.fixed_width { batatui.max(app.max_width, SPLIT_WIDTH) } else { app.max_width }
+    let width = batatui.max(1, batatui.min(widest, batatui.sub(app.width, side_width(app) + 4)))
+    if width != app.page.width || code_look(app) != app.page.look || folds_now(app) != app.page.folds { lay_again(mut app, width) }
 }
 
 /// Lays the page out again and keeps the same text at the top.
@@ -168,7 +179,7 @@ priv fn lay_again(mut app: App, width: u64) {
     let (top_block, top_offset) = place(app.page, app.top)
     let (origin_block, origin_offset) = place(app.page, app.origin)
     let (below, origin_below) = (below_at(app.page, app.top), below_at(app.page, app.origin))
-    app.page = layout_folded(app.doc, width, app.theme, folds_now(app), app.numbers, app.whole)
+    app.page = layout_folded(app.doc, width, app.theme, folds_now(app), code_look(app))
     app.matches = search(app.page, app.query)
     app.current = batatui.min(app.current, batatui.sub(app.matches.hits.len(), 1))
     app.top = same_line(app.page, row_at(app.page, top_block, top_offset), below)
@@ -440,6 +451,11 @@ priv fn reading_key(mut app: App, key: str) -> batatui.Action {
             app.shift = 0
             app.notice = if app.whole { "Lines of code stay whole. ← and → move them" } else { "Lines of code wrap" }
         }
+        "v" => {
+            if !app.doc.diff { app.notice = "This is for changes, such as from blt --diff"; return .Redraw }
+            app.split = !app.split
+            app.notice = if !app.split { "One version below the other" } else if app.width < 70 { "This window is too narrow for two versions" } else { "Before on the left, after on the right" }
+        }
         "\x1b[C" => scroll_code(mut app, true)
         "\x1b[D" if app.whole && app.shift > 0 && most_shift(app) > 0 => scroll_code(mut app, false)
         "," => { app.wants_settings = true }
@@ -492,7 +508,13 @@ priv fn copy_code(mut app: App) {
     app.copy = .Some(move code)
 }
 
-priv fn code_in(block: Block) -> str { if block.kind is .Code { source, .. } { source.clone() } else { "" } }
+priv fn code_in(block: Block) -> str {
+    match block.kind {
+        .Code { source, .. } => source.clone()
+        .Hunk { lines, .. } => patch_text(lines)
+        _ => ""
+    }
+}
 
 /// Copies the address of the chosen link.
 priv fn copy_link(mut app: App) {
@@ -504,6 +526,12 @@ priv fn copy_link(mut app: App) {
 }
 
 priv fn edit_page(mut app: App) {
+    if last_part(app.path) == DIFF_NAME {
+        let .Some(place) = changed_place(app) else { app.notice = "No changes here to edit"; return }
+        app.edit = .Some(Edit { path: place.0.clone(), line: place.1 })
+        app.ask_git = true
+        return
+    }
     if last_part(app.path) == PIPE_NAME { app.notice = "This came through a pipe, so there is no file to edit"; return }
     if is_remote(app.path) { app.notice = "This is from the web, so there is no file to edit"; return }
     app.edit = .Some(Edit { path: app.path.clone(), line: line_here(app) })

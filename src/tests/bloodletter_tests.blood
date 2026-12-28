@@ -2562,9 +2562,9 @@ test "the settings file is made once, and used when it changes" {
 
 test "lines of code have numbers, but not in the search or in a narrow window" {
     let source = "```\n${std.text.repeat("ab\n", 11)}${std.text.repeat("c", 40)}\n```"
-    let page = layout_folded(parse(source), 30, Theme {}, [], true, false)
+    let page = layout_folded(parse(source), 30, Theme {}, [], CodeLook { numbers: true })
     assert page.rows[0].text == "ab" && page.to_text().starts_with("  1 ab\n") && page.to_text().contains(" 12 ccc") && page.to_text().contains("\n   ↪ccc")
-    assert layout_folded(parse(source), 16, Theme {}, [], true, false).to_text().starts_with(" ab\n")
+    assert layout_folded(parse(source), 16, Theme {}, [], CodeLook { numbers: true }).to_text().starts_with(" ab\n")
     for r in page.rows { assert batatui.width(r.text) + r.indent <= 30 }
 }
 
@@ -2968,14 +2968,11 @@ test "a made-up title of details has no list marker" {
 }
 
 test "a diff from a pipe is shown in color" {
-    let diff = "diff --git a/a.md b/a.md\n--- a/a.md\n+++ b/a.md\n@@ -1 +1 @@\n-# old\n+# new\n"
-    let doc = read_document("/w/(pipe)", std.bytes.of_str(diff))
-    assert doc.blocks.len() == 1 && doc.headings.is_empty()
-    let page = layout(doc, 60, Theme {})
-    assert page.to_ansi().contains("38;2;169;201;143") && page.to_text().contains("+# new")
-    assert is_diff("diff --cc a.md\n") && is_diff("commit 1\n\ndiff --combined a.md\n")
-    assert is_diff("commit 1\n\n    x\n\n${diff}") && is_diff("--- a\n+++ b\n@@ -1 +1 @@\n") && !is_diff("---\ntitle: x\n---\n") && !is_diff("commit to it\n")
-    assert !code_language("/w/a.diff").is_empty() && !code_language("/w/a.patch").is_empty()
+    let doc = read_document("/w/(pipe)", std.bytes.of_str(SAMPLE_DIFF))
+    let green = sign_style(Theme {}, .Added).bg
+    assert green is .Rgb(r, g, b) && layout(doc, 60, Theme {}).to_ansi().contains("48;2;$r;$g;${b}m")
+    assert is_diff("commit 0123456789\n\n    x\n\ndiff --combined a.md\n") && is_diff("diff --cc a.md\n") && is_diff("--- a\n+++ b\n@@ -1 +1 @@\n") && !is_diff("---\ntitle: x\n---\n") && !is_diff("commit to it\n")
+    assert read_document("/w/a.patch", std.bytes.of_str(SAMPLE_DIFF)).diff && !read_document("/w/a.md", std.bytes.of_str(SAMPLE_DIFF)).diff && !read_document("/w/a.diff", std.bytes.of_str("nothing\n")).diff
 }
 
 test "wide code can stay whole and move sideways" {
@@ -3050,4 +3047,70 @@ test "going back finds the same line after the wrapping changed" {
     assert line > 5 && below_at(app.page, app.top) == line
     let _ = screen(mut app, 40, 10)
     assert below_at(app.page, app.top) == line
+}
+
+const SAMPLE_DIFF: str = "diff --git a/src/a.rs b/src/a.rs\nindex 1..2 100644\n--- a/src/a.rs\n+++ b/src/a.rs\n@@ -9,4 +9,5 @@ fn main() {\n one\n--- two\n+++ 2\n+more\n three\n four\ndiff --git a/old name.md b/new.md\nsimilarity index 90%\nrename from old name.md\nrename to new.md\ndiff --git a/x.png b/x.png\nnew file mode 100644\nBinary files /dev/null and b/x.png differ\ndiff --git a/gone.txt b/gone.txt\ndeleted file mode 100644\n--- a/gone.txt\n+++ /dev/null\n@@ -1 +0,0 @@\n-bye\n\\ No newline at end of file\n"
+
+test "a diff has a section for each file" {
+    assert is_diff(SAMPLE_DIFF)
+    let doc = read_document("/w/(pipe)", std.bytes.of_str(SAMPLE_DIFF))
+    let names: Vec<str> = []
+    for h in doc.headings { names.push(h.name.clone()) }
+    assert names == ["src/a.rs", "new.md", "x.png", "gone.txt"]
+    let text = layout(doc, 60, Theme {}).to_text()
+    assert text.starts_with("4 files changed, +2 −2\n") && text.contains("src/a.rs  +2 −1\n") && text.contains("new.md  was old name.md\n") && text.contains("x.png  new file, not text\n") && text.contains("gone.txt  deleted  +0 −1\n")
+    // The removed line `-- two` isn't the start of a file.
+    assert text.contains("⋯ fn main() {\n") && text.contains("\n 9  9   one\n10    - -- two\n   10 + ++ 2\n   11 + more\n11 12   three\n12 13   four\n") && text.contains("1   - bye\n")
+    assert target(doc.blocks[1].pieces[0].link) == .File { path: "src/a.rs", section: "" } && doc.blocks[doc.headings[3].block].pieces[0].link.is_empty()
+}
+
+test "both versions of a change fit next to each other" {
+    let doc = read_document("/w/(pipe)", std.bytes.of_str(SAMPLE_DIFF))
+    let page = layout_folded(doc, 81, Theme {}, [], CodeLook { split: true })
+    let text = page.to_text()
+    let half = "10 - -- two${std.text.repeat(" ", 40 - 11)}│10 + ++ 2\n"
+    assert text.contains(half) && text.contains("${std.text.repeat(" ", 40)}│11 + more\n")
+    // Too narrow for that.
+    assert !layout_folded(doc, 40, Theme {}, [], CodeLook { split: true }).to_text().contains("│")
+    // A match is found in its column, and the numbers aren't text.
+    let found = search(page, "more")
+    assert found.spans.len() == 1 && found.spans[0].x == 46 && search(page, "11").hits.is_empty()
+    for split in [false, true] {
+        for whole in [false, true] {
+            for width in [12u64, 30, 60, 90] {
+                let p = layout_folded(doc, width, Theme {}, [], CodeLook { split, whole })
+                if !whole { for line in p.to_text().split("\n") { assert batatui.width(line) <= batatui.max(width, 12) } }
+            }
+        }
+    }
+}
+
+test "commits, merges and other diffs are read" {
+    let log = "commit 0123456789abcdef\nAuthor: A\n\n    Fix it\n\n${SAMPLE_DIFF}\ncommit abcdef0123456789\nAuthor: B\n\n    Empty\n"
+    let doc = read_diff(log)
+    assert doc.headings[0].name == "0123456 Fix it" && doc.headings[0].level == 1 && doc.headings[5].name == "abcdef0 Empty" && doc.headings.len() == 6
+    let merge = read_diff("diff --cc a.md\nindex 1,2..3\n--- a/a.md\n+++ b/a.md\n@@@ -1,2 -1,2 +1,3 @@@\n  same\n- old\n -mine\n++both\n+ theirs\n")
+    assert merge.headings.len() == 1 && layout(merge, 60, Theme {}).to_text().contains("+2 −2")
+    let plain = read_diff("diff -u old/a b/a\n--- old/a\t2026-01-01\n+++ new/a\t2026-01-02\n@@ -1 +1 @@\n-x\n+y\n")
+    assert plain.headings.len() == 1 && plain.headings[0].name == "new/a"
+    assert file_name("\"b/\\303\\244 \\\"x.md\"", true) == "ä \"x.md"
+    // Broken ones don't stop the reader.
+    for bad in ["diff --git", "diff --git a/x b/x\n@@", "--- a\n+++ b\n@@ -99999999999999999999 +1 @@\n漢\n+字", "diff --git a/x b/x\n--- a/x\n+++ b/x\n@@ -1,9 +1,9 @@\n a"] {
+        let _ = layout(read_diff(bad), 40, Theme {})
+    }
+}
+
+test "the changes from git can be edited where the reader is" {
+    let app = sample_app("x", 90, 20)
+    app.open("/repo/(changes)", read_document("/repo/(changes)", std.bytes.of_str(SAMPLE_DIFF)), "")
+    let _ = screen(mut app, 90, 20)
+    press(mut app, "v")
+    assert app.split && screen(mut app, 90, 20).plain().contains("│10 + ++ 2")
+    press(mut app, "v]E")
+    assert app.edit is .Some(e) && e.path == "/repo/src/a.rs" && e.line == 9 && app.ask_git
+    press(mut app, "y")
+    assert app.copy is .Some(c) && c == " one\n--- two\n+++ 2\n+more\n three\n four"
+    let page = sample_app("x", 90, 20)
+    press(mut page, "v")
+    assert !page.split
 }

@@ -1,0 +1,473 @@
+namespace bloodletter
+
+// Diffs, as `git diff`, `git show`, `git log -p` and `diff -u` write them. Each file is a section, so that the
+// contents, folding and searching work as on any page.
+
+/// What `run` calls the changes that it got from Git. As with a pipe, there is no file with this name.
+const DIFF_NAME: str = "(changes)"
+
+@derive(Copy, Eq)
+pub enum Sign { Same, Added, Removed, Note }
+
+/// One line of a change. `old` and `new` are its numbers in the two versions, or 0.
+@derive(Eq)
+pub struct DiffLine { pub sign: Sign, pub old: u64 = 0, pub new: u64 = 0, pub text: str }
+
+/// Whether text is a list of changes.
+priv fn is_diff(source: str) -> bool {
+    if starts_file(source) || (is_commit(source) && source.contains("\ndiff --")) { return true }
+    source.starts_with("--- ") && source.contains("\n+++ ") && source.contains("\n@@ ")
+}
+
+/// Git writes `--git`, or `--cc` or `--combined` for merges. Other programs repeat their options, such as `-u`.
+priv fn starts_file(line: str) -> bool { line.starts_with("diff -") }
+
+priv fn is_commit(line: str) -> bool {
+    if !line.starts_with("commit ") || line.len() < "commit ".len() + 7 { return false }
+    for i in "commit ".len().."commit ".len() + 7 {
+        let c = line.byte(i)
+        if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')) { return false }
+    }
+    true
+}
+
+priv struct Changed { added: u64 = 0, removed: u64 = 0, files: u64 = 0 }
+
+/// Reads a diff as a document. Text around the changes, such as the message of a commit, stays as it is.
+priv fn read_diff(source: str) -> Document {
+    let doc = Document { diff: true }
+    let lines: Vec<str> = []
+    for l in source.split("\n") { lines.push(l.clone()) }
+    let total = Changed {}
+    push_block(mut doc, .Paragraph, [], 1)
+    let text: Vec<str> = []
+    let i: u64 = 0
+    while i < lines.len() {
+        let names = lines[i].starts_with("--- ") && i + 1 < lines.len() && lines[i + 1].starts_with("+++ ")
+        if starts_file(lines[i]) || names {
+            push_loose(mut doc, mut text, i)
+            read_file_changes(mut doc, lines, mut i, mut total)
+            continue
+        }
+        if is_commit(lines[i]) { push_loose(mut doc, mut text, i) }
+        text.push(lines[i].clone())
+        i += 1
+    }
+    push_loose(mut doc, mut text, i)
+    let files = if total.files == 1 { "1 file" } else { "${total.files} files" }
+    doc.blocks[0].pieces = [Piece { text: "$files changed, +${total.added} −${total.removed}", note: true }]
+    finish_folds(mut doc)
+    doc
+}
+
+priv fn push_block(mut doc: Document, move kind: Kind, move pieces: Vec<Piece>, line: u64) {
+    let gap = !doc.blocks.is_empty()
+    doc.blocks.push(Block { kind, pieces, gap })
+    doc.lines.push(line)
+}
+
+priv fn push_section(mut doc: Document, level: u64, title: str, move pieces: Vec<Piece>, line: u64) {
+    doc.headings.push(Heading { title: title.clone(), name: title.clone(), level, block: doc.blocks.len() })
+    push_block(mut doc, .Heading { level }, move pieces, line)
+}
+
+/// Adds the lines before a change, which end at the line `until`. A commit starts a section.
+priv fn push_loose(mut doc: Document, mut text: Vec<str>, until: u64) {
+    let lines = std.mem.replace(mut text, [])
+    let line = until + 1 - lines.len()
+    let source = std.text.join(lines, "\n").trim_end().clone()
+    if source.trim().is_empty() { return }
+    if is_commit(source) {
+        let id = source["commit ".len().."commit ".len() + 7].clone()
+        let title = id.clone()
+        for l in lines { if l.starts_with("    ") && !l.trim().is_empty() { title.push(" ${l.trim()}"); break } }
+        push_section(mut doc, 1, title, [Piece { text: title.clone() }], line)
+    }
+    push_block(mut doc, .Code { language: "", source }, [], line)
+}
+
+/// Reads the changes of one file. `i` is the line they start at, and then the one after them.
+priv fn read_file_changes(mut doc: Document, lines: Vec<str>, mut i: u64, mut total: Changed) {
+    let start = i
+    let old = ""
+    let new = ""
+    let note = ""
+    if starts_file(lines[i]) {
+        new = name_in_header(lines[i])
+        i += 1
+        while i < lines.len() {
+            let line = lines[i].clone()
+            if line.starts_with("new file") { note = "new file" }
+            else if line.starts_with("deleted file") { note = "deleted" }
+            else if line.starts_with("rename from ") || line.starts_with("copy from ") { old = file_name(line[line.find("from ") ?? 0..][5..].clone(), false) }
+            else if line.starts_with("rename to ") { new = file_name(line["rename to ".len()..].clone(), false); note = "was $old" }
+            else if line.starts_with("copy to ") { new = file_name(line["copy to ".len()..].clone(), false); note = "copy of $old" }
+            else if line.starts_with("new mode") && note.is_empty() { note = "other permissions" }
+            else if line.starts_with("Binary files ") { note = with_note(note, "not text") }
+            else if line.starts_with("GIT binary patch") {
+                note = with_note(note, "not text")
+                while i + 1 < lines.len() && !starts_file(lines[i + 1]) && !is_commit(lines[i + 1]) { i += 1 }
+            }
+            else if !is_detail(line) { break }
+            i += 1
+        }
+    }
+    if i + 1 < lines.len() && lines[i].starts_with("--- ") && lines[i + 1].starts_with("+++ ") {
+        let before = file_name(lines[i][4..].clone(), true)
+        let after = file_name(lines[i + 1][4..].clone(), true)
+        if after != "/dev/null" { new = after.clone() } else { new = before.clone(); note = "deleted" }
+        if before == "/dev/null" { note = "new file" }
+        i += 2
+    }
+    if new.is_empty() { new = "?" }
+    let block = doc.blocks.len()
+    push_section(mut doc, 2, new, [], start + 1)
+    let counts = Changed {}
+    let language = code_language(new)
+    while i < lines.len() && lines[i].starts_with("@@") { read_hunk(mut doc, language, lines, mut i, mut counts) }
+    // Leads to the file as it is now, if there is one to read.
+    let link = if note != "deleted" && is_readable(new) { link_to(new) } else { "" }
+    let pieces: Vec<Piece> = [Piece { text: new.clone(), link: link.clone() }]
+    if !note.is_empty() { pieces.push(Piece { text: "  $note", note: true }) }
+    if counts.added + counts.removed > 0 { pieces.push(Piece { text: "  +${counts.added} −${counts.removed}", note: true }) }
+    doc.blocks[block].pieces = pieces
+    total.files += 1
+    total.added += counts.added
+    total.removed += counts.removed
+}
+
+priv fn with_note(note: str, more: str) -> str { if note.is_empty() { more.clone() } else { "$note, $more" } }
+
+/// Lines about a file that say nothing the reader needs.
+priv fn is_detail(line: str) -> bool {
+    for start in ["index ", "old mode", "new mode", "mode ", "similarity ", "dissimilarity "] { if line.starts_with(start) { return true } }
+    false
+}
+
+/// A link in the page to a file, which can have any name.
+priv fn link_to(path: str) -> str {
+    let parts: Vec<str> = []
+    for p in path.split("/") { parts.push(encoded(p)) }
+    std.text.join(parts, "/")
+}
+
+/// The file in a line such as `diff --git a/x.md b/x.md`. Only needed if nothing below it has the name.
+priv fn name_in_header(line: str) -> str {
+    for start in ["diff --cc ", "diff --combined "] { if line.starts_with(start) { return file_name(line[start.len()..].clone(), false) } }
+    if !line.starts_with("diff --git ") { return "" }
+    let both = line["diff --git ".len()..].clone()
+    // The name is there twice, with a space between.
+    if both.len() % 2 == 0 { return "" }
+    file_name(both[std.text.floor_char_boundary(both, both.len() / 2 + 1)..].clone(), true)
+}
+
+/// A name as Git writes it: maybe in quotes, with `a/` or `b/` in front, and with a tab and a date after it.
+priv fn file_name(written: str, prefixed: bool) -> str {
+    let name = written[0..written.find("\t") ?? written.len()].trim_end().clone()
+    if name.starts_with("\"") && name.ends_with("\"") && name.len() > 1 { name = without_quotes(name[1..name.len() - 1].clone()) }
+    if prefixed && name.len() > 2 && name.byte(1) == '/' { for c in ["a", "b", "c", "i", "o", "w"] { if name.starts_with(c) { return name[2..].clone() } } }
+    name
+}
+
+/// Turns `\\303\\244` and the like back into letters.
+priv fn without_quotes(name: str) -> str {
+    let out: Vec<u8> = []
+    let i: u64 = 0
+    while i < name.len() {
+        let c = name.byte(i)
+        if c != '\\' || i + 1 >= name.len() { out.push(c); i += 1; continue }
+        let next = name.byte(i + 1)
+        if next >= '0' && next <= '3' && i + 3 < name.len() {
+            let value: u64 = 0
+            for k in 1..4u64 { value = value * 8 + (name.byte(i + k).to_u64() & 7) }
+            out.push((value & 255).to_u8())
+            i += 4
+        } else {
+            out.push(if next == 't' || next == 'n' { ' ' } else { next })
+            i += 2
+        }
+    }
+    clean(out)
+}
+
+/// Reads one stretch of changes. It says how many lines it has, so a removed line that looks like the start of
+/// another file can't end it.
+priv fn read_hunk(mut doc: Document, language: str, lines: Vec<str>, mut i: u64, mut counts: Changed) {
+    let start = i
+    let head = lines[i].clone()
+    let ats: u64 = 0
+    while ats < head.len() && head.byte(ats) == '@' { ats += 1 }
+    // A merge has a sign for each version that went into it.
+    let signs = batatui.max(1, ats - 1)
+    let (old, old_left) = range_in(head, "-")
+    let (new, new_left) = range_in(head, "+")
+    let close = head.find_from("@@", ats) ?? head.len()
+    let place = head[batatui.min(close + ats, head.len())..].trim().clone()
+    let out: Vec<DiffLine> = [DiffLine { sign: .Note, text: if place.is_empty() { "⋯" } else { "⋯ $place" } }]
+    i += 1
+    while i < lines.len() {
+        let line = lines[i].clone()
+        if line.starts_with("\\") { out.push(DiffLine { sign: .Note, text: line[1..].trim().clone() }); i += 1; continue }
+        if signs == 1 && old_left == 0 && new_left == 0 { break }
+        let cut = batatui.min(signs, line.len())
+        // Letters in the first columns are no signs, so this isn't a change any more.
+        if !line.is_char_boundary(cut) { break }
+        let mark = line[0..cut].clone()
+        if !mark.replace("+", "").replace("-", "").trim().is_empty() || (signs > 1 && new_left == 0 && !mark.contains("-")) { break }
+        let text = line[cut..].clone()
+        let sign: Sign = if mark.contains("-") { .Removed } else if mark.contains("+") { .Added } else { .Same }
+        out.push(DiffLine { sign, old: if sign == .Added || signs > 1 { 0 } else { old }, new: if sign == .Removed { 0 } else { new }, text })
+        if sign != .Added { old += 1; old_left = batatui.sub(old_left, 1) }
+        if sign != .Removed { new += 1; new_left = batatui.sub(new_left, 1) }
+        if sign == .Added { counts.added += 1 }
+        if sign == .Removed { counts.removed += 1 }
+        i += 1
+    }
+    push_block(mut doc, .Hunk { language: language.clone(), lines: out }, [], start + 1)
+}
+
+/// The first line and the number of lines after a sign in `@@ -3,7 +3,8 @@`. One line has no number.
+priv fn range_in(head: str, sign: str) -> (u64, u64) {
+    let at = head.find(" $sign") ?? head.len()
+    if at == head.len() { return (1, 0) }
+    let end = head.find_from(" ", at + 2) ?? head.len()
+    let numbers = head[at + 2..end].clone()
+    let comma = numbers.find(",") ?? numbers.len()
+    let first = std.num.parse_u64(numbers[0..comma]) catch { std.Malformed { .. } | std.Overflow { .. } => 1 }
+    if comma == numbers.len() { return (first, 1) }
+    (first, std.num.parse_u64(numbers[comma + 1..]) catch { std.Malformed { .. } | std.Overflow { .. } => 0 })
+}
+
+/// The changes in a block as a patch has them, to copy.
+priv fn patch_text(lines: Vec<DiffLine>) -> str {
+    let out = ""
+    for l in lines {
+        if l.sign == .Note { continue }
+        out.push(match l.sign { .Added => "+", .Removed => "-", _ => " " })
+        out.push("${l.text}\n")
+    }
+    out
+}
+
+/// A color between two others. `part` is how much of the second there is, in percent.
+priv fn mixed(a: batatui.Color, b: batatui.Color, part: u32) -> batatui.Color {
+    if a is .Rgb(r, g, bl) && b is .Rgb(r2, g2, b2) {
+        return .Rgb(blend(r, r2, part), blend(g, g2, part), blend(bl, b2, part))
+    }
+    a
+}
+
+priv fn blend(a: u8, b: u8, part: u32) -> u8 { ((a.to_u32() * (100 - part) + b.to_u32() * part) / 100).to_u8() }
+
+const TINT: u32 = 20
+/// Two versions next to each other need this much room for the code of each.
+const MIN_HALF: u64 = 24
+
+priv fn sign_style(theme: Theme, sign: Sign) -> batatui.Style {
+    match sign {
+        .Added => batatui.Style { fg: theme.added, bg: mixed(theme.code_background, theme.added, TINT) }
+        .Removed => batatui.Style { fg: theme.removed, bg: mixed(theme.code_background, theme.removed, TINT) }
+        _ => batatui.Style { fg: theme.muted, bg: theme.code_background }
+    }
+}
+
+priv fn sign_mark(sign: Sign) -> str { match sign { .Added => "+", .Removed => "-", _ => " " } }
+
+/// A number at the right end of `digits` columns, or only spaces for 0.
+priv fn number_text(n: u64, digits: u64) -> str {
+    let text = if n == 0 { "" } else { "$n" }
+    "${std.text.repeat(" ", batatui.sub(digits, text.len()))}$text"
+}
+
+/// The lines as glyphs with the colors of the language, on the background of their sign.
+priv fn color_lines(theme: Theme, language: str, lines: Vec<DiffLine>) -> Vec<Vec<Glyph>> {
+    // Both versions go on where they were, so that a comment in one of them doesn't color the other.
+    let old_lexer = syntax.start(colors_for(language))
+    let new_lexer = syntax.start(colors_for(language))
+    let tones: Vec<syntax.Span> = []
+    let out: Vec<Vec<Glyph>> = []
+    for l in lines {
+        let gs: Vec<Glyph> = []
+        let bg = sign_style(theme, l.sign).bg
+        let text = expand_tabs(l.text)
+        if l.sign == .Note { push_glyphs(mut gs, text, sign_style(theme, .Note), ""); out.push(gs); continue }
+        if l.sign == .Same { syntax.lex_line(mut old_lexer, text, mut tones) }
+        if l.sign == .Removed { syntax.lex_line(mut old_lexer, text, mut tones) } else { syntax.lex_line(mut new_lexer, text, mut tones) }
+        let plain = batatui.Style { fg: theme.code_text, bg }
+        let at: u64 = 0
+        for t in tones {
+            if t.start > at { push_glyphs(mut gs, text[at..t.start], plain, "") }
+            let style = theme.tone_style(t.tone)
+            style.bg = bg
+            push_glyphs(mut gs, text[t.start..t.end], style, "")
+            at = t.end
+        }
+        if at < text.len() { push_glyphs(mut gs, text[at..], plain, "") }
+        out.push(gs)
+    }
+    out
+}
+
+priv fn lay_hunk(mut page: Page, block: Block, index: u64, mut group: u64, language: str, lines: Vec<DiffLine>, room: u64) {
+    let most: u64 = 0
+    for l in lines { most = batatui.max(most, batatui.max(l.old, l.new)) }
+    let digits = "$most".len()
+    let colored = color_lines(page.theme, language, lines)
+    if page.look.split && (room - 1) / 2 >= digits + 3 + MIN_HALF { return lay_halves(mut page, block, index, mut group, lines, colored, digits, room) }
+    // Narrow windows have no room for two numbers.
+    let margin = if room >= digits * 2 + 4 + MIN_ROOM * 2 { digits * 2 + 4 } else { 2 }
+    let top = page.rows.len()
+    let widest: u64 = 0
+    for gs in colored { widest = batatui.max(widest, cols_of(gs)) }
+    for n in 0..lines.len() {
+        let l = lines[n].clone()
+        group += 1
+        let from = page.rows.len()
+        let cuts: Vec<Cut> = if page.look.whole { [Cut { start: 0, end: colored[n].len(), glue: false }] } else { wrap(colored[n], room - margin - 1, false) }
+        for cut in cuts {
+            let mark = if cut.start > 0 { "↪ " } else { "${sign_mark(l.sign)} " }
+            let numbers = if margin == 2 { "" } else if cut.start > 0 { std.text.repeat(" ", margin - 2) } else { "${number_text(l.old, digits)} ${number_text(l.new, digits)} " }
+            push_row(mut page, block, index, group, colored[n], cut, "$numbers$mark")
+            paint_row(mut page, sign_style(page.theme, l.sign), if page.look.whole { widest } else { 0 })
+        }
+        set_below(mut page, from, n)
+    }
+    if page.look.whole { for i in top..page.rows.len() { page.rows[i].wide = widest } }
+}
+
+priv fn cols_of(gs: Vec<Glyph>) -> u64 {
+    let cols: u64 = 0
+    for g in gs { cols += g.cols }
+    cols
+}
+
+/// Gives the margin of the last row the color of its sign, and the rest of the row its background.
+priv fn paint_row(mut page: Page, style: batatui.Style, widest: u64) {
+    let i = page.rows.len() - 1
+    page.rows[i].line.spans[1].style = style
+    let used = page.rows[i].indent + batatui.width(page.rows[i].text)
+    let end = batatui.max(page.width, page.rows[i].indent + widest)
+    if end > used { page.rows[i].line.spans.push(batatui.span(std.text.repeat(" ", end - used), style)) }
+}
+
+/// Which lines go next to each other: the same one twice, or a removed one and what was added for it.
+priv fn pairs_of(lines: Vec<DiffLine>) -> Vec<(Option<u64>, Option<u64>)> {
+    let out: Vec<(Option<u64>, Option<u64>)> = []
+    let i: u64 = 0
+    while i < lines.len() {
+        if lines[i].sign == .Same || lines[i].sign == .Note { out.push((.Some(i), .Some(i))); i += 1; continue }
+        let removed: Vec<u64> = []
+        let added: Vec<u64> = []
+        // A note about the last line can be between them.
+        while i < lines.len() && (lines[i].sign == .Removed || lines[i].sign == .Added) {
+            if lines[i].sign == .Removed { if !added.is_empty() { break }; removed.push(i) } else { added.push(i) }
+            i += 1
+        }
+        for k in 0..batatui.max(removed.len(), added.len()) {
+            let left: Option<u64> = if k < removed.len() { .Some(removed[k]) } else { .None }
+            let right: Option<u64> = if k < added.len() { .Some(added[k]) } else { .None }
+            out.push((left, right))
+        }
+    }
+    out
+}
+
+/// Shows the version before on the left and the one after on the right.
+priv fn lay_halves(mut page: Page, block: Block, index: u64, mut group: u64, lines: Vec<DiffLine>, colored: Vec<Vec<Glyph>>, digits: u64, room: u64) {
+    let half = (room - 1) / 2
+    let code = half - digits - 3
+    for pair in pairs_of(lines) {
+        let (left, right) = pair
+        let first = left ?? right ?? 0
+        let note = lines[first].sign == .Note
+        let from = page.rows.len()
+        let left_cuts = cuts_for(colored, left, code)
+        let right_cuts = cuts_for(colored, right, code)
+        for y in 0..batatui.max(left_cuts.len(), right_cuts.len()) {
+            let gs: Vec<Glyph> = []
+            // Only the code can be searched, but it has to stay in its columns.
+            let text = ""
+            push_half(mut gs, mut text, page.theme, lines, colored, left, left_cuts, y, digits, code, false)
+            push_glyphs(mut gs, "│", batatui.Style { fg: page.theme.line, bg: page.theme.code_background }, "")
+            text.push(" ")
+            if note { push_glyphs(mut gs, std.text.repeat(" ", half), sign_style(page.theme, .Note), "") }
+            else { push_half(mut gs, mut text, page.theme, lines, colored, right, right_cuts, y, digits, code, true) }
+            group += 1
+            let edge = batatui.width(prefix_for(page, block, index))
+            push_row(mut page, block, index, group, gs, Cut { start: 0, end: gs.len(), glue: false }, "")
+            let i = page.rows.len() - 1
+            page.rows[i].text = text.trim_end().clone()
+            page.rows[i].panel = .Some(edge)
+        }
+        set_below(mut page, from, first)
+    }
+}
+
+priv fn cuts_for(colored: Vec<Vec<Glyph>>, line: Option<u64>, room: u64) -> Vec<Cut> { if line is .Some(n) { wrap(colored[n], room, false) } else { [] } }
+
+/// One row of one version: its number, its sign and the code. Empty if the other version needs more rows.
+priv fn push_half(mut gs: Vec<Glyph>, mut text: str, theme: Theme, lines: Vec<DiffLine>, colored: Vec<Vec<Glyph>>, line: Option<u64>, cuts: Vec<Cut>, y: u64, digits: u64, code: u64, after: bool) {
+    let .Some(n) = line else {
+        push_glyphs(mut gs, std.text.repeat(" ", digits + 3 + code), theme.code_style(), "")
+        text.push(std.text.repeat(" ", digits + 3 + code))
+        return
+    }
+    let style = sign_style(theme, lines[n].sign)
+    let number = if y > 0 { 0 } else if after { lines[n].new } else { lines[n].old }
+    push_glyphs(mut gs, "${number_text(number, digits)} ${if y == 0 { sign_mark(lines[n].sign) } else { " " }} ", style, "")
+    text.push(std.text.repeat(" ", digits + 3))
+    let cols: u64 = 0
+    if y < cuts.len() {
+        for k in cuts[y].start..cuts[y].end {
+            gs.push(colored[n][k].clone())
+            text.push(colored[n][k].text)
+            cols += colored[n][k].cols
+        }
+    }
+    let rest = std.text.repeat(" ", batatui.sub(code, cols))
+    push_glyphs(mut gs, rest, style, "")
+    text.push(rest)
+}
+
+/// Whether there is no file behind a page, because it came through a pipe or from Git.
+priv fn has_no_file(path: str) -> bool { last_part(path) == PIPE_NAME || last_part(path) == DIFF_NAME }
+
+/// The file and line that the reader is at in the changes from Git, to edit it.
+priv fn changed_place(app: App) -> Option<(str, u64)> {
+    if last_part(app.path) != DIFF_NAME || app.top >= app.page.rows.len() { return .None }
+    let row = app.top
+    // The empty row above a block belongs to what comes after it.
+    if app.jumped is .Some(h) { row = heading_row(app, h) }
+    let block = app.page.rows[row].block
+    let name = ""
+    for h in app.doc.headings { if h.block <= block && h.level == 2 { name = h.name.clone() } }
+    if name.is_empty() { return .None }
+    let line: u64 = 1
+    let at = if app.doc.blocks[block].kind is .Hunk { .. } { block } else { batatui.min(block + 1, app.doc.blocks.len() - 1) }
+    if app.doc.blocks[at].kind is .Hunk { lines, .. } {
+        let from = if at == block { app.page.rows[row].below } else { 0 }
+        for k in from..lines.len() { if lines[k].new > 0 { line = lines[k].new; break } }
+    }
+    .Some((resolve(app.path, name), line))
+}
+
+/// Asks Git for changes. `more` is what the reader typed after `--diff`. Returns the folder of the project too.
+priv fn git_changes(more: Vec<str>) -> Result<(str, str), str> needs { std.sys.Process } {
+    let root = run_git(["rev-parse", "--show-toplevel"])
+    let args: Vec<str> = ["-c", "core.quotePath=false", "diff", "--no-color", "--no-ext-diff", "--no-textconv", "--src-prefix=a/", "--dst-prefix=b/"]
+    for a in more { args.push(a.clone()) }
+    match run_git(args) {
+        .Ok(text) => .Ok((own_path((if root is .Ok(folder) { folder.trim().clone() } else { "" })), text))
+        .Err(problem) => .Err(problem)
+    }
+}
+
+priv fn run_git(args: Vec<str>) -> Result<str, str> needs { std.sys.Process } {
+    let command = std.sys.command("git")
+    for a in args { std.sys.arg(mut command, a.clone()) }
+    let output = std.sys.Process.run(command) catch {
+        std.sys.IoError { .. } => { return .Err("Can't start git") }
+        std.sys.Nonzero { output } => { return .Err(clean(output.stderr).trim().clone()) }
+    }
+    .Ok(output.stdout)
+}

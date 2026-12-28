@@ -27,6 +27,7 @@ A Markdown reader for the terminal.
 - Sections and `<details>` that fold
 - A file tree, a table of contents, and search through one file or all of them
 - Tasks to check off with Enter or a click
+- Changes from Git, one version below the other or side by side
 - Links between Markdown files and to footnotes open inside blt, and `backspace` goes back
 - The page updates when the file changes, and `E` opens it in your editor
 - Opens a file where you left it, and keeps bookmarks
@@ -95,7 +96,10 @@ blt              # pick a file from this folder
 blt notes/       # pick a file from another folder
 
 git show v1.0:README.md | blt    # read what another program prints
-git diff | blt                   # see changes in color
+
+blt --diff                       # see what you changed in a project
+blt --diff --staged              # or anything else that git diff can show
+git show | blt                   # the same for a commit
 
 blt github.com/anomalyco/blood   # read the README of a project
 blt https://example.com/page.md  # read a page from the web
@@ -139,6 +143,7 @@ Press `?` for the keys and `q` to quit. When the output is a pipe, blt prints th
 | `#` | Number the lines of code, or stop |
 | `w` | Keep long lines of code whole, or wrap them |
 | `←` `→` | Move code that doesn't wrap |
+| `v` | Show the two versions of a change side by side, or below each other |
 | `T` | Choose a color theme |
 | `,` | Change the settings in your editor |
 | `?` | Help |
@@ -228,6 +233,14 @@ folder as your bookmarks:
 | `pictures` | `true` | Draws pictures. Without it, only their description shows |
 | `remember` | `true` | Opens files where you left them, and lists recent files |
 | `light_theme` | none | The theme to use while your terminal has a light background, such as `"bone"` |
+
+## Changes from Git
+
+`blt --diff` shows what `git diff` does, and passes on everything after it: `blt --diff --staged`,
+`blt --diff main..next`, `blt --diff -- docs`. Each file is a section, so `t` lists the files, `]` goes to the next one
+and `z` closes it. `v` puts the two versions next to each other in a wide window, `l` and Enter open the file, and `E`
+edits it at that line. Patches and the output of `git show` and `git log -p` look the same: `git log -p | blt`,
+`blt fix.patch`.
 
 ## Links and changes
 
