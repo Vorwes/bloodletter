@@ -23,7 +23,8 @@ A Markdown reader for the terminal.
 - Headings, links, lists and tables written in HTML, as at the top of many READMEs
 - Formulas (`$x^2$`, `$$` and `math` blocks) drawn as text, with fractions, roots and matrices
 - Pictures, drawn with colored blocks in any terminal with full colors
-- Mermaid diagrams, drawn with lines and boxes: flowcharts, sequences, states, classes and pie charts
+- Mermaid diagrams, drawn with lines and boxes: flowcharts, sequences, states, classes, entities, requirements, plans
+  (Gantt), mind maps, timelines, journeys, commit graphs, boards, quadrants, flows (Sankey), pie, bar and line charts
 - Sections and `<details>` that fold
 - A file tree, a table of contents, and search through one file or all of them
 - Tasks to check off with Enter or a click
@@ -266,7 +267,8 @@ When the file changes, blt shows the new version, keeps your place and says `Upd
 
 - The table of contents needs a window at least 64 columns wide. In narrower ones,
   `t` and `tab` open the outline, and the files take the whole window.
-- Mermaid diagrams of other kinds, and ones that are wider than the page, show as their source.
+- Mermaid diagrams of other kinds, such as `C4Context`, `block-beta` and `architecture-beta`, and ones that are wider
+  than the page, show as their source. Lines in a chart are drawn as bars.
 - Pictures are drawn with colored blocks, so small details get lost. Ones from the web show as their description, and so do
   icons, badges and SVG files with text in them.
 - Links to folders, pictures and other files that aren't text don't open. When you read on another computer, as with SSH, there is no

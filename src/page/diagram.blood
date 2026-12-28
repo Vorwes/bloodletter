@@ -116,7 +116,7 @@ impl mermaid.TextMeasure for CellMeasure {
 
 /// Draws a Mermaid diagram, or returns nothing if it can't be read or is too wide.
 priv fn draw_diagram(source: str, room: u64) -> Option<Canvas> {
-    let diagram = mermaid.parse(source) catch { _ => { return .None } }
+    let diagram = mermaid.parse(source) catch { _ => { return draw_chart(source, room) } }
     if diagram is .Sequence(s) { return draw_sequence(s, room) }
     if diagram is .Pie(p) { return draw_pie(p, room) }
     let style = mermaid.Style {

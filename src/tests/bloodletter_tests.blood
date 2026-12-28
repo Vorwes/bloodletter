@@ -3150,3 +3150,71 @@ test "everything that git diff prints can be read" {
     let huge = read_diff("--- a\n+++ b\n@@ -18446744073709551615 +18446744073709551615 @@\n-a\n+b\n")
     assert layout(huge, 80, Theme {}).to_text().contains("1000000000")
 }
+
+const CHART_SAMPLES: [str; 11] = [
+    "erDiagram\n    CUSTOMER ||--o{ ORDER : places\n    CUSTOMER {\n        string name PK \"the name\"\n        string custNumber\n    }\n    ORDER ||--|{ LINE-ITEM : contains\n    ORDER {\n        int orderNumber\n    }\n"
+    "requirementDiagram\n    requirement test_req {\n        id: 1\n        text: the test text.\n        risk: high\n    }\n    element test_entity {\n        type: simulation\n    }\n    test_entity - satisfies -> test_req\n"
+    "gantt\n    title A Gantt Diagram\n    dateFormat YYYY-MM-DD\n    excludes weekends\n    section Section\n        A task          :a1, 2014-01-01, 30d\n        Another task    :after a1, 20d\n    section Another\n        Task in Another :done, crit, 2014-01-12, 12d\n        another task    :active, 24d\n        Ship it         :milestone, m1, after a1, 0d\n"
+    "mindmap\n  root((mindmap))\n    Origins\n      Long history\n      ::icon(fa fa-book)\n      Popularisation\n        British popular psychology author Tony Buzan\n    Research\n      On effectiveness<br/>and features\n    Tools\n      Pen and paper\n      Mermaid\n"
+    "timeline\n    title History of Social Media\n    section Early\n    2002 : LinkedIn\n    2004 : Facebook : Google\n    section Later\n    2005 : YouTube\n         : Another\n    2006 : Twitter\n"
+    "journey\n    title My working day\n    section Go to work\n      Make tea: 5: Me\n      Go upstairs: 3: Me\n      Do work: 1: Me, Cat\n    section Go home\n      Sit down: 5: Me\n"
+    "gitGraph\n    commit id: \"start\"\n    commit\n    branch develop\n    checkout develop\n    commit id: \"feature\" tag: \"v0.1\"\n    branch fix\n    commit type: HIGHLIGHT\n    checkout main\n    commit\n    merge develop tag: \"v1.0\"\n    commit type: REVERSE\n    merge fix\n"
+    "xychart-beta\n    title \"Sales Revenue\"\n    x-axis [jan, feb, mar, apr]\n    y-axis \"Revenue (in $$)\" 4000 --> 11000\n    bar [5000, 6000, 7500, 8200]\n    line [5000, 6000, 7500, 8200]\n"
+    "kanban\n  Todo\n    [Create Documentation]\n    docs[Create Blog about the new diagram]\n  id7[In progress]\n    id6[Create renderer]@{ assigned: 'knsv' }\n"
+    "quadrantChart\n    title Reach and engagement of campaigns\n    x-axis Low Reach --> High Reach\n    y-axis Low Engagement --> High Engagement\n    quadrant-1 We should expand\n    quadrant-2 Need to promote\n    quadrant-3 Re-evaluate\n    quadrant-4 May be improved\n    Campaign A: [0.3, 0.6]\n    Campaign B: [0.45, 0.23]\n"
+    "sankey-beta\n\nAgricultural 'waste',Bio-conversion,124.729\nBio-conversion,Liquid,0.597\nBio-conversion,Losses,26.862\n"
+]
+
+test "every kind of chart is drawn, and broken ones never stop the reader" {
+    for sample in CHART_SAMPLES {
+        assert draw_chart(sample, 90) is .Some(_)
+        for room in [0u64, 1, 9, 26, 33, 50, 90, 300] {
+            let _ = draw_chart(sample, room)
+            if room > 20 { for line in mermaid_page(sample, room).split("\n") { assert batatui.width(line) <= room } }
+        }
+        let cut: u64 = 1
+        while cut < sample.len() {
+            if sample.is_char_boundary(cut) {
+                let _ = draw_chart(sample[0..cut], 90)
+                let _ = draw_chart("${sample[0..cut]}漢:\"[\n${sample[cut..]}", 60)
+            }
+            cut += 7
+        }
+    }
+}
+
+test "dates turn into days and back" {
+    assert read_date("1970-01-01", "YYYY-MM-DD") == .Some(0) && read_date("2024-02-29 12:30", "YYYY-MM-DD HH:mm") == .Some(days_of(2024, 2, 29) * 1440 + 750)
+    for day in [0i64, 59, 60, 365, 11016, 19782, 20000, 50000] {
+        let (y, m, d) = date_of(day)
+        assert days_of(y, m, d) == day
+    }
+    assert date_text(days_of(2024, 12, 31) * 1440, true) == "2024-12-31"
+    assert read_date("2024-13-01", "YYYY-MM-DD") is .None && read_date("x", "YYYY年") is .None && read_date("2024年", "YYYY年") is .Some(_)
+    // 2026-01-02 is a Friday, so two days of work end on Monday evening.
+    let friday = days_of(2026, 1, 2) * 1440
+    assert without_free(friday, friday + 2 * 1440, ["weekends"]) == friday + 4 * 1440
+    assert is_free(days_of(2026, 1, 1), ["2026-01-01"]) && !is_free(days_of(2026, 1, 2), ["2026-01-01"])
+}
+
+test "a plan has a bar for each task" {
+    let page = mermaid_page("gantt\ndateFormat YYYY-MM-DD\nsection A\nOne :done, a, 2026-01-01, 10d\nTwo :after a, 10d\nEnd :milestone, 0d", 60)
+    assert page.contains("2026-01-01") && page.contains("2026-01-21") && page.contains("◆")
+    let rows = page.split("\n")
+    let one = rows[batatui.min(3, rows.len() - 1)].clone()
+    assert page.contains("One  ▒▒▒") && page.contains("Two  ") && page.contains("A\n")
+    // Something that can't be read shows as it is.
+    assert mermaid_page("gantt\nOne :sometime", 60).contains("One :sometime") && !one.is_empty()
+}
+
+test "trees, commits and bars show what the source says" {
+    let tree = mermaid_page("mindmap\n  root((Plan))\n    A[First]\n      B\n    C(Second (x))", 60)
+    assert tree.contains("Plan\n") && tree.contains("├─ First\n") && tree.contains("│  └─ B\n") && tree.contains("└─ Second (x")
+    let graph = mermaid_page("gitGraph\ncommit id: \"a\"\nbranch dev\ncommit id: \"b\"\ncheckout main\nmerge dev", 60)
+    assert graph.contains("main: a") && graph.contains("dev: b") && graph.contains("merge dev") && graph.contains("├─┐") && graph.contains("●─┘")
+    let bars = mermaid_page("xychart-beta\nx-axis [a, \"b c\"]\nbar [10, 5]", 60)
+    assert bars.contains("a    ██") && bars.contains("█ 10") && bars.contains("b c  ██") && bars.contains("█ 5")
+    let boxes = mermaid_page("erDiagram\nA ||--o{ B : has\nA {\nstring name PK \"note\"\n}", 60)
+    assert boxes.contains("│ string name PK │") && boxes.contains("0..*") && boxes.contains("has") && !boxes.contains("note")
+    assert mermaid_page("---\ntitle: Year\n---\ntimeline\n2026 : one : two\n     : three", 60).contains("● 2026  one")
+}

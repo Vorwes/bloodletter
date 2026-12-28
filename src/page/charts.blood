@@ -1,0 +1,600 @@
+namespace bloodletter
+
+// The kinds of Mermaid diagrams that the package doesn't know. Each is read here, and drawn in the way that says the
+// most in a terminal: as bars, a tree or a list.
+
+@derive(Copy, Eq)
+priv enum Chart { Entities, Requirements, Gantt, Mindmap, Timeline, Journey, Commits, Bars, Board, Quadrants, Flows }
+
+/// A diagram without comments and settings. The lines keep the spaces in front.
+priv struct ChartText { chart: Chart, head: str, title: str = "", lines: Vec<str> = [] }
+
+/// Texts on rows, before it is known how much room they need.
+priv struct Bit { x: u64, text: str, ink: Ink }
+
+priv struct Sheet { rows: Vec<Vec<Bit>> = [] }
+
+priv fn add_row(mut s: Sheet, move bits: Vec<Bit>) { s.rows.push(bits) }
+
+priv fn sheet_canvas(s: Sheet, room: u64) -> Option<Canvas> {
+    let w: u64 = 0
+    for row in s.rows { for b in row { w = batatui.max(w, b.x + batatui.width(b.text)) } }
+    if w == 0 || w > room || s.rows.len() > MAX_DIAGRAM_ROWS { return .None }
+    let c = new_canvas(w, s.rows.len())
+    for y in 0..s.rows.len() { for b in s.rows[y] { put(mut c, b.x, y, b.text, b.ink) } }
+    .Some(c)
+}
+
+/// Starts a sheet with the title, if there is one.
+priv fn titled(title: str) -> Sheet {
+    let s = Sheet {}
+    if !title.is_empty() { add_row(mut s, [Bit { x: 0, text: title.clone(), ink: .Label }]); add_row(mut s, []) }
+    s
+}
+
+/// Draws one of the kinds above. Returns nothing for another kind, or for one that can't be read.
+priv fn draw_chart(source: str, room: u64) -> Option<Canvas> {
+    let .Some(t) = read_chart(source) else { return .None }
+    match t.chart {
+        .Entities => draw_classes(entity_source(t), room)
+        .Requirements => draw_classes(requirement_source(t), room)
+        .Gantt => draw_gantt(t, room)
+        .Mindmap => draw_mindmap(t, room)
+        .Board => draw_mindmap(t, room)
+        .Timeline => draw_timeline(t, room)
+        .Journey => draw_journey(t, room)
+        .Commits => draw_commits(t, room)
+        .Bars => draw_bars(t, room)
+        .Quadrants => draw_quadrants(t, room)
+        .Flows => draw_flows(t, room)
+    }
+}
+
+priv fn read_chart(source: str) -> Option<ChartText> {
+    let title = ""
+    let chart: Option<Chart> = .None
+    let head = ""
+    let lines: Vec<str> = []
+    let header = false
+    let first = true
+    for raw in source.split("\n") {
+        let line = raw.trim().clone()
+        if line == "---" && (first || header) { header = !header; first = false; continue }
+        if header { if line.starts_with("title:") { title = chart_text(line["title:".len()..].clone()) }; continue }
+        if line.is_empty() || line.starts_with("%%") { continue }
+        first = false
+        if chart is .None {
+            let end = line.find(" ") ?? line.len()
+            let word = line[0..end].clone()
+            if word.ends_with(":") { word = word[0..word.len() - 1].clone() }
+            let found: Chart = match word {
+                "erDiagram" => .Entities
+                "requirementDiagram" => .Requirements
+                "gantt" => .Gantt
+                "mindmap" => .Mindmap
+                "timeline" => .Timeline
+                "journey" => .Journey
+                "gitGraph" => .Commits
+                "xychart-beta" | "xychart" => .Bars
+                "kanban" => .Board
+                "quadrantChart" => .Quadrants
+                "sankey-beta" | "sankey" => .Flows
+                _ => { return .None }
+            }
+            chart = .Some(found)
+            head = line[end..].trim().clone()
+            continue
+        }
+        if line.starts_with("accTitle") || line.starts_with("accDescr") { continue }
+        if line.starts_with("title ") || line.starts_with("title:") { title = chart_text(line["title:".len()..].clone()); continue }
+        lines.push(raw.clone())
+    }
+    let .Some(kind) = chart else { return .None }
+    if lines.is_empty() || lines.len() > MAX_DIAGRAM_ROWS { return .None }
+    .Some(ChartText { chart: kind, head, title, lines })
+}
+
+/// Text as it is shown: on one line and without the quotes around it.
+priv fn chart_text(text: str) -> str {
+    let out = clean(text.replace("<br/>", " ").replace("<br>", " ").replace("<br />", " ").replace("\t", " ")).trim().clone()
+    if out.len() > 1 && out.starts_with("\"") && out.ends_with("\"") { out = out[1..out.len() - 1].trim().clone() }
+    out.replace("`", "")
+}
+
+/// A class diagram from `source`, or nothing.
+priv fn draw_classes(source: str, room: u64) -> Option<Canvas> { if source.is_empty() { .None } else { draw_diagram(source, room) } }
+
+/// The number of a name in a list, which gets it if it isn't there.
+priv fn number_of(mut names: Vec<str>, name: str) -> u64 {
+    for i in 0..names.len() { if names[i] == name { return i } }
+    names.push(name.clone())
+    names.len() - 1
+}
+
+/// Text that a class diagram takes as the name of an attribute.
+priv fn member_text(text: str) -> str { chart_text(text).replace("(", "[").replace(")", "]").replace("{", "").replace("}", "").replace("~", "-").replace("\"", "") }
+
+/// Writes a class diagram: boxes with a title and lines, and what connects them.
+priv fn class_source(head: str, names: Vec<str>, titles: Vec<str>, members: Vec<Vec<str>>, links: Vec<str>) -> str {
+    let out = "classDiagram\n$head"
+    for i in 0..names.len() {
+        let title = if i < titles.len() && !titles[i].is_empty() { titles[i].clone() } else { names[i].clone() }
+        out.push("class N$i[\"${title.replace("\"", "")}\"]\n")
+        if i < members.len() { for m in members[i] { out.push("N$i : ${member_text(m)}\n") } }
+    }
+    for l in links { out.push("$l\n") }
+    out
+}
+
+/// Whether these are the signs at an end of a relation.
+priv fn is_ending(mark: str) -> bool {
+    for k in 0..mark.len() { let c = mark.byte(k); if c != '|' && c != 'o' && c != '{' && c != '}' { return false } }
+    true
+}
+
+/// How many there can be at an end of a relation, such as `o{`.
+priv fn how_many(mark: str) -> str {
+    let many = mark.contains("{") || mark.contains("}")
+    let none = mark.contains("o")
+    if many { if none { "0..*" } else { "1..*" } } else if none { "0..1" } else { "1" }
+}
+
+/// An entity diagram as a class diagram, or nothing if a line can't be read.
+priv fn entity_source(t: ChartText) -> str {
+    let names: Vec<str> = []
+    let titles: Vec<str> = []
+    let members: Vec<Vec<str>> = []
+    let links: Vec<str> = []
+    let head = if t.title.is_empty() { "" } else { "title ${t.title}\n" }
+    let inside: Option<u64> = .None
+    for raw in t.lines {
+        let line = raw.trim().clone()
+        if inside is .Some(i) {
+            if line == "}" { inside = .None; continue }
+            // The comment at the end is in quotes.
+            members[i].push(line[0..line.find("\"") ?? line.len()].trim().clone())
+            continue
+        }
+        if line.starts_with("direction ") { head.push("$line\n"); continue }
+        if line.starts_with("classDef ") || line.starts_with("class ") || line.starts_with("style ") { continue }
+        let dash = line.find("--") ?? line.find("..") ?? line.len()
+        if dash < line.len() && dash >= 2 && dash + 4 <= line.len() && line.is_char_boundary(dash - 2) && line.is_char_boundary(dash + 4) {
+            let (from_mark, to_mark) = (line[dash - 2..dash].clone(), line[dash + 2..dash + 4].clone())
+            if !is_ending(from_mark) || !is_ending(to_mark) { return "" }
+            let rest = line[dash + 4..].clone()
+            let colon = rest.find(":") ?? rest.len()
+            let label = if colon < rest.len() { member_text(rest[colon + 1..].clone()) } else { "" }
+            let a = entity(mut names, mut titles, mut members, line[0..dash - 2].clone())
+            let b = entity(mut names, mut titles, mut members, rest[0..colon].clone())
+            links.push("N$a \"${how_many(from_mark)}\" ${if line[dash..dash + 2] == ".." { ".." } else { "--" }} \"${how_many(to_mark)}\" N$b${if label.is_empty() { "" } else { " : $label" }}")
+            continue
+        }
+        let opens = line.ends_with("{")
+        let closed = line.ends_with("}")
+        let brace = line.find("{") ?? line.len()
+        let i = entity(mut names, mut titles, mut members, line[0..brace].clone())
+        if opens { inside = .Some(i) } else if closed && brace + 1 < line.len() - 1 { members[i].push(line[brace + 1..line.len() - 1].trim().clone()) }
+    }
+    if names.is_empty() || inside is .Some(_) { return "" }
+    class_source(head, names, titles, members, links)
+}
+
+/// Finds or adds an entity, which can have another name to show: `p[Person]`.
+priv fn entity(mut names: Vec<str>, mut titles: Vec<str>, mut members: Vec<Vec<str>>, written: str) -> u64 {
+    let text = written.trim().clone()
+    let open = text.find("[") ?? text.len()
+    let name = chart_text(text[0..text.find(":::") ?? open].clone())
+    let i = number_of(mut names, name)
+    while titles.len() < names.len() { titles.push(""); members.push([]) }
+    if open < text.len() && text.ends_with("]") { titles[i] = chart_text(text[open + 1..text.len() - 1].clone()) }
+    i
+}
+
+priv fn requirement_source(t: ChartText) -> str {
+    let names: Vec<str> = []
+    let titles: Vec<str> = []
+    let members: Vec<Vec<str>> = []
+    let links: Vec<str> = []
+    let head = ""
+    let inside: Option<u64> = .None
+    for raw in t.lines {
+        let line = raw.trim().clone()
+        if inside is .Some(i) {
+            if line == "}" { inside = .None } else { members[i].push(line) }
+            continue
+        }
+        if line.starts_with("direction ") { head = "$line\n"; continue }
+        if line.ends_with("{") {
+            // The kind comes first: `functionalRequirement name {`.
+            let space = line.find(" ") ?? 0
+            let i = entity(mut names, mut titles, mut members, line[space..line.len() - 1].clone())
+            inside = .Some(i)
+            continue
+        }
+        let forward = line.find("->") ?? line.len()
+        let back = line.find("<-") ?? line.len()
+        if forward == line.len() && back == line.len() { if line.starts_with("style ") || line.starts_with("class") { continue }; return "" }
+        // `a - satisfies -> b` or `b <- satisfies - a`.
+        let left = ""
+        let middle = ""
+        let right = ""
+        if forward < line.len() {
+            let dash = line.find(" - ") ?? 0
+            if dash == 0 || dash + 3 > forward { return "" }
+            left = line[0..dash].clone()
+            middle = line[dash + 3..forward].clone()
+            right = line[forward + 2..].clone()
+        } else {
+            let dash = std.text.rfind(line, " - ") ?? 0
+            if dash < back + 2 { return "" }
+            left = line[dash + 3..].clone()
+            middle = line[back + 2..dash].clone()
+            right = line[0..back].clone()
+        }
+        let a = entity(mut names, mut titles, mut members, left)
+        let b = entity(mut names, mut titles, mut members, right)
+        links.push("N$a ..> N$b : ${member_text(middle)}")
+    }
+    if names.is_empty() { "" } else { class_source(head, names, titles, members, links) }
+}
+
+/// How many spaces a line starts with.
+priv fn depth_of(line: str) -> u64 {
+    let depth: u64 = 0
+    while depth < line.len() && (line.byte(depth) == ' ' || line.byte(depth) == '\t') { depth += 1 }
+    depth
+}
+
+/// The text of a node: what is in its brackets, or its name.
+priv fn node_text(written: str) -> str {
+    let text = written[0..written.find("@{") ?? written.len()].trim().clone()
+    text = text[0..text.find(":::") ?? text.len()].trim().clone()
+    let open = text.len()
+    for mark in ["((", "))", "(", "[", "{{", ")"] { open = batatui.min(open, text.find(mark) ?? text.len()) }
+    if open == text.len() { return chart_text(text) }
+    let from = open
+    let to = text.len()
+    while from < to && is_bracket(text.byte(from)) { from += 1 }
+    while to > from && is_bracket(text.byte(to - 1)) { to -= 1 }
+    // Brackets in the middle belong to the text.
+    if to == text.len() { return chart_text(text) }
+    chart_text(text[from..to].clone())
+}
+
+priv fn is_bracket(c: u8) -> bool { c == '(' || c == ')' || c == '[' || c == ']' || c == '{' || c == '}' }
+
+/// Mind maps and boards: every line belongs to the one above it with fewer spaces.
+priv fn draw_mindmap(t: ChartText, room: u64) -> Option<Canvas> {
+    let depths: Vec<u64> = []
+    let texts: Vec<str> = []
+    // The spaces in front of the lines that the current one is in.
+    let open: Vec<u64> = []
+    for line in t.lines {
+        if line.trim().starts_with(":::") || line.trim().starts_with("::icon") { continue }
+        let spaces = depth_of(line)
+        while !open.is_empty() && open[open.len() - 1] >= spaces { open.truncate(open.len() - 1) }
+        depths.push(open.len())
+        texts.push(node_text(line))
+        open.push(spaces)
+    }
+    if texts.is_empty() { return .None }
+    let s = titled(t.title)
+    for i in 0..texts.len() {
+        let lead = ""
+        for d in 1..depths[i] { lead.push(if goes_on(depths, i, d) { "│  " } else { "   " }) }
+        if depths[i] > 0 { lead.push(if goes_on(depths, i, depths[i]) { "├─ " } else { "└─ " }) }
+        // Boards have several tops, with an empty row between them.
+        if depths[i] == 0 && i > 0 { add_row(mut s, []) }
+        let x = batatui.width(lead)
+        if x + 8 > room { return .None }
+        let rows = fill(texts[i], room - x)
+        for k in 0..rows.len() {
+            let more = if k == 0 { lead.clone() } else { lead.replace("├─ ", "│  ").replace("└─ ", "   ") }
+            add_row(mut s, [Bit { x: 0, text: more, ink: .Line }, Bit { x, text: rows[k].clone(), ink: if depths[i] == 0 { .Label } else if depths[i] == 1 { .Border } else { .Text } }])
+        }
+    }
+    sheet_canvas(s, room)
+}
+
+/// Whether there is another line at a depth below this one, before one that is less deep.
+priv fn goes_on(depths: Vec<u64>, i: u64, depth: u64) -> bool {
+    for k in i + 1..depths.len() { if depths[k] < depth { return false }; if depths[k] == depth { return true } }
+    false
+}
+
+priv fn draw_timeline(t: ChartText, room: u64) -> Option<Canvas> {
+    let periods: Vec<str> = []
+    let events: Vec<Vec<str>> = []
+    // A section starts before the period with the same number.
+    let sections: Vec<(u64, str)> = []
+    for raw in t.lines {
+        let line = raw.trim().clone()
+        if line.starts_with("section ") { sections.push((periods.len(), chart_text(line["section ".len()..].clone()))); continue }
+        if line.starts_with("direction ") { continue }
+        let parts: Vec<str> = []
+        for p in line.split(" : ") { parts.push(chart_text(if p.starts_with(":") { p[1..].clone() } else { p.clone() })) }
+        let from: u64 = 0
+        if !line.starts_with(":") { periods.push(parts[0].clone()); events.push([]); from = 1 }
+        if periods.is_empty() { return .None }
+        for k in from..parts.len() { if !parts[k].is_empty() { events[periods.len() - 1].push(parts[k].clone()) } }
+    }
+    let widest: u64 = 0
+    for p in periods { widest = batatui.max(widest, batatui.width(p)) }
+    if periods.is_empty() || room < widest + 16 { return .None }
+    let s = titled(t.title)
+    for i in 0..periods.len() {
+        for sec in sections { if sec.0 == i { add_row(mut s, [Bit { x: 0, text: if i == 0 { " " } else { "│" }, ink: .Line }, Bit { x: 2, text: sec.1.clone(), ink: .Label }]) } }
+        let rows: Vec<str> = []
+        for e in events[i] { for r in fill(e, room - widest - 6) { rows.push(r.clone()) } }
+        for k in 0..batatui.max(1, rows.len()) {
+            let bits: Vec<Bit> = [Bit { x: 0, text: if k == 0 { "●" } else if i + 1 == periods.len() { " " } else { "│" }, ink: if k == 0 { .Border } else { .Line } }]
+            if k == 0 { bits.push(Bit { x: 2, text: periods[i].clone(), ink: .Border }) }
+            if k < rows.len() { bits.push(Bit { x: widest + 4, text: rows[k].clone(), ink: .Text }) }
+            add_row(mut s, bits)
+        }
+        if i + 1 < periods.len() { add_row(mut s, [Bit { x: 0, text: "│", ink: .Line }]) }
+    }
+    sheet_canvas(s, room)
+}
+
+priv fn draw_journey(t: ChartText, room: u64) -> Option<Canvas> {
+    let widest: u64 = 0
+    for raw in t.lines { if !raw.trim().starts_with("section ") { widest = batatui.max(widest, batatui.width(chart_text(raw[0..raw.find(":") ?? raw.len()].clone()))) } }
+    let s = titled(t.title)
+    for raw in t.lines {
+        let line = raw.trim().clone()
+        if line.starts_with("section ") { add_row(mut s, [Bit { x: 0, text: chart_text(line["section ".len()..].clone()), ink: .Label }]); continue }
+        let parts = line.split(":")
+        if parts.len() < 2 { return .None }
+        let score = std.num.parse_u64(parts[1].trim()) catch { std.Malformed { .. } | std.Overflow { .. } => { return .None } }
+        score = batatui.min(score, 5)
+        let bits: Vec<Bit> = [
+            Bit { x: 2, text: chart_text(parts[0].clone()), ink: .Text }
+            Bit { x: widest + 4, text: std.text.repeat("●", score), ink: .Border }
+            Bit { x: widest + 4 + score, text: std.text.repeat("○", 5 - score), ink: .Line }
+        ]
+        if parts.len() > 2 { bits.push(Bit { x: widest + 11, text: chart_text(parts[2].clone()), ink: .Line }) }
+        add_row(mut s, bits)
+    }
+    sheet_canvas(s, room)
+}
+
+/// The value after a name in a line of a commit graph, such as `id: "x"`.
+priv fn commit_value(line: str, name: str) -> str {
+    let at = line.find("$name:") ?? line.len()
+    if at == line.len() { return "" }
+    let rest = line[at + name.len() + 1..].trim().clone()
+    if !rest.starts_with("\"") { return rest[0..rest.find(" ") ?? rest.len()].clone() }
+    chart_text(rest[1..rest.find_from("\"", 1) ?? rest.len()].clone())
+}
+
+/// A column for each branch, from top to bottom as `git log --graph` has it, but with the oldest first.
+priv fn draw_commits(t: ChartText, room: u64) -> Option<Canvas> {
+    let branches: Vec<str> = ["main"]
+    // The last row that each branch has something on.
+    let ends: Vec<Option<u64>> = [.None]
+    let here: u64 = 0
+    let named: Vec<bool> = [false]
+    let lines: Vec<(Dot, Dot)> = []
+    let dots: Vec<(Dot, str)> = []
+    let texts: Vec<str> = []
+    for raw in t.lines {
+        let line = raw.trim().clone()
+        let space = line.find(" ") ?? line.len()
+        let word = line[0..space].clone()
+        let rest = line[space..].trim().clone()
+        let y = texts.len()
+        match word {
+            "branch" => {
+                let name = chart_text(rest[0..rest.find(" order:") ?? rest.len()].clone())
+                for b in branches { if b == name { return .None } }
+                branches.push(name)
+                named.push(false)
+                let lane = (branches.len() - 1) * 2
+                // Before the first commit there is nothing to start from.
+                let .Some(end) = ends[here] else { ends.push(.None); here = branches.len() - 1; continue }
+                lines.push((Dot { x: here * 2, y: end }, Dot { x: here * 2, y }))
+                lines.push((Dot { x: here * 2, y }, Dot { x: lane, y }))
+                ends[here] = .Some(y)
+                ends.push(.Some(y))
+                here = branches.len() - 1
+                texts.push("")
+            }
+            "checkout" | "switch" => {
+                let name = chart_text(rest)
+                let found: Option<u64> = .None
+                for i in 0..branches.len() { if branches[i] == name { found = .Some(i) } }
+                // The first branch can have any name.
+                if found is .Some(i) { here = i } else { return .None }
+            }
+            "commit" | "merge" | "cherry-pick" => {
+                if ends[here] is .Some(end) { lines.push((Dot { x: here * 2, y: end }, Dot { x: here * 2, y })) }
+                let text = if commit_value(rest, "msg").is_empty() { commit_value(rest, "id") } else { commit_value(rest, "msg") }
+                if word == "merge" {
+                    let name = chart_text(rest[0..rest.find(" ") ?? rest.len()].clone())
+                    let other: Option<u64> = .None
+                    for i in 0..branches.len() { if branches[i] == name { other = .Some(i) } }
+                    let .Some(o) = other else { return .None }
+                    let .Some(end) = ends[o] else { return .None }
+                    if o == here { return .None }
+                    lines.push((Dot { x: o * 2, y: end }, Dot { x: o * 2, y }))
+                    lines.push((Dot { x: o * 2, y }, Dot { x: here * 2, y }))
+                    ends[o] = .Some(y)
+                    if text.is_empty() { text = "merge $name" }
+                }
+                if word == "cherry-pick" { text = "picked $text" }
+                let tag = commit_value(rest, "tag")
+                if !tag.is_empty() { text = "$text [$tag]".trim().clone() }
+                if !named[here] { text = "${branches[here]}: $text"; named[here] = true }
+                let kind = commit_value(rest, "type")
+                dots.push((Dot { x: here * 2, y }, if kind == "REVERSE" { "⊗" } else if kind == "HIGHLIGHT" { "■" } else { "●" }))
+                texts.push(if text.ends_with(": ") { text[0..text.len() - 2].clone() } else { text.clone() })
+                ends[here] = .Some(y)
+            }
+            _ => { return .None }
+        }
+    }
+    let at = branches.len() * 2 + 1
+    let head: u64 = if t.title.is_empty() { 0 } else { 2 }
+    let w = at + batatui.width(t.title)
+    for x in texts { w = batatui.max(w, at + batatui.width(x)) }
+    if texts.is_empty() || w > room { return .None }
+    let c = new_canvas(w, texts.len() + head)
+    put(mut c, 0, 0, t.title, .Label)
+    for l in lines { line_to(mut c, Dot { x: l.0.x, y: l.0.y + head }, Dot { x: l.1.x, y: l.1.y + head }, false, .Line) }
+    for d in dots { put(mut c, d.0.x, d.0.y + head, d.1, .Border) }
+    for y in 0..texts.len() { put(mut c, at, y + head, texts[y], .Text) }
+    .Some(c)
+}
+
+/// The parts of a list such as `[a, "b, c", 3]`.
+priv fn list_parts(text: str) -> Vec<str> {
+    let open = text.find("[") ?? text.len()
+    let close = std.text.rfind(text, "]") ?? 0
+    let out: Vec<str> = []
+    if open >= close { return out }
+    let part = ""
+    let quoted = false
+    for c in text[open + 1..close].chars() {
+        if c == '"' { quoted = !quoted }
+        if c == ',' && !quoted { out.push(chart_text(part)); part = "" } else { std.text.push_scalar(mut part, c) }
+    }
+    out.push(chart_text(part))
+    out
+}
+
+priv fn number_in(text: str) -> Option<f64> {
+    let digits = text.trim().clone()
+    if digits.starts_with("+") { digits = digits[1..].clone() }
+    let n = std.num.parse_f64(digits) catch { _ => { return .None } }
+    // Neither infinity nor something that isn't a number.
+    if n - n != 0.0 { return .None }
+    .Some(n)
+}
+
+/// Charts with bars and lines. Every value is a bar here, with its number.
+priv fn draw_bars(t: ChartText, room: u64) -> Option<Canvas> {
+    let names: Vec<str> = []
+    let values: Vec<Vec<str>> = []
+    let low: f64 = 0.0
+    let high: f64 = 0.0
+    let axis = ""
+    for raw in t.lines {
+        let line = raw.trim().clone()
+        if line.starts_with("x-axis") { names = list_parts(line); continue }
+        if line.starts_with("y-axis") {
+            let quote = line.find("\"") ?? line.len()
+            if quote < line.len() { axis = chart_text(line[quote + 1..line.find_from("\"", quote + 1) ?? line.len()].clone()) }
+            continue
+        }
+        if !line.starts_with("bar") && !line.starts_with("line") { return .None }
+        let list = list_parts(line)
+        for v in list {
+            let .Some(n) = number_in(v) else { return .None }
+            if n < low { low = n }
+            if n > high { high = n }
+        }
+        values.push(list)
+    }
+    if values.is_empty() || low < 0.0 || high <= 0.0 { return .None }
+    let count: u64 = 0
+    let wide: u64 = 0
+    for list in values { count = batatui.max(count, list.len()); for v in list { wide = batatui.max(wide, batatui.width(v)) } }
+    while names.len() < count { names.push("${names.len() + 1}") }
+    let widest: u64 = 0
+    for n in names { widest = batatui.max(widest, batatui.width(n)) }
+    if room < widest + wide + 12 { return .None }
+    let most = batatui.min(room - widest - wide - 4, 60)
+    let s = titled(if axis.is_empty() { t.title.clone() } else if t.title.is_empty() { axis } else { "${t.title} ($axis)" })
+    for i in 0..count {
+        for k in 0..values.len() {
+            if i >= values[k].len() { continue }
+            let length = ((number_in(values[k][i]) ?? 0.0) / high * most.to_f64() + 0.5).to_u64()
+            let bits: Vec<Bit> = []
+            if k == 0 { bits.push(Bit { x: 0, text: names[i].clone(), ink: .Text }) }
+            bits.push(Bit { x: widest + 2, text: std.text.repeat(if k % 2 == 0 { "█" } else { "▒" }, length), ink: .Border })
+            bits.push(Bit { x: widest + 3 + length, text: values[k][i].clone(), ink: .Label })
+            add_row(mut s, bits)
+        }
+        if values.len() > 1 && i + 1 < count { add_row(mut s, []) }
+    }
+    sheet_canvas(s, room)
+}
+
+/// What flows from one place to another, as bars.
+priv fn draw_flows(t: ChartText, room: u64) -> Option<Canvas> {
+    let rows: Vec<Vec<str>> = []
+    let (left, right): (u64, u64) = (0, 0)
+    let high: f64 = 0.0
+    for line in t.lines {
+        let parts = list_parts("[$line]")
+        if parts.len() != 3 { return .None }
+        let .Some(n) = number_in(parts[2]) else { return .None }
+        if n < 0.0 { return .None }
+        if n > high { high = n }
+        left = batatui.max(left, batatui.width(parts[0]))
+        right = batatui.max(right, batatui.width(parts[1]))
+        rows.push(parts)
+    }
+    if high <= 0.0 || room < left + right + 24 { return .None }
+    let most = batatui.min(room - left - right - 20, 40)
+    let s = titled(t.title)
+    for r in rows {
+        let length = batatui.max(1, ((number_in(r[2]) ?? 0.0) / high * most.to_f64() + 0.5).to_u64())
+        add_row(mut s, [
+            Bit { x: 0, text: r[0].clone(), ink: .Text }, Bit { x: left + 1, text: "──►", ink: .Line }, Bit { x: left + 5, text: r[1].clone(), ink: .Text }
+            Bit { x: left + right + 7, text: std.text.repeat("█", length), ink: .Border }, Bit { x: left + right + 8 + length, text: r[2].clone(), ink: .Label }
+        ])
+    }
+    sheet_canvas(s, room)
+}
+
+/// Four fields with numbered points in them, and their names below.
+priv fn draw_quadrants(t: ChartText, room: u64) -> Option<Canvas> {
+    let names: Vec<str> = ["", "", "", ""]
+    let (across, up) = ("", "")
+    let points: Vec<(f64, f64, str)> = []
+    for raw in t.lines {
+        let line = raw.trim().clone()
+        if line.starts_with("x-axis ") { across = chart_text(line["x-axis ".len()..].clone()).replace("-->", "→"); continue }
+        if line.starts_with("y-axis ") { up = chart_text(line["y-axis ".len()..].clone()).replace("-->", "→"); continue }
+        if line.starts_with("quadrant-") && line.len() > "quadrant-1 ".len() {
+            let n = line.byte("quadrant-".len())
+            if n < '1' || n > '4' { return .None }
+            names[(n - '1').to_u64()] = chart_text(line["quadrant-1".len()..].clone())
+            continue
+        }
+        if line.starts_with("classDef ") { continue }
+        let at = std.text.rfind(line, ": [") ?? line.len()
+        let place = if at < line.len() { list_parts(line[at..].clone()) } else { [] }
+        if place.len() != 2 { return .None }
+        let (px, py) = (number_in(place[0]), number_in(place[1]))
+        let .Some(x) = px else { return .None }
+        let .Some(y) = py else { return .None }
+        if x < 0.0 || x > 1.0 || y < 0.0 || y > 1.0 { return .None }
+        points.push((x, y, chart_text(line[0..line.find(":::") ?? at].clone())))
+    }
+    if room < 32 { return .None }
+    let w = batatui.min(room, 64) / 2 * 2 - 1
+    let h: u64 = 17
+    let head: u64 = if t.title.is_empty() { 0 } else { 2 }
+    let notes: Vec<str> = []
+    if !across.is_empty() { notes.push("across: $across") }
+    if !up.is_empty() { notes.push("up: $up") }
+    let c = new_canvas(room, head + h + notes.len() + points.len())
+    put(mut c, 0, 0, t.title, .Label)
+    let (right, bottom, mid_x, mid_y) = (w - 1, head + h - 1, w / 2, head + h / 2)
+    for x in [0u64, mid_x, right] { line_to(mut c, Dot { x, y: head }, Dot { x, y: bottom }, false, .Line) }
+    for y in [head, mid_y, bottom] { line_to(mut c, Dot { x: 0, y }, Dot { x: right, y }, false, .Line) }
+    // The first one is at the top on the right, and the others follow against the clock.
+    let corners: [(u64, u64); 4] = [(mid_x, head), (0, head), (0, mid_y), (mid_x, mid_y)]
+    for i in 0..4u64 { put(mut c, corners[i].0 + 2, corners[i].1 + 1, shorten(names[i], mid_x - 3), .Line) }
+    for i in 0..points.len() {
+        let x = 1 + (points[i].0 * (w - 3).to_f64() + 0.5).to_u64()
+        let y = head + 1 + ((1.0 - points[i].1) * (h - 3).to_f64() + 0.5).to_u64()
+        put(mut c, batatui.min(x, right - "${i + 1}".len()), y, "${i + 1}", .Border)
+        put(mut c, 0, head + h + notes.len() + i, "${i + 1}  ${shorten(points[i].2, room - 6)}", .Text)
+    }
+    for i in 0..notes.len() { put(mut c, 0, head + h + i, shorten(notes[i], room), .Line) }
+    .Some(c)
+}
