@@ -15,7 +15,7 @@ const TEXT_NAMES: [str; 12] = ["license", "licence", "copying", "notice", "autho
 
 /// Reads Markdown as a document, and a file with code as a single block of it.
 pub fn read_document(path: str, bytes: [u8]) -> Document {
-    let language = code_language(path)
+    let language = code_language(if is_remote(path) { without_query(path) } else { path.clone() })
     if language.is_empty() { return parse(clean(bytes)) }
     let source = clean(bytes)
     let doc = Document {}

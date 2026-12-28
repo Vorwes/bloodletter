@@ -155,6 +155,7 @@ priv fn follow(mut app: App, url: str) -> batatui.Action {
         .Section(name) => visit_section(mut app, name)
         .File { path, section } => {
             let full = resolve(app.path, path)
+            if is_remote(app.path) { full.push(query_of(url)) }
             if full != app.path {
                 app.request = .Some(Request { path: full, section })
             } else { visit_section(mut app, section) }

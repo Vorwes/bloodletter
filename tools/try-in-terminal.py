@@ -140,8 +140,26 @@ if sys.platform == "linux":
     quit()
 
 class Quiet(http.server.SimpleHTTPRequestHandler):
+    pages = {
+        "/sub/deep.md": b"# Deep page\n\n[near](near.md)\n",
+        "/sub/near.md": b"# Arrived\n",
+        "/picture.md": b"\x89PNG\x00\x01",
+    }
+
     def log_message(self, *_):
         pass
+
+    def do_GET(self):
+        if self.path == "/moved.md":
+            self.send_response(302)
+            self.send_header("Location", "/sub/deep.md")
+            self.end_headers()
+        elif self.path in self.pages:
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(self.pages[self.path])
+        else:
+            super().do_GET()
 
 
 site = http.server.ThreadingHTTPServer(("127.0.0.1", 0), functools.partial(Quiet, directory=folder))
@@ -154,6 +172,14 @@ press("\r"); expect("gets the page it leads to", "Second page")
 press("\x7f"); expect("goes back", "First page")
 press("E"); expect("has nothing to edit", "from the web")
 quit()
+start(blt, address + "/moved.md")
+expect("follows a page that moved", "Deep page")
+press("l"); expect("finds a link there", "near.md")
+press("\r"); expect("starts links from where the page is now", "Arrived")
+quit()
+start(blt, address + "/picture.md")
+expect("refuses a picture from the web", "isn't a text file")
+os.waitpid(pid, 0)
 start(blt, address + "/missing.md")
 expect("says that there is no page", "There is no page to read at that address")
 os.waitpid(pid, 0)

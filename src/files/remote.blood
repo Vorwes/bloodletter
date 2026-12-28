@@ -36,11 +36,15 @@ priv fn file_addresses(address: str) -> Vec<str> {
     let host = small_letters(parts[2])
     let github = host == "github.com" || host == "www.github.com"
     if !github && host != "gitlab.com" { return [url] }
-    let (owner, name) = (parts[3].clone(), if parts[4].ends_with(".git") { parts[4][0..parts[4].len() - 4].clone() } else { parts[4].clone() })
-    // What comes after the name of the project. GitLab has a `-` before it.
+    // GitLab has groups in groups, so there the name of the project ends at one of these words.
+    let end: u64 = 5
+    while !github && end < parts.len() && parts[end] != "-" && parts[end] != "blob" && parts[end] != "raw" && parts[end] != "tree" { end += 1 }
+    let project = parts[3].clone()
+    for i in 4..end { project.push("/${parts[i]}") }
+    if project.ends_with(".git") { project = project[0..project.len() - 4].clone() }
     let rest: Vec<str> = []
-    for i in 5..parts.len() { if !(i == 5 && parts[i] == "-") { rest.push(parts[i].clone()) } }
-    let start = if github { "https://raw.githubusercontent.com/$owner/$name" } else { "https://gitlab.com/$owner/$name/-/raw" }
+    for i in end..parts.len() { if !(i == end && parts[i] == "-") { rest.push(parts[i].clone()) } }
+    let start = if github { "https://raw.githubusercontent.com/$project" } else { "https://gitlab.com/$project/-/raw" }
     if rest.len() > 2 && (rest[0] == "blob" || rest[0] == "raw") { return ["$start/${rest_of(rest)}"] }
     let folder = if rest.is_empty() { "HEAD" } else if rest.len() > 1 && rest[0] == "tree" { rest_of(rest) } else { return [url] }
     let out: Vec<str> = []
@@ -55,16 +59,41 @@ priv fn rest_of(parts: Vec<str>) -> str {
     out
 }
 
+/// An address without what comes after `?`.
+priv fn without_query(address: str) -> str { address[0..address.find("?") ?? address.len()].clone() }
+
+/// What a link has after `?`, with the `?`.
+priv fn query_of(url: str) -> str {
+    let link = url[0..url.find("#") ?? url.len()].clone()
+    link[link.find("?") ?? link.len()..].clone()
+}
+
+/// Where the files of a project start in an address, or `host`, the end of the website's name, if this is no project.
+priv fn project_top(bare: str, scheme: u64, host: u64) -> u64 {
+    let name = bare[scheme..host].clone()
+    let top = host
+    let steps: u64 = 0
+    if name == "raw.githubusercontent.com" {
+        // Owner, name and version. The version can also be `refs/heads/main`.
+        steps = 3
+        let slash = host
+        for _ in 0..2u64 { slash = bare.find_from("/", batatui.min(slash + 1, bare.len())) ?? bare.len() }
+        if bare[slash..].starts_with("/refs/") { steps = 5 }
+    } else if name == "gitlab.com" {
+        let raw = bare.find("/-/raw/") ?? bare.len()
+        if raw < bare.len() { top = raw + "/-/raw".len(); steps = 1 }
+    }
+    for _ in 0..steps { top = bare.find_from("/", batatui.min(top + 1, bare.len())) ?? bare.len() }
+    top
+}
+
 /// A link in the page at `from`, as a whole address. `path` has no `%20` and the like in it any more.
 priv fn resolve_address(from: str, path: str) -> str {
-    let bare = from[0..from.find("?") ?? from.len()].clone()
+    let bare = without_query(from)
     let scheme = (bare.find("://") ?? 0) + 3
     let host = bare.find_from("/", scheme) ?? bare.len()
-    // For GitHub, a link that starts with `/` starts at the top of the project, after owner, name and version.
-    let top = host
-    if path.starts_with("/") && bare[scheme..host] == "raw.githubusercontent.com" {
-        for _ in 0..3u64 { top = bare.find_from("/", batatui.min(top + 1, bare.len())) ?? bare.len() }
-    }
+    // In a project, a link that starts with `/` starts at the top of its files.
+    let top = if path.starts_with("/") { project_top(bare, scheme, host) } else { host }
     let parts: Vec<str> = []
     let folder = if path.starts_with("/") { "" } else { bare[top..batatui.max(top, std.text.rfind(bare, "/") ?? top)].clone() }
     for p in "$folder/".split("/") { if !p.is_empty() { parts.push(p.clone()) } }
@@ -96,15 +125,21 @@ priv fn fetch(address: str) -> Fetched needs { std.sys.Env, std.sys.Process } {
     let problem = ""
     for url in file_addresses(address) {
         let command = std.sys.command(tool_path("curl"))
-        for a in ["-fsSL", "--globoff", "--proto", "=https,http", "--proto-redir", "=https", "--connect-timeout", "10", "--max-time", "30", "--max-filesize", MAX_DOWNLOAD, "--", url.clone()] { std.sys.arg(mut command, a) }
+        // A safe address never leads to one that isn't.
+        let redirects = if url.starts_with("https:") { "=https" } else { "=https,http" }
+        for a in ["-fsSL", "--write-out", "\\n%{url_effective}", "--globoff", "--proto", "=https,http", "--proto-redir", redirects, "--connect-timeout", "10", "--max-time", "30", "--max-filesize", MAX_DOWNLOAD, "--", url.clone()] { std.sys.arg(mut command, a) }
         let output = std.sys.Process.run(command) catch {
             std.sys.IoError { .. } => { return .Failed("Can't start curl, which gets pages from the web") }
             std.sys.Nonzero { output } => { problem = fetch_problem(output.status); if output.status is .Code { code } && code == 22 { continue }; return .Failed(problem) }
         }
-        let text = output.stdout
+        // The last line is the address that the page was at in the end, which its links start from.
+        let cut = std.text.rfind(output.stdout, "\n") ?? 0
+        let text = output.stdout[0..cut].clone()
+        let found = output.stdout[batatui.min(cut + 1, output.stdout.len())..].trim().clone()
+        if is_binary(text) { return .Failed("That isn't a text file") }
         let start = small_letters(text[0..std.text.floor_char_boundary(text, batatui.min(text.len(), 200))].trim().clone())
         if start.starts_with("<!doctype html") || start.starts_with("<html") { return .Failed("That is a web page and not a Markdown file") }
-        return .Page { address: url.clone(), text }
+        return .Page { address: if is_remote(found) { found } else { url.clone() }, text }
     }
     .Failed(problem)
 }

@@ -2430,3 +2430,25 @@ test "the files and the search stay in the folder while reading from the web" {
     press(mut app, "e")
     assert app.explorer.root == "/home/me"
 }
+
+test "GitLab projects can be in groups in groups" {
+    assert file_addresses("https://gitlab.com/g/s/p/-/blob/main/x.md") == ["https://gitlab.com/g/s/p/-/raw/main/x.md"]
+    assert file_addresses("https://gitlab.com/g/s/p")[0] == "https://gitlab.com/g/s/p/-/raw/HEAD/README.md"
+    assert file_addresses("https://gitlab.com/a/b/blob/main/x.md") == ["https://gitlab.com/a/b/-/raw/main/x.md"]
+    assert file_addresses("https://gitlab.com/a/b/-/issues/1") == ["https://gitlab.com/a/b/-/issues/1"]
+}
+
+test "links from the top of a project skip its version" {
+    assert resolve("https://raw.githubusercontent.com/a/b/refs/heads/main/docs/x.md", "/LICENSE.md") == "https://raw.githubusercontent.com/a/b/refs/heads/main/LICENSE.md"
+    assert resolve("https://gitlab.com/g/s/p/-/raw/HEAD/docs/x.md", "/LICENSE.md") == "https://gitlab.com/g/s/p/-/raw/HEAD/LICENSE.md"
+    assert resolve("https://gitlab.com/g/s/p/-/raw/HEAD/docs/x.md", "y.md") == "https://gitlab.com/g/s/p/-/raw/HEAD/docs/y.md"
+}
+
+test "what comes after a question mark stays in links on the web" {
+    let app = App.new("https://x.org/a.md", parse("[a](guide.md?version=2#s)"))
+    let _ = screen(mut app, 40, 10)
+    press(mut app, "l\r")
+    assert app.request is .Some(r) && r.path == "https://x.org/guide.md?version=2" && r.section == "s"
+    let doc = read_document("https://x.org/main.py?v=1", "# not a heading\n")
+    assert doc.headings.is_empty() && doc.blocks.len() == 1
+}
