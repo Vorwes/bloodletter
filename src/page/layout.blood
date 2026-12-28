@@ -233,6 +233,7 @@ priv fn extend_link(mut links: Vec<LinkSpan>, x: u64, g: Glyph) {
 }
 
 priv fn lay_code(mut page: Page, block: Block, index: u64, mut group: u64, language: str, source: str, room: u64) {
+    if small_letters(language) == "mermaid" && lay_diagram(mut page, block, index, mut group, source, room) { return }
     if language == "math" && lay_formula(mut page, block, index, mut group, source, room) { return }
     let lexer = syntax.start(colors_for(language))
     let tones: Vec<syntax.Span> = []
@@ -279,6 +280,41 @@ priv fn lay_formula(mut page: Page, block: Block, index: u64, mut group: u64, so
         let from = page.rows.len()
         push_row(mut page, block, index, group, gs, Cut { start: 0, end: gs.len(), glue: false }, "")
         set_below(mut page, from, batatui.min(y, lines))
+    }
+    true
+}
+
+/// Draws a diagram in the same place as a formula. Does nothing for one that can't be read or is too wide.
+priv fn lay_diagram(mut page: Page, block: Block, index: u64, mut group: u64, source: str, room: u64) -> bool {
+    let .Some(c) = draw_diagram(source, room) else { return false }
+    // Only the part with something on it.
+    let (x0, x1): (u64, u64) = (c.w, 0)
+    let (y0, y1): (u64, u64) = (c.h, 0)
+    for y in 0..c.h {
+        for x in 0..c.w {
+            let i = y * c.w + x
+            if c.joints[i] == 0 && c.text[i].trim().is_empty() { continue }
+            x0 = batatui.min(x0, x)
+            x1 = batatui.max(x1, x + 1)
+            y0 = batatui.min(y0, y)
+            y1 = batatui.max(y1, y + 1)
+        }
+    }
+    if x1 <= x0 || x1 - x0 > room { return false }
+    let left = if block.rest.is_empty() { (room - (x1 - x0)) / 2 } else { 0 }
+    for y in y0..y1 {
+        let gs: Vec<Glyph> = []
+        push_glyphs(mut gs, std.text.repeat(" ", left), batatui.Style {}, "")
+        for x in x0..x1 {
+            let i = y * c.w + x
+            // The second half of a wide character.
+            if c.text[i] == "\0" { continue }
+            let text = if !c.text[i].is_empty() { c.text[i].clone() } else if c.dotted[i] && (c.joints[i] & (LEFT | RIGHT)) == 0 && c.joints[i] != 0 { "┆" } else if c.dotted[i] && (c.joints[i] & (UP | DOWN)) == 0 { "┄" } else { JOINTS[c.joints[i].to_u64()].clone() }
+            let style = match c.inks[i] { .Line => page.theme.muted_style(), .Border => page.theme.marker_style(), .Text => batatui.Style {}, .Label => page.theme.count_style() }
+            push_glyphs(mut gs, text, style, "")
+        }
+        group += 1
+        push_row(mut page, block, index, group, gs, Cut { start: 0, end: gs.len(), glue: false }, "")
     }
     true
 }

@@ -2696,3 +2696,67 @@ test "pictures stay off when going back" {
     press(mut app, "B")
     assert app.path == "/w/a.md" && app.page.to_text() == "[image: x]\n"
 }
+
+priv fn mermaid_page(source: str, width: u64) -> str { shown("```mermaid\n$source\n```", width) }
+
+test "flowcharts are drawn with boxes and arrows" {
+    let page = mermaid_page("flowchart TD\nA[Start] --> B{Is it?}\nB -->|Yes| C(Fine)", 40)
+    let lines: Vec<str> = []
+    for l in page.split("\n") { if !l.trim().is_empty() { lines.push(l.trim().clone()) } }
+    assert lines[0] == "┌───────┐" && lines[1] == "│ Start │" && page.contains("▼") && page.contains("╱────────╲") && page.contains("Yes") && page.contains("│ Fine │") && page.contains("╰──────╯")
+    let group = mermaid_page("graph LR\nsubgraph one [Group one]\nA --> B\nend\nB -.-> C", 60)
+    assert group.contains("┌─ Group one ─") && group.contains("►│ B │") && group.contains("┄") && group.contains("►│ C │")
+}
+
+test "state and class diagrams have their own marks" {
+    let states = mermaid_page("stateDiagram-v2\n[*] --> Idle\nIdle --> [*]: stop", 40)
+    assert states.contains("●") && states.contains("◉") && states.contains("stop") && states.contains("│ Idle │")
+    let classes = mermaid_page("classDiagram\nAnimal <|-- Dog\nAnimal : +eat() void\nDog *-- Tail", 50)
+    assert classes.contains("△") && classes.contains("◆") && classes.contains("│ +eat() void │") && classes.contains("├─────────────┤")
+}
+
+test "sequence diagrams have a line for everyone" {
+    assert mermaid_page("sequenceDiagram\nAlice->>Bob: Hello\nBob-->>Alice: Hi", 24) == "
+   ┌───────┐ ┌─────┐
+   │ Alice │ │ Bob │
+   └───────┘ └─────┘
+       │ Hello  │
+       ├───────►┤
+       │  Hi    │
+       ├◄┄┄┄┄┄┄┄┤
+       │        │
+"[1..]
+    let all = mermaid_page("sequenceDiagram\nautonumber\nactor A\nloop Often\nA->>B: one\nB->>B: two\nend\nalt yes\nB-xA: no\nelse\nNote over A,B: hm<br>ok\nend", 60)
+    assert all.contains("─ loop Often ─") && all.contains("1. one") && all.contains("2. two") && all.contains("─ else ─") && all.contains("×") && all.contains("hm") && all.contains("ok")
+}
+
+test "pie charts are bars" {
+    assert mermaid_page("pie showData title Pets\n\"Dogs\" : 3\n\"Cats\" : 1", 30).contains("Dogs  ████") && mermaid_page("pie\n\"Dogs\" : 3\n\"Cats\" : 1", 30).contains("25%")
+}
+
+test "diagrams that can't be drawn show their source" {
+    for source in ["flowchart TD\nA[", "gantt\ntitle x", "sequenceDiagram\nA->>B: ${std.text.repeat("x", 60)}", ""] {
+        assert mermaid_page(source, 40).replace("↪", "").replace("\n", "").contains(source.split("\n")[0])
+    }
+}
+
+test "long text in a diagram wraps in its box" {
+    let page = mermaid_page("graph LR\nA[${std.text.repeat("long ", 20)}] --> B", 40)
+    assert page.contains("│ long long long long long │") && page.contains("│ B │")
+}
+
+test "diagrams stay within the page, whatever is in them" {
+    let sources: Vec<str> = [
+        "graph TD\nA[漢字の箱] --> B[\"#27;[31mred\"]\nA --> A\nB --> C & D & E\nC --> A\nE -.-> D"
+        "graph BT\nA --o B\nB --x C\nC <--> A"
+        "graph RL\nsubgraph s\nA\nend\ns --> B\nB --> s"
+        "sequenceDiagram\nparticipant 漢 as 漢字\nNote left of 漢: left\nNote right of 漢: right\n漢->>漢: self\nrect rgb(1,2,3)\nopt x\n漢->>B: \nend\nend"
+        "stateDiagram-v2\nstate f <<fork>>\n[*] --> f\nf --> A\nf --> B\nstate A {\n[*] --> x\n}"
+    ]
+    for source in sources {
+        for width in [30u64, 60, 100] {
+            for line in mermaid_page(source, width).split("\n") { assert batatui.width(line) <= width && !line.contains("\x1b") && !line.contains("\0") }
+        }
+    }
+    assert mermaid_page("graph TD\nA --> B", 40).contains("▼") && shown("- one\n\n  ```mermaid\n  graph TD\n  A --> B\n  ```", 40).contains("\n  ┌───┐\n")
+}

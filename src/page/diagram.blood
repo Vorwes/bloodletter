@@ -1,0 +1,349 @@
+namespace bloodletter
+
+// Mermaid diagrams, drawn with lines and boxes of text. The package works out where everything goes, in points. A cell
+// of the terminal counts as 8 points wide and 16 high, so what it places next to each other also fits here.
+
+const CELL_WIDTH: f32 = 8.0
+const CELL_HEIGHT: f32 = 16.0
+/// A diagram with more rows than this shows as its source.
+const MAX_DIAGRAM_ROWS: u64 = 1000
+
+/// The ways a line goes from the middle of a cell.
+const UP: u8 = 1
+const DOWN: u8 = 2
+const LEFT: u8 = 4
+const RIGHT: u8 = 8
+/// The character for each way of adding them up.
+const JOINTS: [str; 16] = [" ", "│", "│", "│", "─", "┘", "┐", "┤", "─", "└", "┌", "├", "─", "┴", "┬", "┼"]
+
+@derive(Copy, Eq)
+priv enum Ink { Line, Border, Text, Label }
+
+/// A cell of the canvas.
+@derive(Copy, Eq)
+priv struct Dot { x: u64, y: u64 }
+
+/// Cells to draw on. A cell has a character, or lines that join with others.
+priv struct Canvas { w: u64, h: u64, joints: Vec<u8>, dotted: Vec<bool>, text: Vec<str>, inks: Vec<Ink> }
+
+priv fn new_canvas(w: u64, h: u64) -> Canvas {
+    let n = w * h
+    Canvas { w, h, joints: Vec.filled(n, 0), dotted: Vec.filled(n, false), text: Vec.filled(n, ""), inks: Vec.filled(n, .Line) }
+}
+
+/// Adds to the line in a cell. Outside the canvas nothing happens.
+priv fn join(mut c: Canvas, x: u64, y: u64, ways: u8, dotted: bool, ink: Ink) {
+    if x >= c.w || y >= c.h { return }
+    let i = y * c.w + x
+    c.dotted[i] = dotted && (c.joints[i] == 0 || c.dotted[i])
+    c.joints[i] = c.joints[i] | ways
+    c.inks[i] = ink
+}
+
+/// Draws a straight line between two cells in the same row or column.
+priv fn line_to(mut c: Canvas, a: Dot, b: Dot, dotted: bool, ink: Ink) {
+    let (x0, x1) = (batatui.min(a.x, b.x), batatui.max(a.x, b.x))
+    let (y0, y1) = (batatui.min(a.y, b.y), batatui.max(a.y, b.y))
+    for x in x0..x1 { join(mut c, x, y0, RIGHT, dotted, ink); join(mut c, x + 1, y0, LEFT, dotted, ink) }
+    for y in y0..y1 { join(mut c, x1, y, DOWN, dotted, ink); join(mut c, x1, y + 1, UP, dotted, ink) }
+}
+
+/// Writes text over whatever is there.
+priv fn put(mut c: Canvas, x: u64, y: u64, text: str, ink: Ink) {
+    if y >= c.h { return }
+    let at: u64 = 0
+    let col = x
+    while at < text.len() {
+        let cluster = std.text.cluster_at(text, at)
+        if cluster.width > 0 {
+            if col + cluster.width > c.w { return }
+            for k in 0..cluster.width {
+                let i = y * c.w + col + k
+                c.joints[i] = 0
+                // The second cell of a wide character has no text of its own.
+                c.text[i] = if k == 0 { text[at..cluster.end].clone() } else { "\0" }
+                c.inks[i] = ink
+            }
+            col += cluster.width
+        }
+        at = cluster.end
+    }
+}
+
+/// Writes text with its middle at a column. A line on the same row stops one cell before it.
+priv fn put_label(mut c: Canvas, x: u64, y: u64, text: str) {
+    let start = batatui.sub(x, batatui.width(text) / 2)
+    for side in [batatui.sub(start, 1), start + batatui.width(text)] {
+        if side < c.w && y < c.h && (c.joints[y * c.w + side] & (LEFT | RIGHT)) != 0 { put(mut c, side, y, " ", .Line) }
+    }
+    put(mut c, start, y, text, .Label)
+}
+
+/// A box with lines of text in its middle. An empty line in a `ruled` one is a line across.
+priv struct Frame { x: u64, y: u64, w: u64, h: u64, lines: Vec<str>, corners: str, ruled: bool }
+
+priv fn put_frame(mut c: Canvas, f: Frame) {
+    if f.h == 1 { put(mut c, f.x, f.y, f.lines[0], .Border); return }
+    let corners: Vec<str> = []
+    for k in f.corners.chars() { let s = ""; std.text.push_scalar(mut s, k); corners.push(s) }
+    let across = std.text.repeat("─", f.w - 2)
+    put(mut c, f.x, f.y, "${corners[0]}$across${corners[1]}", .Border)
+    for i in 0..f.lines.len() {
+        let y = f.y + 1 + i
+        if f.ruled && f.lines[i].is_empty() { put(mut c, f.x, y, "├$across┤", .Border); continue }
+        put(mut c, f.x, y, "│${std.text.repeat(" ", f.w - 2)}│", .Border)
+        let spare = batatui.sub(f.w - 2, batatui.width(f.lines[i]))
+        put(mut c, f.x + 1 + (if f.ruled { 1 } else { spare / 2 }), y, f.lines[i], .Text)
+    }
+    put(mut c, f.x, f.y + f.h - 1, "${corners[2]}$across${corners[3]}", .Border)
+}
+
+priv fn columns(points: f32) -> u64 { if points <= 0.0 { 0 } else { (points / CELL_WIDTH).to_u64() } }
+priv fn rows_down(points: f32) -> u64 { if points <= 0.0 { 0 } else { (points / CELL_HEIGHT).to_u64() } }
+
+/// Text takes as many points as its cells are wide.
+priv struct CellMeasure {}
+
+impl mermaid.TextMeasure for CellMeasure {
+    fn measure_line(_m: Self, text: str, _font: mermaid.FontSpec) -> mermaid.TextBox {
+        mermaid.TextBox { w: batatui.width(text).to_f32() * CELL_WIDTH, h: CELL_HEIGHT }
+    }
+    fn measure_wrap(_m: Self, text: str, _font: mermaid.FontSpec, _max_w: f32) -> mermaid.TextBox {
+        mermaid.TextBox { w: batatui.width(text).to_f32() * CELL_WIDTH, h: CELL_HEIGHT }
+    }
+}
+
+/// Draws a Mermaid diagram, or returns nothing if it can't be read or is too wide.
+priv fn draw_diagram(source: str, room: u64) -> Option<Canvas> {
+    let diagram = mermaid.parse(source) catch { _ => { return .None } }
+    if diagram is .Sequence(s) { return draw_sequence(s, room) }
+    if diagram is .Pie(p) { return draw_pie(p, room) }
+    let style = mermaid.Style {
+        max_width: room.to_f32() * CELL_WIDTH, min_scale: 1.0, padding: 8.0, node_spacing: 32.0, rank_spacing: 64.0
+        node_pad_x: 16.0, node_pad_y: 16.0, min_node_w: 40.0, min_node_h: 48.0, wrap_width: 240.0
+        ..mermaid.Style.dark()
+    }
+    let scene = mermaid.layout_with(diagram, style, CellMeasure {}) catch { _ => { return .None } }
+    // The edges of the canvas stay empty, and are cut off later.
+    let (w, h) = (columns(scene.width) + 3, rows_down(scene.height) + 3)
+    if w > room * 2 + 8 || h > MAX_DIAGRAM_ROWS { return .None }
+    let c = new_canvas(w, h)
+    for g in scene.subgraphs {
+        let (a, b) = (Dot { x: columns(g.rect.x), y: rows_down(g.rect.y) }, Dot { x: columns(g.rect.x + g.rect.w) + 1, y: rows_down(g.rect.y + g.rect.h) + 1 })
+        line_to(mut c, a, Dot { x: b.x, y: a.y }, false, .Line)
+        line_to(mut c, a, Dot { x: a.x, y: b.y }, false, .Line)
+        line_to(mut c, Dot { x: b.x, y: a.y }, b, false, .Line)
+        line_to(mut c, Dot { x: a.x, y: b.y }, b, false, .Line)
+    }
+    let frames: Vec<Frame> = []
+    for n in scene.nodes { frames.push(frame_of(scene, n)) }
+    let taken: Vec<Turn> = []
+    let heads: Vec<(Dot, str)> = []
+    for e in scene.edges { if e.line != .Invisible { draw_edge(mut c, scene, frames, diagram, e, mut taken, mut heads) } }
+    for f in frames { put_frame(mut c, f) }
+    for g in scene.subgraphs { if !g.title.is_empty() { put(mut c, columns(g.rect.x) + 2, rows_down(g.rect.y), " ${g.title} ", .Label) } }
+    for l in scene.labels { if l.is_edge_label { put_label(mut c, columns(l.x + l.w / 2.0), rows_down(l.y + l.h / 2.0), clean(l.text)) } }
+    for head in heads { put(mut c, head.0.x, head.0.y, head.1, .Line) }
+    .Some(c)
+}
+
+/// The box of a node, around the middle of where the package put it.
+priv fn frame_of(scene: mermaid.Scene, n: mermaid.LayoutNode) -> Frame {
+    let ruled = scene.kind == .Class
+    let lines: Vec<str> = []
+    if ruled {
+        // Its name, attributes and methods have lines between them, which show as a larger step.
+        let last: f32 = 0.0
+        for l in scene.labels {
+            if l.is_edge_label || l.x + 1.0 < n.rect.x || l.x > n.rect.x + n.rect.w || l.y < n.rect.y || l.y > n.rect.y + n.rect.h { continue }
+            if !lines.is_empty() && l.y - last > CELL_HEIGHT * 1.5 { lines.push("") }
+            last = l.y
+            lines.push(clean(l.text))
+        }
+    } else { for l in n.lines { lines.push(clean(l)) } }
+    let widest: u64 = 0
+    for l in lines { widest = batatui.max(widest, batatui.width(l)) }
+    let (mid_x, mid_y) = (columns(n.rect.x + n.rect.w / 2.0), rows_down(n.rect.y + n.rect.h / 2.0))
+    if widest == 0 && !ruled {
+        // The start and the end of a state diagram, and the bars where it splits.
+        let bar = n.rect.w > n.rect.h * 2.0
+        let mark = if bar { std.text.repeat("━", batatui.max(3, columns(n.rect.w))) } else if n.key.contains("end") { "◉" } else { "●" }
+        let w = batatui.width(mark)
+        return Frame { x: batatui.sub(mid_x, w / 2), y: mid_y, w, h: 1, lines: [mark], corners: "", ruled: false }
+    }
+    let (w, h) = (widest + 4, lines.len() + 2)
+    let corners = match n.shape {
+        .Rounded | .Stadium | .Circle | .DoubleCircle | .Cylinder => "╭╮╰╯"
+        .Diamond | .Hexagon => "╱╲╲╱"
+        _ => "┌┐└┘"
+    }
+    Frame { x: batatui.sub(mid_x, w / 2), y: batatui.sub(mid_y, h / 2), w, h, lines, corners, ruled }
+}
+
+@derive(Copy, Eq)
+priv enum Side { Top, Bottom, Before, After }
+
+/// A stretch across that an edge uses to change its column, or its row if the diagram goes sideways.
+@derive(Copy)
+priv struct Turn { at: u64, from: u64, to: u64, start: u64, end: u64, sideways: bool }
+
+/// The cell next to a box where an edge starts or ends, and the side of the box.
+priv fn port(f: Frame, r: mermaid.Rect, p: mermaid.Pt) -> (Dot, Side) {
+    let dx = (p.x - (r.x + r.w / 2.0)) / std.f32.max(r.w, 1.0)
+    let dy = (p.y - (r.y + r.h / 2.0)) / std.f32.max(r.h, 1.0)
+    if std.f32.abs(dy) >= std.f32.abs(dx) {
+        let x = batatui.min(batatui.max(columns(p.x), f.x + (if f.w > 2 { 1 } else { 0 })), f.x + batatui.sub(f.w, 2))
+        return if dy < 0.0 { (Dot { x, y: batatui.sub(f.y, 1) }, .Top) } else { (Dot { x, y: f.y + f.h }, .Bottom) }
+    }
+    let y = batatui.min(batatui.max(rows_down(p.y), f.y + (if f.h > 2 { 1 } else { 0 })), f.y + batatui.sub(f.h, 2))
+    if dx < 0.0 { (Dot { x: batatui.sub(f.x, 1), y }, .Before) } else { (Dot { x: f.x + f.w, y }, .After) }
+}
+
+priv fn draw_edge(mut c: Canvas, scene: mermaid.Scene, frames: Vec<Frame>, diagram: mermaid.Diagram, e: mermaid.LayoutEdge, mut taken: Vec<Turn>, mut heads: Vec<(Dot, str)>) {
+    let last = e.waypoints.len()
+    let (from, to) = (scene_node(scene, e.from), scene_node(scene, e.to))
+    if last < 2 || from == scene.nodes.len() || to == scene.nodes.len() { return }
+    let dotted = e.line == .Dotted
+    let (mark_from, mark_to) = marks(diagram, e)
+    if e.self_loop {
+        let f = frames[from]
+        let (a, b) = (Dot { x: f.x + f.w, y: f.y }, Dot { x: f.x + f.w, y: f.y + f.h - 1 })
+        line_to(mut c, a, Dot { x: a.x + 2, y: a.y }, dotted, .Line)
+        line_to(mut c, Dot { x: a.x + 2, y: a.y }, Dot { x: b.x + 2, y: b.y }, dotted, .Line)
+        line_to(mut c, Dot { x: b.x + 2, y: b.y }, b, dotted, .Line)
+        if !mark_to.is_empty() { heads.push((b, pointed(mark_to, .After))) }
+        return
+    }
+    let (first_box, first_rect) = end_box(scene, frames, e.from_subgraph, from)
+    let (last_box, last_rect) = end_box(scene, frames, e.to_subgraph, to)
+    let (start, out) = port(first_box, first_rect, e.waypoints[0])
+    let (end, into) = port(last_box, last_rect, e.waypoints[last - 1])
+    let stops: Vec<Dot> = [start]
+    for i in 1..last - 1 { stops.push(Dot { x: columns(e.waypoints[i].x), y: rows_down(e.waypoints[i].y) }) }
+    if last == 2 && e.label_rect is .Some(r) { stops.push(Dot { x: columns(r.x + r.w / 2.0), y: rows_down(r.y + r.h / 2.0) }) }
+    stops.push(end)
+    // Straight lines where the boxes are wide enough for it.
+    start = lined_up(start, out, first_box, stops[1])
+    stops[0] = start
+    end = lined_up(end, into, last_box, stops[stops.len() - 2])
+    stops[stops.len() - 1] = end
+    let sideways = out == .Before || out == .After
+    let ends_sideways = into == .Before || into == .After
+    for i in 1..stops.len() {
+        let (a, b) = (stops[i - 1], stops[i])
+        if i + 1 == stops.len() && ends_sideways != sideways {
+            // One corner is enough.
+            let corner = if sideways { Dot { x: b.x, y: a.y } } else { Dot { x: a.x, y: b.y } }
+            line_to(mut c, a, corner, dotted, .Line)
+            line_to(mut c, corner, b, dotted, .Line)
+            continue
+        }
+        if (sideways && a.y == b.y) || (!sideways && a.x == b.x) { line_to(mut c, a, b, dotted, .Line); continue }
+        let at = turn_at(mut taken, a, b, sideways, from, to)
+        let (p, q) = if sideways { (Dot { x: at, y: a.y }, Dot { x: at, y: b.y }) } else { (Dot { x: a.x, y: at }, Dot { x: b.x, y: at }) }
+        line_to(mut c, a, p, dotted, .Line)
+        line_to(mut c, p, q, dotted, .Line)
+        line_to(mut c, q, b, dotted, .Line)
+    }
+    // An edge of a single cell has no line yet.
+    if start.x == end.x && start.y == end.y { join(mut c, start.x, start.y, if sideways { LEFT | RIGHT } else { UP | DOWN }, dotted, .Line) }
+    if !mark_from.is_empty() { heads.push((start, pointed(mark_from, out))) }
+    if !mark_to.is_empty() { heads.push((end, pointed(mark_to, into))) }
+}
+
+priv fn scene_node(scene: mermaid.Scene, id: mermaid.NodeId) -> u64 {
+    for i in 0..scene.nodes.len() { if scene.nodes[i].id == id { return i } }
+    scene.nodes.len()
+}
+
+/// Moves the end of an edge along its box, to be in line with the cell it goes to.
+priv fn lined_up(at: Dot, side: Side, f: Frame, next: Dot) -> Dot {
+    if side == .Top || side == .Bottom {
+        return if next.x > f.x && next.x + 1 < f.x + f.w { Dot { x: next.x, y: at.y } } else { at }
+    }
+    if next.y > f.y && next.y + 1 < f.y + f.h { Dot { x: at.x, y: next.y } } else { at }
+}
+
+/// The box an edge meets: its node, or the group around it.
+priv fn end_box(scene: mermaid.Scene, frames: Vec<Frame>, group: Option<mermaid.SubgraphId>, node: u64) -> (Frame, mermaid.Rect) {
+    if group is .Some(id) {
+        for g in scene.subgraphs {
+            if g.id != id { continue }
+            let (x, y) = (columns(g.rect.x), rows_down(g.rect.y))
+            let f = Frame { x, y, w: columns(g.rect.x + g.rect.w) + 2 - x, h: rows_down(g.rect.y + g.rect.h) + 2 - y, lines: [], corners: "", ruled: false }
+            return (f, g.rect)
+        }
+    }
+    (frames[node].clone(), scene.nodes[node].rect)
+}
+
+/// Finds a free row, or column, to go across between two cells. Edges that share an end can share it.
+priv fn turn_at(mut taken: Vec<Turn>, a: Dot, b: Dot, sideways: bool, start: u64, end: u64) -> u64 {
+    let (p, q) = if sideways { (a.x, b.x) } else { (a.y, b.y) }
+    let (from, to) = if sideways { (batatui.min(a.y, b.y), batatui.max(a.y, b.y)) } else { (batatui.min(a.x, b.x), batatui.max(a.x, b.x)) }
+    let (low, high) = (batatui.min(p, q), batatui.max(p, q))
+    let middle = (low + high) / 2
+    let best = middle
+    for step in 0..=high - low {
+        // One further from the middle each time, on both sides. Never where the arrow is, if there is room.
+        let at = if step % 2 == 0 { middle + step / 2 } else { batatui.sub(middle, step / 2 + 1) }
+        if at < low || at > high || (at == q && high > low) { continue }
+        let free = for t in taken { if t.at == at && t.sideways == sideways && t.from <= to && from <= t.to && t.start != start && t.end != end { break false } } else { true }
+        if free { best = at; break }
+    }
+    taken.push(Turn { at: best, from, to, start, end, sideways })
+    best
+}
+
+/// What the ends of an edge look like: `>` for an arrow, `|` for a hollow one, or the mark itself.
+priv fn marks(diagram: mermaid.Diagram, e: mermaid.LayoutEdge) -> (str, str) {
+    if diagram is .Class(d) {
+        let i = mermaid.EdgeId.index(e.id)
+        return if i < d.relations.len() { (class_mark(d.relations[i].from_marker), class_mark(d.relations[i].to_marker)) } else { ("", "") }
+    }
+    (edge_mark(e.head_from), edge_mark(e.head_to))
+}
+
+priv fn edge_mark(head: mermaid.ArrowHead) -> str {
+    match head { .None => "", .Normal => ">", .Circle => "○", .Cross => "×" }
+}
+
+priv fn class_mark(m: mermaid.ClassDiagram.Marker) -> str {
+    match m { .Plain => "", .Arrow => ">", .Triangle => "|", .FilledDiamond => "◆", .HollowDiamond => "◇" }
+}
+
+/// The mark turned to the side of the box it touches.
+priv fn pointed(mark: str, side: Side) -> str {
+    if mark != ">" && mark != "|" { return mark.clone() }
+    let full = mark == ">"
+    match side {
+        .Top => if full { "▼" } else { "▽" }
+        .Bottom => if full { "▲" } else { "△" }
+        .Before => if full { "►" } else { "▷" }
+        .After => if full { "◄" } else { "◁" }
+    }
+}
+
+const PIE_BAR: u64 = 30
+
+/// Draws a pie chart as bars, which are easier to compare in a terminal.
+priv fn draw_pie(p: mermaid.Pie, room: u64) -> Option<Canvas> {
+    let total: f64 = 0.0
+    let widest: u64 = 0
+    for s in p.slices { total += s.value; widest = batatui.max(widest, batatui.width(clean(s.label))) }
+    let title = clean(p.title ?? "")
+    let head = if title.is_empty() { 0 } else { 2 }
+    if p.slices.is_empty() || total <= 0.0 || room < widest + 20 || p.slices.len() > MAX_DIAGRAM_ROWS { return .None }
+    let c = new_canvas(room, p.slices.len() + head)
+    let bar = batatui.min(PIE_BAR, room - widest - 18)
+    put(mut c, 0, 0, title, .Label)
+    for i in 0..p.slices.len() {
+        let share = p.slices[i].value / total
+        let length = batatui.max(1, (share * bar.to_f64() + 0.5).to_u64())
+        put(mut c, 0, head + i, clean(p.slices[i].label), .Text)
+        put(mut c, widest + 2, head + i, std.text.repeat("█", length), .Border)
+        let value = if p.show_data { " (${p.slices[i].value})" } else { "" }
+        put(mut c, widest + length + 3, head + i, "${(share * 100.0 + 0.5).to_u64()}%$value", .Label)
+    }
+    .Some(c)
+}
