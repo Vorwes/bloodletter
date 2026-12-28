@@ -5,7 +5,7 @@ namespace bloodletter
 const PLOT_ROWS: u64 = 12
 /// The largest number with digits after the point, and without.
 const MOST_EXACT: f64 = 1000000000000.0
-const MOST_PLOTTED: f64 = 100000000000000000.0
+const MOST_PLOTTED: f64 = 900000000000000.0
 /// What the bars of the first, second, third and fourth list of numbers are made of.
 const FILLS: [str; 4] = ["█", "▒", "▓", "░"]
 

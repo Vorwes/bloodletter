@@ -154,7 +154,7 @@ priv fn push_services(mut out: str, services: Vec<Service>, group: Option<u64>, 
 
 /// A block, or a group of them if it has parts. A space has no text and no border. One that is `linked` comes from a line
 /// between blocks, and is only new if there is no other with its id.
-priv struct Tile { id: str = "", label: str = "", span: u64 = 1, space: bool = false, round: bool = false, group: bool = false, linked: bool = false, columns: u64 = 0, parts: Vec<Tile> = [] }
+priv struct Tile { id: str = "", label: str = "", span: u64 = 1, space: bool = false, round: bool = false, group: bool = false, linked: bool = false, title_room: u64 = 0, columns: u64 = 0, parts: Vec<Tile> = [] }
 
 /// A line between two blocks, and what its ends look like.
 priv struct TileLink { from: str, to: str, label: str, back: str, head: str }
@@ -229,11 +229,13 @@ priv fn read_tiles(lines: Vec<str>, mut i: u64, mut links: Vec<TileLink>, depth:
             let inner = read_tiles(lines, mut i, mut links, depth + 1)
             let .Some(tile) = inner else { return .None }
             if line.starts_with("block:") {
-                let .Some(names) = tiles_in(line["block:".len()..].clone()) else { return .None }
-                if names.len() != 1 { return .None }
-                tile.id = names[0].id.clone()
-                tile.span = names[0].span
-                if names[0].label != tile.id { tile.label = names[0].label.clone() }
+                let header = line["block:".len()..].trim().clone()
+                let names = tiles_in(header) ?? []
+                if names.len() == 1 {
+                    tile.id = names[0].id.clone()
+                    tile.span = names[0].span
+                    if names[0].label != tile.id { tile.label = names[0].label.clone() }
+                } else { tile.id = header[0..header.find(":") ?? header.len()].trim().clone() }
             }
             group.parts.push(tile)
             continue
@@ -279,24 +281,26 @@ priv fn next_arrow(bare: str, start: u64) -> Option<Arrow> {
         let round = (head == 'x' || head == 'o') && end + 1 < bare.len() && bare.byte(end + 1) == ' '
         if head != '>' && !round { head = ' ' }
         let back: u8 = if at > start { bare.byte(at - 1) } else { ' ' }
-        let begins = (back == 'x' || back == 'o') && at > start + 1 && bare.byte(at - 2) == ' '
+        let begins = (back == 'x' || back == 'o') && at > start + 1 && bare.byte(at - 2) == ' ' && !bare[start..at - 1].trim().is_empty()
         if back != '<' && !begins { back = ' ' }
         return .Some(Arrow { from: if back == ' ' { at } else { at - 1 }, to: if head == ' ' { end } else { end + 1 }, back, head, open: head == ' ' && end == at + 2 })
     }
     .None
 }
 
-/// The second half of an arrow with its label in the middle, which has the same kind of line as the first.
+/// The second half of an arrow with its label in the middle. The same kind of line as in the first half comes before others.
 priv fn closing_arrow(bare: str, first: Arrow) -> Option<Arrow> {
     let start = bare[first.from..first.to]
     let kind = if start.contains("==") { "==" } else if start.contains("-.") { ".-" } else { "--" }
     let at = first.to
     while next_arrow(bare, at) is .Some(a) {
         let from = bare.find_from(kind, a.from) ?? a.to
+        // Without a space in front, the first dots can be the end of the label.
+        if from < a.to && (bare.byte(a.from - 1) == ' ' || bare.byte(a.from - 1) == '_') { from = a.from }
         if from < a.to { return .Some(Arrow { from, to: a.to, back: ' ', head: a.head, open: false }) }
         at = a.to
     }
-    .None
+    next_arrow(bare, first.to)
 }
 
 priv fn end_mark(letter: u8) -> str { match letter { '<' => "◄", '>' => "►", 'o' => "○", 'x' => "×", _ => "─" } }
@@ -314,12 +318,11 @@ priv fn linked_tiles(line: str, mut links: Vec<TileLink>) -> Option<Vec<Tile>> {
         let .Some(names) = tiles_in(line[at..end].trim().clone()) else { return .None }
         if names.is_empty() { return .None }
         if !out.is_empty() { links.push(TileLink { from: out[out.len() - 1].id.clone(), to: names[0].id.clone(), label, back, head }) }
-        // There can be more blocks in the line. Only the ones next to an arrow can be somewhere else already.
-        let after = !out.is_empty()
-        for i in 0..names.len() {
-            let tile = names[i].clone()
-            tile.linked = (after && i == 0) || (arrow is .Some(_) && i + 1 == names.len())
-            if tile.linked && tile.space { return .None }
+        // There can be more blocks in the line, but there is no line to a space.
+        if (!out.is_empty() && names[0].space) || (arrow is .Some(_) && names[names.len() - 1].space) { return .None }
+        for name in names {
+            let tile = name.clone()
+            tile.linked = !tile.space
             out.push(tile)
         }
         let .Some(first) = arrow else { return .Some(out) }
@@ -358,7 +361,7 @@ priv fn tile_text(texts: Vec<(str, str)>, id: str) -> str {
 }
 
 /// The blocks without the ones that are already somewhere else, and with their texts. Groups that a line goes to show their id.
-priv fn settled(group: Tile, mut placed: Vec<str>, texts: Vec<(str, str)>, links: Vec<TileLink>) -> Tile {
+priv fn settled(group: Tile, mut placed: Vec<str>, texts: Vec<(str, str)>, links: Vec<TileLink>, titles: bool) -> Tile {
     let parts: Vec<Tile> = []
     for part in group.parts {
         if part.linked {
@@ -366,12 +369,14 @@ priv fn settled(group: Tile, mut placed: Vec<str>, texts: Vec<(str, str)>, links
             if known { continue }
             placed.push(part.id.clone())
         }
-        if part.group { parts.push(settled(part, mut placed, texts, links)); continue }
+        if part.group { parts.push(settled(part, mut placed, texts, links, titles)); continue }
         parts.push(Tile { label: tile_text(texts, part.id), ..part.clone() })
     }
     let label = group.label.clone()
     for l in links { if !group.id.is_empty() && (l.from == group.id || l.to == group.id) { label = tile_text(texts, group.id) } }
-    Tile { label, parts, ..group.clone() }
+    // Without room for whole titles, they are as long as the blocks below them.
+    let title_room = if titles { batatui.width(label) } else { 0 }
+    Tile { label, title_room, parts, ..group.clone() }
 }
 
 priv fn link_words(l: TileLink, texts: Vec<(str, str)>) -> str {
@@ -405,7 +410,7 @@ priv fn tile_size(t: Tile) -> (u64, u64) {
     let (columns, _) = tile_rows(t)
     let h: u64 = 0
     for x in heights { h += x }
-    let title = if t.label.is_empty() { 0 } else { batatui.width(t.label) + 6 }
+    let title = if t.title_room == 0 { 0 } else { t.title_room + 6 }
     (batatui.max(title, columns * each + columns - 1 + 4), h + 2)
 }
 
@@ -465,7 +470,9 @@ priv fn draw_blocks(t: ChartText, room: u64) -> Option<Canvas> {
     let placed: Vec<str> = []
     let texts: Vec<(str, str)> = []
     list_tiles(read, mut placed, mut texts)
-    let all = settled(read, mut placed, texts, found)
+    let again = placed.clone()
+    let all = settled(read, mut placed, texts, found, true)
+    if tile_size(all).0 > room { all = settled(read, mut again, texts, found, false) }
     let links: Vec<str> = []
     for l in found { links.push(link_words(l, texts)) }
     if all.parts.is_empty() { return .None }

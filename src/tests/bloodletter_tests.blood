@@ -3688,3 +3688,16 @@ test "more ways to write blocks and their lines" {
     assert group.contains("─ My group ─") && group.contains("My group ──► d") && group.split("┌").len() == 4
     assert mermaid_page("xychart-beta\nline [28e12, 31e12]", 60).contains("31000000000000 │")
 }
+
+test "odd lines between blocks" {
+    let cases: Vec<(str, str)> = [
+        ("a -. text -.-> b", "a ─ text ─► b"), ("a --> x--> b", "x ──► b"), ("a -- text ==> b", "a ─ text ─► b")
+        ("a b c\na b --> c", "b ──► c"), ("block:g:200\na\nend", "│ a "), ("block:\na\nend", "│ a ")
+        ("block:g[\"A fairly long description of this group of services\"]\na\nend", "┌─ A … ─┐")
+    ]
+    for c in cases {
+        let page = mermaid_page("block-beta\ncolumns 3\n${c.0}", 40)
+        let found = page.contains(c.1) && page.split("│ a ").len() == 2
+        assert found
+    }
+}
