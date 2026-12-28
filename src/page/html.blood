@@ -15,7 +15,12 @@ priv struct HtmlReader {
     level: u64 = 0
     open: Vec<OpenTag> = []
     in_table: bool = false
+    /// How many tables are open in a cell of this one.
+    inner: u64 = 0
+    /// The line the table starts on, and how far below it each row is.
+    table_line: u64 = 0
     rows: Vec<Vec<Cell>> = []
+    below: Vec<u64> = []
     /// Set within a cell of the table.
     align: Option<md.Align> = .None
 }
@@ -39,8 +44,15 @@ priv fn read_html(mut b: Builder, source: str) {
         let tag = source[open..end].clone()
         if small_letters(tag_name(tag)) == "pre" && !tag.starts_with("</") {
             let close = std.text.find_fold_from(source, "</pre", end) ?? source.len()
-            end_block(mut b, mut h)
-            preformatted(mut b, source[end..close].clone())
+            let (language, code) = preformatted(source[end..close].clone())
+            if h.align is .Some(_) {
+                new_line(mut h)
+                h.pieces.push(Piece { text: code, code: true })
+            } else {
+                end_table(mut b, mut h)
+                end_block(mut b, mut h)
+                if !code.trim().is_empty() { add(mut b, .Code { language, source: code }, []) }
+            }
             end = close
         } else { html_tag(mut b, mut h, tag) }
         b.line += count_lines(source[open..end])
@@ -104,26 +116,49 @@ priv fn small_text(mut piece: Piece, state: InlineState) {
 priv fn html_tag(mut b: Builder, mut h: HtmlReader, tag: str) {
     let name = tag_name(tag)
     let opens = !tag.starts_with("</")
+    // A table in a cell becomes lines of the cell.
+    if h.inner > 0 && (name == "td" || name == "th" || name == "tr" || name == "table") {
+        if name == "table" { count(mut h.inner, opens) }
+        return new_line(mut h)
+    }
     match name {
         "td" | "th" => {
             end_cell(mut h)
             if !opens { return }
-            if h.rows.is_empty() { h.rows.push([]) }
+            start_table(mut b, mut h)
+            if h.rows.is_empty() { start_row(b, mut h) }
+            name_table(mut b, tag)
             h.align = .Some(match small_letters(attribute(tag, "align") ?? "") { "center" => .Center, "right" => .Right, _ => .None })
             return
         }
         "tr" => {
             end_cell(mut h)
-            if opens && h.in_table { h.rows.push([]) }
+            if !opens { return }
+            start_table(mut b, mut h)
+            start_row(b, mut h)
+            name_table(mut b, tag)
             return
         }
         _ => {}
     }
     // A cell can only have text in it, so that blocks in it are only lines.
-    if h.align is .Some(_) && (is_block_tag(name) || name == "li" || name == "hr") && name != "table" { return new_line(mut h) }
+    if h.align is .Some(_) && (is_block_tag(name) || name == "li" || name == "hr") {
+        if name == "table" && !opens { return end_table(mut b, mut h) }
+        if name == "table" { h.inner = 1 }
+        return new_line(mut h)
+    }
     match name {
         "table" => {
-            if opens && !h.in_table { end_block(mut b, mut h); h.in_table = true } else if !opens { end_table(mut b, mut h) }
+            end_table(mut b, mut h)
+            if !opens { return }
+            start_table(mut b, mut h)
+            name_table(mut b, tag)
+            return
+        }
+        // It goes above the table.
+        "caption" => {
+            end_block(mut b, mut h)
+            h.in_table = false
         }
         "hr" => { end_block(mut b, mut h); add(mut b, .Rule, []) }
         "ul" | "ol" | "li" | "blockquote" => {
@@ -236,6 +271,24 @@ priv fn open_html_item(mut b: Builder, mut h: HtmlReader) {
     h.open.push(OpenTag { name: "li" })
 }
 
+/// Rows and cells can come without a table: Markdown ends HTML at an empty line, also within a table.
+priv fn start_table(mut b: Builder, mut h: HtmlReader) {
+    if h.in_table { return }
+    end_block(mut b, mut h)
+    h.in_table = true
+    if h.rows.is_empty() { h.table_line = b.line }
+}
+
+priv fn start_row(b: Builder, mut h: HtmlReader) {
+    h.rows.push([])
+    h.below.push(batatui.sub(b.line, h.table_line))
+}
+
+/// Links to a part of a table lead to its start.
+priv fn name_table(mut b: Builder, tag: str) {
+    if attribute(tag, "id") is .Some(name) { b.doc.anchors.push(Anchor { name, block: b.doc.blocks.len() }) }
+}
+
 /// Closes a tag and the ones in it. Does nothing if it isn't open.
 priv fn close_tag(mut b: Builder, mut h: HtmlReader, name: str) {
     let found = for t in h.open { if t.name == name { break true } } else { false }
@@ -266,18 +319,26 @@ priv fn end_table(mut b: Builder, mut h: HtmlReader) {
     h.in_table = false
     let columns: u64 = 0
     let rows: Vec<Vec<Cell>> = []
-    for row in std.mem.replace(mut h.rows, []) {
+    let below: Vec<u64> = []
+    let lines = std.mem.replace(mut h.below, [])
+    let read = std.mem.replace(mut h.rows, [])
+    for r in 0..read.len() {
+        let row = read[r].clone()
         if for c in row { if !c.pieces.is_empty() { break false } } else { true } { continue }
         columns = batatui.max(columns, row.len())
-        rows.push(row.clone())
+        rows.push(row)
+        below.push(lines[r])
     }
     if rows.is_empty() { return }
     for row in mut rows { while row.len() < columns { row.push(Cell { pieces: [], align: .None }) } }
-    add(mut b, .Table { rows }, [])
+    let line = b.line
+    b.line = h.table_line
+    add(mut b, .Table { rows, below }, [])
+    b.line = line
 }
 
-/// Adds the code in a `<pre>`.
-priv fn preformatted(mut b: Builder, source: str) {
+/// The language and the code in a `<pre>`.
+priv fn preformatted(source: str) -> (str, str) {
     let out = ""
     let language = ""
     let at: u64 = 0
@@ -294,8 +355,7 @@ priv fn preformatted(mut b: Builder, source: str) {
         at = end
     }
     // A line break right after the tag isn't a part of the code.
-    let code = clean(html.decode_entities(if out.starts_with("\n") { out[1..].clone() } else { out.clone() }))
-    if !code.trim().is_empty() { add(mut b, .Code { language, source: code }, []) }
+    (language, clean(html.decode_entities(if out.starts_with("\n") { out[1..].clone() } else { out.clone() })))
 }
 
 /// Where reading continues after the tag that opens at `open`. Scripts and drawings are left out as a whole.

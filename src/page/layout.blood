@@ -67,7 +67,7 @@ priv fn lay_block(mut page: Page, block: Block, index: u64, mut group: u64) {
         }
         .Rule => { decoration(mut page, block, index, "─", room) }
         .Code { language, source } => { lay_code(mut page, block, index, mut group, language, source, room) }
-        .Table { rows } => { lay_table(mut page, block, index, mut group, rows, room) }
+        .Table { rows, below } => { lay_table(mut page, block, index, mut group, rows, below, room) }
     }
 }
 
@@ -251,7 +251,7 @@ const COLUMN_GAP: str = " │ "
 /// Columns with longer text than this don't get narrower.
 const MIN_COLUMN: u64 = 6
 
-priv fn lay_table(mut page: Page, block: Block, index: u64, mut group: u64, rows: Vec<Vec<Cell>>, room: u64) {
+priv fn lay_table(mut page: Page, block: Block, index: u64, mut group: u64, rows: Vec<Vec<Cell>>, below: Vec<u64>, room: u64) {
     let cells: Vec<Vec<Vec<Glyph>>> = []
     for r in 0..rows.len() {
         let base = if r == 0 { page.theme.heading_style(3) } else { batatui.Style {} }
@@ -260,12 +260,11 @@ priv fn lay_table(mut page: Page, block: Block, index: u64, mut group: u64, rows
         cells.push(row)
     }
     let widths = column_widths(cells, room)
-    if widths.is_empty() { return lay_table_list(mut page, block, index, mut group, cells, room) }
+    if widths.is_empty() { return lay_table_list(mut page, block, index, mut group, cells, below, room) }
     for r in 0..cells.len() {
         let from = page.rows.len()
         lay_table_row(mut page, block, index, mut group, rows[r], cells[r], widths)
-        // The line under the header is one in the file too.
-        set_below(mut page, from, if r == 0 { 0 } else { r + 1 })
+        set_below(mut page, from, below[r])
         if r == 0 {
             let line = ""
             for c in 0..widths.len() {
@@ -278,7 +277,7 @@ priv fn lay_table(mut page: Page, block: Block, index: u64, mut group: u64, rows
 }
 
 /// Shows a table that is too wide as one `header: value` line for each cell, with a line between the rows.
-priv fn lay_table_list(mut page: Page, block: Block, index: u64, mut group: u64, cells: Vec<Vec<Vec<Glyph>>>, room: u64) {
+priv fn lay_table_list(mut page: Page, block: Block, index: u64, mut group: u64, cells: Vec<Vec<Vec<Glyph>>>, below: Vec<u64>, room: u64) {
     for r in 0..cells.len() {
         // The header is in every row already, unless there are none.
         if r == 0 && cells.len() > 1 { continue }
@@ -294,7 +293,7 @@ priv fn lay_table_list(mut page: Page, block: Block, index: u64, mut group: u64,
             group += 1
             lay_text(mut page, block, index, group, gs, room)
         }
-        set_below(mut page, from, if r == 0 { 0 } else { r + 1 })
+        set_below(mut page, from, below[r])
     }
 }
 

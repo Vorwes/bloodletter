@@ -28,7 +28,8 @@ pub enum Kind {
     Paragraph
     Code { language: str, source: str }
     /// The first row is the header.
-    Table { rows: Vec<Vec<Cell>> }
+    /// `below` says how many lines each row is below the start of the table in the file.
+    Table { rows: Vec<Vec<Cell>>, below: Vec<u64> }
     Rule
 }
 
@@ -146,7 +147,10 @@ pub fn parse(source: str) -> Document {
                 .Table { text, layout } => {
                     let table = text.slice(batch.text)
                     let rows = read_table(table, batch.columns[layout.start..layout.end], layout.body, b.numbers, mut inlines)
-                    add(mut b, .Table { rows }, [])
+                    // The line under the header is one in the file too.
+                    let below: Vec<u64> = []
+                    for r in 0..rows.len() { below.push(if r == 0 { 0 } else { r + 1 }) }
+                    add(mut b, .Table { rows, below }, [])
                 }
             }
         }
@@ -227,6 +231,7 @@ priv fn add(mut b: Builder, move kind: Kind, move pieces: Vec<Piece>) {
     let gap = b.doc.blocks.len() > 0 && (!in_tight_list || outer_list_starts)
     b.list_starts = false
     add_anchors(mut b, pieces)
+    if kind is .Table { rows, .. } { for row in rows { for cell in row { add_anchors(mut b, cell.pieces) } } }
     b.doc.blocks.push(Block { kind, pieces, first, rest, gap, gap_prefix })
     b.doc.lines.push(b.line)
 }
@@ -411,14 +416,14 @@ priv fn text_lines(doc: Document) -> Vec<TextLine> {
                     below += 1
                 }
             }
-            .Table { rows } => {
+            .Table { rows, below } => {
                 for r in 0..rows.len() {
                     let text = ""
                     for c in 0..rows[r].len() {
                         if c > 0 { text.push(COLUMN_GAP) }
                         text.push(plain_text(rows[r][c].pieces))
                     }
-                    add_line(mut lines, TextLine { block, below: if r == 0 { 0 } else { r + 1 }, text })
+                    add_line(mut lines, TextLine { block, below: below[r], text })
                 }
             }
         }
