@@ -50,11 +50,20 @@ priv fn run(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Tty, std.sys.Stdio
         return 0
     }
     // Everything after `--diff` is for Git.
-    let for_git = !args.is_empty() && args[0] == "--diff"
-    let .Some(options) = read_options(if for_git { [] } else { args }) else { return wrong_usage() }
+    let own: Vec<str> = []
+    let git: Vec<str> = []
+    let for_git = false
+    for a in args {
+        if for_git { git.push(a.clone()) }
+        else if a == "--diff" && (own.is_empty() || own[own.len() - 1] != "--") { for_git = true }
+        else { own.push(a.clone()) }
+    }
+    let .Some(options) = read_options(own) else { return wrong_usage() }
+    if for_git && options.path is .Some(_) { return wrong_usage() }
     let given = own_path(options.path ?? ".")
     let printing = options.print || !std.sys.Stdio.is_tty(1)
-    let piped = !for_git && !std.sys.Stdio.is_tty(0)
+    let keyboard = std.sys.Stdio.is_tty(0)
+    let piped = !for_git && !keyboard
     let from_pipe = piped && (options.path is .None || given == "-")
     if (printing && options.path is .None || given == "-") && !piped && !for_git { return wrong_usage() }
     let address: Option<str> = if from_pipe { .None } else { find_address(options.path ?? "") }
@@ -68,17 +77,16 @@ priv fn run(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Tty, std.sys.Stdio
     // Links in piped text start from the current folder, as if a file with this name were there.
     let path = if address is .Some(_) { "" } else { full_path(if from_pipe { PIPE_NAME } else { given })? }
     if for_git {
-        for i in 1..args.len() { app.diff_args.push(args[i].clone()) }
+        app.diff_args = git
         match git_changes(app.diff_args) {
             .Err(problem) => { std.sys.Stdio.eprintln("blt: $problem"); return 1 }
             .Ok(changes) => {
                 let (root, text) = changes
                 if text.trim().is_empty() { std.sys.Stdio.eprintln("blt: there are no changes"); return 0 }
-                let folder = if root.is_empty() { full_path(".")? } else { root }
-                let doc = read_document("$folder/$DIFF_NAME", std.bytes.of_str(text))
+                let doc = read_document("$root/$DIFF_NAME", std.bytes.of_str(text))
                 if printing { return print_page(doc, options, app.theme)? }
-                app.explorer.root = folder.clone()
-                app.open("$folder/$DIFF_NAME", move doc, "")
+                app.explorer.root = root.clone()
+                app.open("$root/$DIFF_NAME", move doc, "")
             }
         }
     } else if address is .Some(url) {
@@ -113,10 +121,12 @@ priv fn run(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Tty, std.sys.Stdio
         let doc = read_document(path, bytes)
         if printing { return print_page(doc, options, app.theme)? }
         app.explorer.root = full_path(".") ?? ""
-        app.open(path, move doc, "")
+        // Git writes the names of files from the top of the project.
+        let top = if from_pipe && doc.from_git { project_folder() } else { "" }
+        app.open(if top.is_empty() { path } else { "$top/$PIPE_NAME" }, move doc, "")
         app.stamp = stamp
     }
-    if piped && !use_keyboard() {
+    if !keyboard && !use_keyboard() {
         std.sys.Stdio.eprintln("blt: can't find the keyboard")
         return 1
     }

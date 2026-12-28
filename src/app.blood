@@ -527,9 +527,10 @@ priv fn copy_link(mut app: App) {
 
 priv fn edit_page(mut app: App) {
     if last_part(app.path) == DIFF_NAME {
-        let .Some(place) = changed_place(app) else { app.notice = "No changes here to edit"; return }
-        app.edit = .Some(Edit { path: place.0.clone(), line: place.1 })
-        app.ask_git = true
+        match changed_place(app) {
+            .Ok(at) => { app.edit = .Some(Edit { path: at.0.clone(), line: at.1 }); app.ask_git = true }
+            .Err(problem) => { app.notice = problem }
+        }
         return
     }
     if last_part(app.path) == PIPE_NAME { app.notice = "This came through a pipe, so there is no file to edit"; return }
@@ -540,13 +541,18 @@ priv fn edit_page(mut app: App) {
 /// The line of the file the reader is at: the link or match they picked, the heading they jumped to, or
 /// the top of the screen.
 priv fn line_here(app: App) -> u64 {
+    let row = row_here(app)
+    if row >= app.page.rows.len() { return 0 }
+    app.doc.lines[app.page.rows[row].block] + app.page.rows[row].below
+}
+
+priv fn row_here(app: App) -> u64 {
     let row = app.top
     if app.picked is .Some(link) && on_screen(app, link.spots[0]) { row = link.spots[0].row }
     else if app.current < app.matches.hits.len() && app.matches.hits[app.current] >= app.top && app.matches.hits[app.current] < app.top + app.height {
         row = app.matches.hits[app.current]
     } else if app.jumped is .Some(h) { row = heading_row(app, h) }
-    if row >= app.page.rows.len() { return 0 }
-    app.doc.lines[app.page.rows[row].block] + app.page.rows[row].below
+    row
 }
 
 priv fn show_help(mut app: App) {

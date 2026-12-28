@@ -287,5 +287,7 @@ priv fn return_to(mut app: App, move visit: Visit) -> Visit {
     app.picked = .None
     reveal(mut app, block)
     scroll_to(mut app, same_line(app.page, row_at(app.page, block, offset), below))
+    // The files can be different by now.
+    if last_part(app.path) == DIFF_NAME && left is .Some(_) { app.ask_git = true }
     Visit { file: left, block: here, offset: here_offset, below: here_below }
 }

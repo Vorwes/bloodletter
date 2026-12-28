@@ -21,6 +21,9 @@ pub struct Row {
     /// Code rows have a background that starts at this column.
     pub panel: Option<u64> = .None
     pub links: Vec<LinkSpan> = []
+    /// The text of the second version, if there are two next to each other, and where it starts.
+    pub right: str = ""
+    pub right_indent: u64 = 0
     /// The columns the longest line of this code needs, if lines stay whole. The same for all its rows.
     pub wide: u64 = 0
 }

@@ -79,8 +79,11 @@ pub struct Document {
     pub folds: Vec<Fold> = []
     /// The pictures that were read so far.
     pub pictures: Vec<Picture> = []
-    /// Whether these are changes and not a page.
+    /// Whether these are changes and not a page, and whether Git wrote them.
     pub diff: bool = false
+    pub from_git: bool = false
+    /// The blocks with the names of deleted files.
+    pub gone: Vec<u64> = []
 }
 
 /// An open quote or list item around the current block.

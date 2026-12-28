@@ -3114,3 +3114,39 @@ test "the changes from git can be edited where the reader is" {
     press(mut page, "v")
     assert !page.split
 }
+
+test "a match in a diff is found where its line wraps" {
+    let source = "diff --git a/x.md b/x.md\n--- a/x.md\n+++ b/x.md\n@@ -1 +1 @@\n-the configuration of everything here is old\n+a new line with the configuration for it\n"
+    let doc = read_diff(source)
+    let page = layout_folded(doc, 61, Theme {}, [], CodeLook { split: true })
+    let found = search(page, "everything here is")
+    assert found.hits.len() == 1 && found.spans.len() == 2 && search(page, "with the configuration").hits.len() == 1 && search(page, "configuration").hits.len() == 2
+    for s in search(page, "for it").spans { assert s.x > 30 }
+}
+
+test "the editor opens at the change that was picked" {
+    let source = "diff --git a/a.md b/a.md\n--- a/a.md\n+++ b/a.md\n@@ -5,2 +4,0 @@ x\n-one\n-two\ndiff --git a/b.md b/b.md\n--- a/b.md\n+++ b/b.md\n@@ -1 +1 @@\n-old\n+found\ndiff --git a/c.md b/c.md\ndeleted file mode 100644\n--- a/c.md\n+++ /dev/null\n@@ -1 +0,0 @@\n-bye\n"
+    let app = sample_app("x", 60, 40)
+    app.open("/r/(changes)", read_document("/r/(changes)", std.bytes.of_str(source)), "")
+    let _ = screen(mut app, 60, 40)
+    press(mut app, "E")
+    assert app.edit is .Some(e) && e.path == "/r/a.md" && e.line == 4
+    app.edit = .None
+    press(mut app, "/found\rE")
+    assert app.edit is .Some(e) && e.path == "/r/b.md" && e.line == 1
+    app.edit = .None
+    press(mut app, "\x1b]]]E")
+    assert app.edit is .None && app.notice == "This file is deleted"
+}
+
+priv fn changes_text(text: str) -> str { layout(read_document("/r/(changes)", std.bytes.of_str(text)), 60, Theme {}).to_text() }
+
+test "everything that git diff prints can be read" {
+    assert changes_text("").trim() == "There are no changes"
+    assert changes_text(" a.md | 2 +-\n b.md | 1 +\n").contains("a.md | 2 +-\n  b.md | 1 +")
+    let both = changes_text("* Unmerged path x\n${SAMPLE_DIFF}")
+    assert both.contains("4 files changed") && both.contains("* Unmerged path x")
+    assert read_document("/w/(pipe)", std.bytes.of_str("\x1b[1mdiff --git a/x.md b/x.md\x1b[m\n\x1b[1mnew file mode 100644\x1b[m\n")).headings.len() == 1
+    let huge = read_diff("--- a\n+++ b\n@@ -18446744073709551615 +18446744073709551615 @@\n-a\n+b\n")
+    assert layout(huge, 80, Theme {}).to_text().contains("1000000000")
+}

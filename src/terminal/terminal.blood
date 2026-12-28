@@ -19,7 +19,7 @@ const UPDATED_NS: u64 = 2_000_000_000
 /// Runs the reader until the user quits. This is the only place that touches the terminal and files
 /// while reading: the app handles events and draws, and asks here for the files it wants.
 /// Returns the exit code, which says if another program ended blt.
-pub fn run_reader(mut app: App) -> u8 needs { std.sys.Signals, std.sys.Fs, std.sys.Tty, std.sys.Stdio, std.sys.Clock, std.sys.Process, std.sys.Env, WinConsole, std.os.Libc } fails { std.sys.IoError } {
+pub fn run_reader(mut app: App) -> u8 needs { std.sys.FsSys, std.sys.Signals, std.sys.Fs, std.sys.Tty, std.sys.Stdio, std.sys.Clock, std.sys.Process, std.sys.Env, WinConsole, std.os.Libc } fails { std.sys.IoError } {
     // Without this, `kill` or a closed window would end blt and leave the terminal as it is while reading.
     let signals = std.sys.Signals.open([.Int, .Term, .Hup, .Quit])?
     defer { std.sys.SignalWatcher.close(move signals) ?? () }
@@ -107,12 +107,6 @@ pub fn run_reader(mut app: App) -> u8 needs { std.sys.Signals, std.sys.Fs, std.s
                 std.sys.Stdio.write_out(ENTER_SCREEN)?
                 if mouse { std.sys.Stdio.write_out(MOUSE_ON)? }
                 if app.notice.is_empty() && stamp_of(settings_file(app.config)) != app.settings_stamp { load_settings(mut app) }
-                if std.mem.replace(mut app.ask_git, false) && last_part(app.path) == DIFF_NAME {
-                    match git_changes(app.diff_args) {
-                        .Ok(changes) => { let _ = app.reload(read_document(app.path, std.bytes.of_str(changes.1))) }
-                        .Err(problem) => { app.notice = problem }
-                    }
-                }
                 // Leaving the screen also stopped the news about the color.
                 app.asks_color = !app.settings.light_theme.is_empty()
                 // The screen is empty now, and the file can be read right away: the editor is done with it.
@@ -121,6 +115,12 @@ pub fn run_reader(mut app: App) -> u8 needs { std.sys.Signals, std.sys.Fs, std.s
                 watch = Watch {}
                 for _ in 0..2u64 { if reload_if_changed(mut app, mut watch) { updated = std.sys.Clock.now() } }
                 redraw = true
+            }
+        }
+        if std.mem.replace(mut app.ask_git, false) && last_part(app.path) == DIFF_NAME {
+            match git_changes(app.diff_args) {
+                .Ok(changes) => { if app.reload(read_document(app.path, std.bytes.of_str(changes.1))) { redraw = true } }
+                .Err(problem) => { app.notice = problem; redraw = true }
             }
         }
         // The theme list shows the themes itself.
