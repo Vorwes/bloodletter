@@ -71,7 +71,10 @@ pub fn run_reader(mut app: App) -> u8 needs { std.sys.FsSys, std.sys.Signals, st
             std.sys.Stdio.write_out(terminal.flush(move frame))?
             redraw = false
         }
-        for event in read_events(mut input, if waits || is_finding(app) || (app.mode != .Finding && is_searching(app)) || !app.pictures_done { SHORT_WAIT_MS } else { WAIT_MS })? {
+        let events = read_events(mut input, if waits || is_finding(app) || (app.mode != .Finding && is_searching(app)) || !app.pictures_done { SHORT_WAIT_MS } else { WAIT_MS })?
+        // Only the writer has keys with alt. Elsewhere, a key right after escape is one of its own.
+        if app.mode == .Writing { events = join_alt(events) }
+        for event in events {
             // With unsaved text, the first one only asks.
             if (event is .Key("\x03") || event is .Key("\x04")) && (!has_draft(app) || app.draft.leaving) { return 0 }
             if event is .Key("\x1b[?997;1n") || event is .Key("\x1b[?997;2n") { app.asks_color = true; continue }

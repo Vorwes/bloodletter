@@ -3439,7 +3439,14 @@ test "a file that another program changed is only written over if the reader say
         save_draft(mut app)
         assert std.sys.Fs.read_text("/w/a.md")? == ""
         press(mut app, "lost")
-        assert keep_draft(app) == .Some("/config/unsaved-a.md") && std.sys.Fs.read_text("/config/unsaved-a.md")? == "lost"
+        assert keep_draft(app, "") == .In("/config/unsaved-a.md") && std.sys.Fs.read_text("/config/unsaved-a.md")? == "lost"
+        // What was kept before stays, and there is a second folder to try.
+        press(mut app, "!")
+        assert keep_draft(app, "") == .In("/config/unsaved-2-a.md") && std.sys.Fs.read_text("/config/unsaved-a.md")? == "lost"
+        app.config = "/w/a.md"
+        assert keep_draft(app, "/tmp") == .In("/tmp/unsaved-a.md") && keep_draft(app, "") == .Lost
+        app.config = ""
+        assert keep_draft(app, "") == .Lost
     }
 }
 
@@ -3549,4 +3556,49 @@ test "links and places of this file open in a tab too, and open files only once"
     press(mut app, "1")
     press(mut app, "rjO")
     assert tab_count(app) == 4 && app.path == "/w/b.md" && app.request is .None && app.top == 0
+}
+
+test "only the change the reader knows about is written over" {
+    provide { std.sys.MemFs } {
+        let app = writing_app("one\n", 60, 12)
+        press(mut app, "a")
+        for text in ["other\n", "third\n"] {
+            std.sys.write_text("/w/a.md", text)?
+            press(mut app, "\x13")
+            save_draft(mut app)
+            assert app.notice.contains("Another program") && std.sys.Fs.read_text("/w/a.md")? == text
+        }
+        press(mut app, "\x13")
+        save_draft(mut app)
+        assert std.sys.Fs.read_text("/w/a.md")? == "aone\n"
+    }
+}
+
+test "cutting at the end keeps the order of the lines" {
+    let .Some(d) = new_draft("/w/a.md", std.bytes.of_str("a\nb\nc"), 2) else { assert false; return }
+    for i in 0..4u64 { cut_line(mut d, i > 0) }
+    assert draft_bytes(d) == std.bytes.of_str("a\n") && d.held == ["b", "c"]
+    put_back(mut d)
+    assert draft_bytes(d) == std.bytes.of_str("a\nb\nc\n")
+}
+
+test "a click after the text got shorter" {
+    provide { std.sys.MemFs } {
+        let app = writing_app("one\n", 60, 12)
+        let _ = app.handle(.Paste(std.text.repeat("x\n", 200)))
+        let _ = screen(mut app, 60, 12)
+        press(mut app, "\x1a")
+        assert app.handle(.Mouse { button: 0, x: 4, y: 3, released: false }) == .Redraw && draft_text(app) == "one\n"
+    }
+}
+
+test "keys with alt" {
+    provide { std.sys.MemFs } {
+        let app = writing_app("one two\n", 60, 12)
+        press(mut app, "x")
+        for event in join_alt([.Key("\x1b"), .Key("n"), .Key("\x1b"), .Key("f"), .Key("\x1b"), .Key("\x7f")]) { let _ = app.handle(event) }
+        assert app.mode == .Writing && !app.draft.leaving && draft_text(app) == " two\n"
+        // Escape alone stays what it is.
+        assert join_alt([.Key("\x1b"), .Key("\x1b[A"), .Key("a")]).len() == 3
+    }
 }

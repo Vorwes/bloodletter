@@ -156,3 +156,19 @@ priv fn complete(text: str) -> u64 {
     }
     text.len()
 }
+
+/// Puts together what the alt key sends: an escape, and right after it a key.
+pub fn join_alt(events: Vec<batatui.Event>) -> Vec<batatui.Event> {
+    let out: Vec<batatui.Event> = []
+    let escaped = false
+    for event in events {
+        if escaped && event is .Key(key) && !key.starts_with("\x1b") {
+            out[out.len() - 1] = .Key("\x1b$key")
+            escaped = false
+            continue
+        }
+        escaped = event is .Key("\x1b")
+        out.push(event.clone())
+    }
+    out
+}

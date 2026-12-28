@@ -154,12 +154,21 @@ priv fn run(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Tty, std.sys.Stdio
     if !options.more.is_empty() { go_to_tab(mut app, 0); app.notice = notice }
     let code = run_reader(mut app) catch {
         // The terminal can be gone, and the text has to outlive it.
-        std.sys.IoError { kind, path } => { let _ = keep_draft(app); fail std.sys.IoError { kind, path } }
+        std.sys.IoError { kind, path } => { say_kept(app); fail std.sys.IoError { kind, path } }
     }
     leave_page(mut app)
     let _ = update_places(mut app)
-    if keep_draft(app) is .Some(kept) { std.sys.Stdio.eprintln("blt: your changes weren't saved. They are in $kept") }
+    say_kept(app)
     code
+}
+
+/// Keeps text that wasn't saved, and says where it is.
+priv fn say_kept(app: App) needs { std.sys.Fs, std.sys.Env, std.sys.Stdio } {
+    match keep_draft(app, std.sys.temp_dir()) {
+        .Nothing => {}
+        .In(path) => std.sys.Stdio.eprintln("blt: your changes weren't saved. They are in $path")
+        .Lost => std.sys.Stdio.eprintln("blt: your changes weren't saved, and there was no place to keep them")
+    }
 }
 
 /// The address of a page on the web. A file or folder here with the same name comes first.

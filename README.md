@@ -191,7 +191,7 @@ Delete that file to forget all of them.
 | `esc` | Go back to the page. Asks first if something isn't saved |
 | `ctrl-z` `ctrl-y` | Undo, or do it again |
 | `ctrl-k` `ctrl-u` | Cut the line, or put back what was cut. Several `ctrl-k` in a row cut several lines |
-| `ctrl-←` `ctrl-→`, `ctrl-w` | Move by a word, or remove the one before |
+| `ctrl-←` `ctrl-→`, `ctrl-w` | Move by a word, or remove the one before. `alt-b`, `alt-f` and `alt-backspace` do too |
 | `home` `end`, `ctrl-home` `ctrl-end` | Go to the start or end of the line, or of the text |
 
 Enter goes on with a list or a quote, and once more ends it. If another program changed the file in the meantime, blt
