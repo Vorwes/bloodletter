@@ -2526,3 +2526,13 @@ test "a bookmark in this file is a jump that can be undone" {
     press(mut app, "]]]m")
     assert app.notice == "Bookmark removed" && app.places.is_empty()
 }
+
+test "headings that can't reach the top have bookmarks of their own" {
+    let app = App.new("/w/a.md", parse("# A\n\n## B\n\n## C\n"))
+    app.config = "/c"
+    let _ = screen(mut app, 60, 20)
+    press(mut app, "]m]m")
+    assert app.places.len() == 2 && app.places[0].line == 5 && app.places[0].title == "C" && app.places[1].line == 3
+    press(mut app, "grj\rm")
+    assert app.notice == "Bookmark removed" && app.places == [Known { path: "/w/a.md", line: 5, title: "C", bookmark: true }]
+}

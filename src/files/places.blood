@@ -62,9 +62,11 @@ priv fn change_places(places: Vec<Known>, change: PlaceChange) -> Vec<Known> {
 priv fn known_here(app: App) -> Option<Known> {
     if app.path.is_empty() || last_part(app.path) == PIPE_NAME || app.page.rows.is_empty() { return .None }
     if app.path.contains("\t") || app.path.contains("\n") || clean(app.path) != app.path || (is_remote(app.path) && app.path.contains("?")) { return .None }
-    let row = app.page.rows[batatui.min(app.top, app.page.rows.len() - 1)]
+    // Near the end of a file, the heading the reader jumped to is further down than the top row.
+    let at = if app.jumped is .Some(h) { heading_row(app, h) } else { app.top }
+    let row = app.page.rows[batatui.min(at, app.page.rows.len() - 1)]
     let title = if section(app) is .Some(i) { app.doc.headings[i].title.replace("\t", " ").replace("\n", " ") } else { "" }
-    .Some(Known { path: app.path.clone(), line: if app.top == 0 { 1 } else { app.doc.lines[row.block] + row.below }, title })
+    .Some(Known { path: app.path.clone(), line: if at == 0 { 1 } else { app.doc.lines[row.block] + row.below }, title })
 }
 
 /// Keeps where the reader leaves a file.

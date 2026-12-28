@@ -96,7 +96,7 @@ priv fn run(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Tty, std.sys.Stdio
     app.list_places = true
     let _ = update_places(mut app)
     // An address can say which section to show.
-    if target_section(options.path ?? "").is_empty() { return_to_place(mut app) }
+    if address is .None || target_section(address ?? "").is_empty() { return_to_place(mut app) }
     let code = run_reader(mut app)?
     leave_page(mut app)
     let _ = update_places(mut app)

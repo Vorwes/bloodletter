@@ -512,7 +512,9 @@ priv fn go_to_line(mut app: App) {
 priv fn visit_line(mut app: App, line: u64) {
     if app.page.rows.is_empty() { return }
     reveal(mut app, block_of_line(app.doc, line))
-    scroll_to(mut app, row_of_line(app, line))
+    let row = row_of_line(app, line)
+    scroll_to(mut app, row)
+    for i in 0..app.doc.headings.len() { if heading_row(app, i) == row && !app.page.hidden[app.doc.headings[i].block] { app.jumped = .Some(i) } }
 }
 
 /// The row for a line of the file, or for the last one above it that shows something. Footnotes are at the end
