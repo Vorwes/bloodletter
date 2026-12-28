@@ -2799,3 +2799,26 @@ test "a light terminal gets its own theme" {
     }
     assert read_settings("light_theme = a b").problem.contains("name of a theme") && read_settings("light_theme = \"\"") == Settings {}
 }
+
+test "diagrams keep their titles and the names of their parts" {
+    let flow = mermaid_page("---\ntitle: Login flow\n---\nflowchart TD\nA --> B", 40)
+    assert flow.contains("Login flow") && flow.contains("│ A │")
+    let steps = mermaid_page("sequenceDiagram\ntitle: A title that is long\npar one\nA->>B: x\nand two and quite a bit more than that\nB->>A: y\nend\ncritical a\nA->>B: z\noption b\nB->>A: w\nend", 60)
+    assert steps.contains("A title that is long") && steps.contains("─ and two and quite a bit more than that ─") && steps.contains("─ option b ─") && steps.contains("─ critical a ─")
+    // Too narrow for the text of the frame.
+    assert mermaid_page("sequenceDiagram\nloop Every minute until the server answers\nA->>B: x\nend", 30).contains("sequenceDiagram")
+}
+
+test "states that split and join have marks" {
+    let choice = mermaid_page("stateDiagram-v2\nstate pending <<choice>>\nA --> pending\npending --> B: yes\npending --> C: no", 60)
+    assert choice.contains("◇") && !choice.contains("◉") && !choice.contains("●")
+    assert mermaid_page("stateDiagram-v2\ndirection LR\nstate f <<fork>>\nA --> f\nf --> B\nf --> C", 80).contains("┃")
+    assert mermaid_page("stateDiagram-v2\nstate f <<fork>>\nA --> f\nf --> B\nf --> C", 80).contains("━━━")
+}
+
+test "a place in a diagram is about the same line of its source" {
+    let page = layout(parse("```mermaid\ngraph TD\nA --> B\nB --> C\nC --> D\n```\n"), 40, Theme {})
+    let last: u64 = 0
+    for r in page.rows { assert r.below >= last && r.below < 4; last = r.below }
+    assert last == 3
+}

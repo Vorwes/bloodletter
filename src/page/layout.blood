@@ -314,7 +314,10 @@ priv fn lay_diagram(mut page: Page, block: Block, index: u64, mut group: u64, so
             push_glyphs(mut gs, text, style, "")
         }
         group += 1
+        let from = page.rows.len()
         push_row(mut page, block, index, group, gs, Cut { start: 0, end: gs.len(), glue: false }, "")
+        // About the same part of the source, so that bookmarks and searches lead near the right place.
+        set_below(mut page, from, (y - y0) * count_lines(source.trim_end()) / batatui.max(1, y1 - y0 - 1))
     }
     true
 }

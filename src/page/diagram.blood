@@ -83,7 +83,8 @@ priv fn put_label(mut c: Canvas, x: u64, y: u64, text: str) {
 priv struct Frame { x: u64, y: u64, w: u64, h: u64, lines: Vec<str>, corners: str, ruled: bool }
 
 priv fn put_frame(mut c: Canvas, f: Frame) {
-    if f.h == 1 { put(mut c, f.x, f.y, f.lines[0], .Border); return }
+    // A mark without a box.
+    if f.corners.is_empty() { for i in 0..f.lines.len() { put(mut c, f.x, f.y + i, f.lines[i], .Border) }; return }
     let corners: Vec<str> = []
     for k in f.corners.chars() { let s = ""; std.text.push_scalar(mut s, k); corners.push(s) }
     let across = std.text.repeat("─", f.w - 2)
@@ -142,7 +143,11 @@ priv fn draw_diagram(source: str, room: u64) -> Option<Canvas> {
     for e in scene.edges { if e.line != .Invisible { draw_edge(mut c, scene, frames, diagram, e, mut taken, mut heads) } }
     for f in frames { put_frame(mut c, f) }
     for g in scene.subgraphs { if !g.title.is_empty() { put(mut c, columns(g.rect.x) + 2, rows_down(g.rect.y), " ${g.title} ", .Label) } }
-    for l in scene.labels { if l.is_edge_label { put_label(mut c, columns(l.x + l.w / 2.0), rows_down(l.y + l.h / 2.0), clean(l.text)) } }
+    // The title is above everything else.
+    let top = scene.height
+    for n in scene.nodes { top = std.f32.min(top, n.rect.y) }
+    for g in scene.subgraphs { top = std.f32.min(top, g.rect.y) }
+    for l in scene.labels { if l.is_edge_label || l.y + l.h <= top { put_label(mut c, columns(l.x + l.w / 2.0), rows_down(l.y + l.h / 2.0), clean(l.text)) } }
     for head in heads { put(mut c, head.0.x, head.0.y, head.1, .Line) }
     .Some(c)
 }
@@ -161,15 +166,23 @@ priv fn frame_of(scene: mermaid.Scene, n: mermaid.LayoutNode) -> Frame {
             lines.push(clean(l.text))
         }
     } else { for l in n.lines { lines.push(clean(l)) } }
+    if lines.is_empty() { lines.push("") }
     let widest: u64 = 0
     for l in lines { widest = batatui.max(widest, batatui.width(l)) }
     let (mid_x, mid_y) = (columns(n.rect.x + n.rect.w / 2.0), rows_down(n.rect.y + n.rect.h / 2.0))
     if widest == 0 && !ruled {
-        // The start and the end of a state diagram, and the bars where it splits.
-        let bar = n.rect.w > n.rect.h * 2.0
-        let mark = if bar { std.text.repeat("━", batatui.max(3, columns(n.rect.w))) } else if n.key.contains("end") { "◉" } else { "●" }
-        let w = batatui.width(mark)
-        return Frame { x: batatui.sub(mid_x, w / 2), y: mid_y, w, h: 1, lines: [mark], corners: "", ruled: false }
+        // The start, the end and the choices of a state diagram.
+        let mark = if n.key.starts_with("__st_start_") { "●" } else if n.key.starts_with("__st_end_") { "◉" } else if n.shape == .Diamond { "◇" } else { "" }
+        if !mark.is_empty() { return Frame { x: mid_x, y: mid_y, w: 1, h: 1, lines: [mark], corners: "", ruled: false } }
+        // The bars where it splits, across or down.
+        if n.rect.w > n.rect.h * 2.0 {
+            let w = batatui.max(3, columns(n.rect.w))
+            return Frame { x: batatui.sub(mid_x, w / 2), y: mid_y, w, h: 1, lines: [std.text.repeat("━", w)], corners: "", ruled: false }
+        }
+        if n.rect.h > n.rect.w * 2.0 {
+            let h = batatui.max(3, rows_down(n.rect.h))
+            return Frame { x: mid_x, y: batatui.sub(mid_y, h / 2), w: 1, h, lines: Vec.filled(h, "┃"), corners: "", ruled: false }
+        }
     }
     let (w, h) = (widest + 4, lines.len() + 2)
     let corners = match n.shape {
