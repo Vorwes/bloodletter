@@ -92,7 +92,7 @@ pub fn App.reload(mut app: App, move doc: Document) -> bool {
         return false
     }
     keep_folds(app.doc, mut doc, change)
-    let page = layout_folded(doc, app.page.width, app.theme, if app.query.is_empty() { closed_folds(doc) } else { [] }, app.numbers)
+    let page = layout_folded(doc, app.page.width, app.theme, if app.query.is_empty() { closed_folds(doc) } else { [] }, app.numbers, app.whole)
     let top = moved_row(app.page, page, change, app.top)
     app.origin = moved_row(app.page, page, change, app.origin)
     move_places(mut app.history, change)

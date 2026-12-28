@@ -137,6 +137,8 @@ Press `?` for the keys and `q` to quit. When the output is a pipe, blt prints th
 | `esc` | Clear the search |
 | `y` | Copy the first code block on screen. Press it again for the next one |
 | `#` | Number the lines of code, or stop |
+| `w` | Keep long lines of code whole, or wrap them |
+| `←` `→` | Move code that doesn't wrap |
 | `T` | Choose a color theme |
 | `,` | Change the settings in your editor |
 | `?` | Help |
@@ -221,6 +223,7 @@ folder as your bookmarks:
 | `width` | `100` | The widest a page gets, in columns. `--width` counts more |
 | `contents` | `false` | Shows the table of contents when blt starts |
 | `line_numbers` | `false` | Numbers the lines of code |
+| `wrap_code` | `true` | Wraps long lines of code. Without it, `←` and `→` move them |
 | `mouse` | `true` | Scrolls and clicks. Without it, your terminal selects text as it always does |
 | `pictures` | `true` | Draws pictures. Without it, only their description shows |
 | `remember` | `true` | Opens files where you left them, and lists recent files |

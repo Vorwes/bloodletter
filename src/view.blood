@@ -37,7 +37,8 @@ priv fn draw_page(app: App, body: batatui.Rect, mut b: batatui.Buffer) {
         let r = app.top + y
         if r >= app.page.rows.len() { break }
         let line = batatui.rect(left, body.y + y, app.page.width, 1).intersection(body)
-        draw_row(app.theme, app.page.rows[r], line, mut b)
+        if app.page.rows[r].wide > code_room(app.page, app.page.rows[r]) { draw_wide_row(app, app.page.rows[r], line, mut b) }
+        else { draw_row(app.theme, app.page.rows[r], line, mut b) }
         if app.page.rows[r].panel is .Some(edge) && app.copied == .Some(app.page.rows[r].block) && edge < line.w {
             let _ = b.write(batatui.rect(line.x + edge, line.y, 1, 1), "▌", app.theme.code_style().patch(app.theme.marker_style()))
         }
@@ -45,7 +46,8 @@ priv fn draw_page(app: App, body: batatui.Rect, mut b: batatui.Buffer) {
     for m in app.matches.spans {
         if m.row < app.top || m.row >= app.top + body.h { continue }
         let style = if m.hit == app.current { app.theme.current_match_style() } else { app.theme.match_style() }
-        b.paint(batatui.rect(left + m.x, body.y + m.row - app.top, m.cols, 1), style)
+        let (x, cols) = seen_part(app, app.page.rows[m.row], m)
+        if cols > 0 { b.paint(batatui.rect(left + x, body.y + m.row - app.top, cols, 1), style) }
     }
     if app.picked is .Some(link) {
         for s in link.spots {
@@ -60,6 +62,50 @@ priv fn draw_page(app: App, body: batatui.Rect, mut b: batatui.Buffer) {
         let state = batatui.ScrollbarState { length: max_top(app) + 1, position: app.top, viewport: body.h }
         bar.render(body, mut b, state)
     }
+}
+
+/// Where a match is on screen, as its first column and how many there are. In wide code, a part of it or all of it
+/// can be out of sight.
+priv fn seen_part(app: App, row: Row, m: MatchSpan) -> (u64, u64) {
+    let room = code_room(app.page, row)
+    if row.wide <= room || m.x < row.indent { return (m.x, m.cols) }
+    let shift = shift_of(app, row)
+    let from = batatui.max(m.x - row.indent, shift)
+    let to = batatui.min(m.x - row.indent + m.cols, shift + room)
+    (row.indent + batatui.sub(from, shift), batatui.sub(to, from))
+}
+
+/// Draws the part of a line of wide code that is in sight, with marks where it goes on.
+priv fn draw_wide_row(app: App, row: Row, area: batatui.Rect, mut b: batatui.Buffer) {
+    let edge = row.panel ?? 0
+    b.paint(batatui.rect(area.x + edge, area.y, batatui.sub(area.w, edge), 1), app.theme.code_style())
+    let (shift, room) = (shift_of(app, row), code_room(app.page, row))
+    let col: u64 = 0
+    let more = false
+    for i in 0..row.line.spans.len() {
+        let span = row.line.spans[i].clone()
+        // The markers of lists and the margin stay where they are.
+        if i < 2 {
+            let x = if i == 0 { 0 } else { edge }
+            let _ = b.write(batatui.rect(area.x + x, area.y, batatui.sub(area.w, x), 1), span.content, span.style)
+            continue
+        }
+        let at: u64 = 0
+        while at < span.content.len() && !more {
+            let cluster = std.text.cluster_at(span.content, at)
+            if col + cluster.width > shift + room { more = true; break }
+            let x = row.indent + batatui.sub(col, shift)
+            if cluster.width > 0 && col >= shift && x + cluster.width <= area.w {
+                let _ = b.write(batatui.rect(area.x + x, area.y, cluster.width, 1), span.content[at..cluster.end], app.theme.code_style().patch(span.style))
+            }
+            col += cluster.width
+            at = cluster.end
+        }
+        if more { break }
+    }
+    let mark = app.theme.code_style().patch(app.theme.marker_style())
+    if shift > 0 && col > 0 && row.indent > 0 && row.indent <= area.w { let _ = b.write(batatui.rect(area.x + row.indent - 1, area.y, 1, 1), "‹", mark) }
+    if more && row.indent + room < area.w { let _ = b.write(batatui.rect(area.x + row.indent + room, area.y, 1, 1), "›", mark) }
 }
 
 priv fn draw_row(theme: Theme, row: Row, area: batatui.Rect, mut b: batatui.Buffer) {
@@ -180,7 +226,7 @@ priv fn draw_outline(mut app: App, body: batatui.Rect, mut b: batatui.Buffer) {
     }
 }
 
-const HELP: [(str, str); 27] = [
+const HELP: [(str, str); 29] = [
     ("j k  ↓ ↑", "scroll a line"),
     ("space b d u", "scroll a page, or half a page"),
     ("g G", "go to the start or the end"),
@@ -204,6 +250,8 @@ const HELP: [(str, str); 27] = [
     ("esc", "clear the search"),
     ("y", "copy the code on screen"),
     ("#", "number the lines of code"),
+    ("w", "wrap lines of code, or not"),
+    ("← →", "move code that doesn't wrap"),
     ("T", "choose a theme, or make one"),
     (",", "change the settings"),
     ("mouse", "scroll, or click links and contents"),

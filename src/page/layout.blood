@@ -21,6 +21,8 @@ pub struct Row {
     /// Code rows have a background that starts at this column.
     pub panel: Option<u64> = .None
     pub links: Vec<LinkSpan> = []
+    /// The columns the longest line of this code needs, if lines stay whole. The same for all its rows.
+    pub wide: u64 = 0
 }
 
 /// A document wrapped to a width.
@@ -35,16 +37,18 @@ pub struct Page {
     pub folds: Vec<Fold> = []
     /// Whether lines of code have numbers.
     pub numbers: bool = false
+    /// Whether lines of code stay whole instead of wrapping. Then the page shows a part of them.
+    pub whole: bool = false
 }
 
 const MIN_ROOM: u64 = 8
 
 /// Lays out a whole document.
-pub fn layout(doc: Document, width: u64, theme: Theme) -> Page { layout_folded(doc, width, theme, [], false) }
+pub fn layout(doc: Document, width: u64, theme: Theme) -> Page { layout_folded(doc, width, theme, [], false, false) }
 
-/// Lays out a document without what is in the closed parts. `numbers` is for the lines of code.
-pub fn layout_folded(doc: Document, width: u64, theme: Theme, folds: Vec<Fold>, numbers: bool) -> Page {
-    let page = Page { width, theme: theme.clone(), folds: folds.clone(), numbers }
+/// Lays out a document without what is in the closed parts. `numbers` and `whole` are for the lines of code.
+pub fn layout_folded(doc: Document, width: u64, theme: Theme, folds: Vec<Fold>, numbers: bool, whole: bool) -> Page {
+    let page = Page { width, theme: theme.clone(), folds: folds.clone(), numbers, whole }
     let group: u64 = 0
     let next: u64 = 0
     // The end of the part that is left out, and the row of its title.
@@ -247,6 +251,8 @@ priv fn lay_code(mut page: Page, block: Block, index: u64, mut group: u64, langu
     let digits = if page.numbers { "$last".len() } else { 0 }
     if room < digits + 2 + MIN_ROOM * 2 { digits = 0 }
     let margin = if digits == 0 { 1 } else { digits + 2 }
+    let top = page.rows.len()
+    let widest: u64 = 0
     for n in 0..last {
         let line = expand_tabs(lines[n])
         syntax.lex_line(mut lexer, line, mut tones)
@@ -260,13 +266,23 @@ priv fn lay_code(mut page: Page, block: Block, index: u64, mut group: u64, langu
         if at < line.len() { push_glyphs(mut gs, line[at..], page.theme.code_style(), "") }
         group += 1
         let from = page.rows.len()
-        for cut in wrap(gs, room - margin - 1, false) {
+        let cuts: Vec<Cut> = if page.whole { [Cut { start: 0, end: gs.len(), glue: false }] } else { wrap(gs, room - margin - 1, false) }
+        if page.whole {
+            let cols: u64 = 0
+            for g in gs { cols += g.cols }
+            widest = batatui.max(widest, cols)
+        }
+        for cut in cuts {
             let mark = if cut.start > 0 { "↪" } else if digits == 0 { " " } else { "${n + 1} " }
             push_row(mut page, block, index, group, gs, cut, "${std.text.repeat(" ", margin - batatui.width(mark))}$mark")
         }
         set_below(mut page, from, n)
     }
+    for i in top..page.rows.len() { page.rows[i].wide = widest }
 }
+
+/// The columns a row has for its code. The last one of the panel stays empty.
+priv fn code_room(page: Page, row: Row) -> u64 { batatui.sub(page.width, row.indent + 1) }
 
 /// Draws a formula in the middle of the page, or at the start of a list item or quote. Does nothing for one that can't be read or is too wide.
 priv fn lay_formula(mut page: Page, block: Block, index: u64, mut group: u64, source: str, room: u64) -> bool {

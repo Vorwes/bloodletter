@@ -240,7 +240,7 @@ priv fn show(mut app: App, path: str, move doc: Document) -> Document {
     if !app.settings.pictures { doc.pictures = [] }
     clear_search(mut app)
     end_filter(mut app)
-    app.page = layout_folded(doc, app.page.width, app.theme, closed_folds(doc), app.numbers)
+    app.page = layout_folded(doc, app.page.width, app.theme, closed_folds(doc), app.numbers, app.whole)
     app.path = path.clone()
     app.pictures_done = false
     app.name = clean(path)
@@ -251,6 +251,7 @@ priv fn show(mut app: App, path: str, move doc: Document) -> Document {
     app.contents_top = 0
     app.contents_seen = .None
     app.origin = 0
+    app.shift = 0
     scroll_to(mut app, 0)
     std.mem.replace(mut app.doc, move doc)
 }

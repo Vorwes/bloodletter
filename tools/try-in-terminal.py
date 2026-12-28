@@ -228,6 +228,15 @@ press("ll\r"); expect("doesn't read a device", "isn't a file")
 press("l\r"); expect("says that a file is missing", "Can't open gone")
 quit()
 
+with open(os.path.join(folder, "wide.md"), "w") as f:
+    f.write("# Wide\n\n```\n" + "0123456789" * 15 + "THE LAST PART\n```\n")
+start(blt, "wide.md")
+expect("wraps wide code", "↪")
+press("w"); expect("keeps its lines whole", "›")
+press("\x1b[C" * 12); expect("moves to its end", "LAST PART")
+press("\x1b[D"); expect("moves back", "›")
+quit()
+
 tasks = os.path.join(folder, "tasks.md")
 with open(tasks, "w") as f:
     f.write("# Tasks\n\n- [x] first\n- [ ] second\n")
