@@ -433,6 +433,7 @@ const NOTE_LINK: str = "#fn:"
 priv fn has_ending(name: str) -> bool {
     let dot = std.text.rfind(name, ".") ?? name.len()
     if dot == name.len() || is_markdown(name) { return is_markdown(name) }
+    if !code_language(name).is_empty() { return true }
     let ending = name[dot + 1..].clone()
     let letters = for i in 0..ending.len() { if !std.text.is_ascii_alnum(ending.byte(i)) { break false } } else { true }
     letters && ending.len() >= 2 && ending.len() <= 4 && std.text.is_ascii_alpha(ending.byte(0))

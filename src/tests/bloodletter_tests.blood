@@ -2452,3 +2452,8 @@ test "what comes after a question mark stays in links on the web" {
     let doc = read_document("https://x.org/main.py?v=1", "# not a heading\n")
     assert doc.headings.is_empty() && doc.blocks.len() == 1
 }
+
+test "wiki links to files with code keep their name" {
+    assert target(first_link("[[main.c]]")) == .File { path: "./main.c", section: "" } && target(first_link("[[App.swift]]")) == .File { path: "./App.swift", section: "" }
+    assert target(first_link("[[Version 1.2]]")) == .File { path: "./Version 1.2.md", section: "" }
+}
