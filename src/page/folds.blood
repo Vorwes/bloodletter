@@ -7,7 +7,14 @@ pub struct Fold { pub start: u64, pub end: u64, pub closed: bool = false }
 
 /// A `<details>` that is being read. `summary` is the block with its title.
 @derive(Copy)
-priv struct Details { summary: Option<u64> = .None, open: bool, line: u64 }
+priv struct Details {
+    summary: Option<u64> = .None
+    open: bool
+    line: u64
+    /// How many containers and lists it is in.
+    depth: u64
+    lists: u64
+}
 
 /// The links that open and close a part start with this. No heading can have such a name.
 const FOLD_LINK: str = "#fold:"
@@ -19,7 +26,18 @@ priv fn name_details(mut b: Builder, count: u64) {
         b.details[i].summary = .Some(b.doc.blocks.len())
         let line = b.line
         b.line = b.details[i].line
+        // A list or quote that just started is in the part, so its marker isn't for the title.
+        let d = b.details[i]
+        let containers = b.containers.clone()
+        let tight = b.tight.clone()
+        let starts = b.list_starts
+        b.containers.truncate(batatui.min(d.depth, containers.len()))
+        b.tight.truncate(batatui.min(d.lists, tight.len()))
         add(mut b, .Summary, [Piece { text: "Details", bold: true }])
+        for k in 0..batatui.min(b.containers.len(), containers.len()) { containers[k].used = true }
+        b.containers = move containers
+        b.tight = move tight
+        b.list_starts = starts
         b.line = line
     }
 }

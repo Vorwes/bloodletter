@@ -6,8 +6,11 @@ namespace bloodletter
 /// can look like one.
 const TASK_LINK: str = "\x01task:"
 
+const FILE_CHANGED: str = "The file has changed. Try again in a moment"
+
 /// Whether a block starts with a box, and if so, whether that is checked.
 priv fn box_of(block: Block) -> Option<bool> {
+    if block.kind is .Summary { return .None }
     let markers = block.first.trim_end()
     if markers.ends_with("☑") { return .Some(true) }
     if markers.ends_with("☐") { return .Some(false) }
@@ -32,14 +35,17 @@ priv fn ask_to_tick(mut app: App, block: u64) {
 pub fn tick_task(mut app: App) needs { std.sys.Fs } {
     let .Some(block) = std.mem.replace(mut app.tick, .None) else { return }
     try {
-        let bytes: Vec<u8> = std.sys.Fs.read(app.path)?
+        let fd = std.sys.Fs.open(app.path, .ReadWrite)?
+        defer { std.sys.Fs.close(move fd) ?? () }
+        let bytes = read_all(fd)?
         let .Some(change) = plan_tick(app, bytes, block) else {
-            app.notice = "The file has changed. Try again in a moment"
+            app.notice = if read_document(app.path, bytes).blocks == app.doc.blocks { "Can't find this box in the file" } else { FILE_CHANGED }
             return
         }
         let TickPlan { at, letter, doc } = move change
-        let fd = std.sys.Fs.open(app.path, .WriteOnly)?
-        defer { std.sys.Fs.close(move fd) ?? () }
+        // Another program can have saved the file since, or put a new one in its place.
+        let now = std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(app.path))?
+        if read_all(fd)? != bytes || now.file_id() != std.sys.Fs.stat_fd(fd)?.file_id() { app.notice = FILE_CHANGED; return }
         let _ = std.sys.Fs.write_at(fd, at, [letter])?
         // The box stays chosen, so that pressing enter again takes it back.
         let picked = app.picked is .Some(_)
@@ -50,6 +56,13 @@ pub fn tick_task(mut app: App) needs { std.sys.Fs } {
     } catch {
         std.sys.IoError { kind, .. } => { app.notice = "Can't change the file: ${kind.message()}" }
     }
+}
+
+priv fn read_all(fd: std.os.Fd) -> Vec<u8> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let bytes = std.bytes.Bytes.new()
+    // One more than its size, to notice when it grows.
+    let _ = std.sys.Fs.read_at(fd, 0, std.sys.Fs.size(fd)? + 1, mut bytes)?
+    bytes.into_vec()
 }
 
 /// The letter to write, where, and the document after that.
@@ -81,8 +94,17 @@ priv fn find_box(bytes: Vec<u8>, line: u64) -> Option<u64> {
         while at < bytes.len() && bytes[at] != '\n' { at += 1 }
         at += 1
     }
+    // Some programs on Windows start a file with three bytes that say how it is written.
+    if line == 1 && bytes.len() > 3 && bytes[0] == 0xef && bytes[1] == 0xbb && bytes[2] == 0xbf { at = 3 }
     while at + 2 < bytes.len() {
         let c = bytes[at]
+        if c == '[' && bytes[at + 1] == '^' {
+            // The name of a footnote.
+            while at < bytes.len() && bytes[at] != ']' && bytes[at] != '\n' { at += 1 }
+            if at + 1 >= bytes.len() || bytes[at + 1] != ':' { return .None }
+            at += 2
+            continue
+        }
         if c == '[' { return if bytes[at + 2] == ']' { .Some(at + 1) } else { .None } }
         let marker = c == ' ' || c == '\t' || c == '>' || c == '-' || c == '*' || c == '+' || c == '.' || c == ')' || (c >= '0' && c <= '9')
         if !marker { return .None }

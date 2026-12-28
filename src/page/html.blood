@@ -176,7 +176,7 @@ priv fn html_tag(mut b: Builder, mut h: HtmlReader, tag: str) {
         }
         "details" => {
             end_block(mut b, mut h)
-            if opens { b.details.push(Details { open: attribute(tag, "open") is .Some(_), line: b.line }) } else { close_details(mut b) }
+            if opens { b.details.push(Details { open: attribute(tag, "open") is .Some(_), line: b.line, depth: b.containers.len(), lists: b.tight.len() }) } else { close_details(mut b) }
         }
         "summary" => {
             end_block(mut b, mut h)

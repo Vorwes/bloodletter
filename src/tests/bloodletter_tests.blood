@@ -2942,3 +2942,23 @@ test "only boxes of tasks can be checked" {
     press(mut web, "c")
     assert web.copy is .None
 }
+
+test "boxes are found after a byte order mark, in footnotes and in details" {
+    provide { std.sys.MemFs } {
+        for source in ["\u{feff}- [ ] one\n", "Text[^1].\n\n[^1]: - [ ] one\n", "<details>\n\n- [ ] one\n- two\n\n</details>\n", "- a\n\n  <details>\n\n  > - [ ] one\n\n  </details>\n"] {
+            let app = task_app(source)
+            press(mut app, "Z")
+            for f in mut app.doc.folds { f.closed = false }
+            update_folds(mut app)
+            let found = false
+            for link in page_links(app.page) { if find_task(link.url) is .Some(block) { found = true; app.tick = .Some(block) } }
+            tick_task(mut app)
+            assert found && text_of("/w/a.md") == source.replace("[ ]", "[x]")
+        }
+    }
+}
+
+test "a made-up title of details has no list marker" {
+    assert shown("<details open>\n\n- [ ] one\n- two\n\n</details>\n", 40).contains("▾ Details\n") && shown("<details open>\n\n- [ ] one\n- two\n\n</details>\n", 40).contains("☐ one\n• two")
+    assert shown("- a\n\n  <details open>\n\n  - b\n\n  </details>\n", 40).contains("  ▾ Details\n")
+}
