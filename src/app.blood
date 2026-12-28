@@ -48,6 +48,14 @@ pub struct App {
     pub top: u64 = 0
     pub height: u64 = 1
     pub max_width: u64 = MAX_WIDTH
+    /// Set if the reader gave the width when starting blt, which counts more than the settings.
+    pub fixed_width: bool = false
+    pub settings: Settings = Settings {}
+    pub settings_stamp: Option<Stamp> = .None
+    /// Set to have `open_settings` ask for the editor with them.
+    pub wants_settings: bool = false
+    /// Whether lines of code have numbers.
+    pub numbers: bool = false
     /// The width of the whole window.
     pub width: u64 = 0
     pub mode: Mode = .Reading
@@ -94,7 +102,7 @@ pub struct App {
 }
 
 pub fn App.new(path: str, move doc: Document) -> App {
-    let page = layout_folded(doc, 80, Theme {}, closed_folds(doc))
+    let page = layout_folded(doc, 80, Theme {}, closed_folds(doc), false)
     App { path: path.clone(), name: clean(path), doc, page }
 }
 
@@ -139,14 +147,14 @@ priv fn fit(mut app: App, area: batatui.Rect) {
 /// Lays the page out again if the window or the sidebar left it another width.
 priv fn wrap_page(mut app: App) {
     let width = batatui.max(1, batatui.min(app.max_width, batatui.sub(app.width, side_width(app) + 4)))
-    if width != app.page.width || folds_now(app) != app.page.folds { lay_again(mut app, width) }
+    if width != app.page.width || app.numbers != app.page.numbers || folds_now(app) != app.page.folds { lay_again(mut app, width) }
 }
 
 /// Lays the page out again and keeps the same text at the top.
 priv fn lay_again(mut app: App, width: u64) {
     let (top_block, top_offset) = place(app.page, app.top)
     let (origin_block, origin_offset) = place(app.page, app.origin)
-    app.page = layout_folded(app.doc, width, app.theme, folds_now(app))
+    app.page = layout_folded(app.doc, width, app.theme, folds_now(app), app.numbers)
     app.matches = search(app.page, app.query)
     app.current = batatui.min(app.current, batatui.sub(app.matches.hits.len(), 1))
     app.top = row_at(app.page, top_block, top_offset)
@@ -359,6 +367,11 @@ priv fn reading_key(mut app: App, key: str) -> batatui.Action {
         "y" => copy_code(mut app)
         "T" => show_themes(mut app)
         "m" => toggle_bookmark(mut app)
+        "#" => {
+            app.numbers = !app.numbers
+            app.notice = if app.numbers { "Lines of code have numbers" } else { "No numbers" }
+        }
+        "," => { app.wants_settings = true }
         "r" => show_places(mut app)
         "/" => {
             clear_search(mut app)

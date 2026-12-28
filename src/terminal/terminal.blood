@@ -1,6 +1,8 @@
 namespace bloodletter
 
-const ENTER_SCREEN: str = "\x1b[?25l\x1b[?1049h\x1b[?1002h\x1b[?1006h\x1b[?2004h"
+const ENTER_SCREEN: str = "\x1b[?25l\x1b[?1049h\x1b[?2004h"
+const MOUSE_ON: str = "\x1b[?1002h\x1b[?1006h"
+const MOUSE_OFF: str = "\x1b[?1002l\x1b[?1006l"
 const LEAVE_SCREEN: str = "\x1b[0m\x1b[?25h\x1b[?1002l\x1b[?1006l\x1b[?2004l\x1b[?1049l"
 /// How long to wait for a key before looking at the window size and the file again.
 const WAIT_MS: i32 = 150
@@ -23,6 +25,8 @@ pub fn run_reader(mut app: App) -> u8 needs { std.sys.Signals, std.sys.Fs, std.s
     defer { std.sys.Tty.restore(fd, saved) ?? () }
     take_keys_and_mouse()
     std.sys.Stdio.write_out(ENTER_SCREEN)?
+    let mouse = app.settings.mouse
+    if mouse { std.sys.Stdio.write_out(MOUSE_ON)? }
     defer { std.sys.Stdio.write_out(LEAVE_SCREEN) ?? () }
     let terminal = batatui.Terminal {}
     let screen = batatui.rect(0, 0, 0, 0)
@@ -30,6 +34,7 @@ pub fn run_reader(mut app: App) -> u8 needs { std.sys.Signals, std.sys.Fs, std.s
     let watch = Watch {}
     let theme_watch = Watch {}
     let choice_watch = Watch {}
+    let settings_watch = Watch {}
     let checked = std.sys.Clock.now()
     let updated = checked
     let redraw = true
@@ -41,6 +46,10 @@ pub fn run_reader(mut app: App) -> u8 needs { std.sys.Signals, std.sys.Fs, std.s
         if update_themes(mut app) { redraw = true }
         if update_places(mut app) { redraw = true }
         if update_finder(mut app) { redraw = true }
+        if app.settings.mouse != mouse {
+            mouse = app.settings.mouse
+            std.sys.Stdio.write_out(if mouse { MOUSE_ON } else { MOUSE_OFF })?
+        }
         if redraw {
             let frame = terminal.frame(screen)
             app.draw(mut frame)
@@ -68,6 +77,7 @@ pub fn run_reader(mut app: App) -> u8 needs { std.sys.Signals, std.sys.Fs, std.s
                     if r.line > 0 && app.path == r.path { visit_line(mut app, r.line) }
                 } else { answer(mut app, r) }
             }
+            open_settings(mut app)
             if std.mem.replace(mut app.edit, .None) is .Some(edit) {
                 std.sys.Stdio.write_out(LEAVE_SCREEN)?
                 std.sys.Tty.restore(fd, saved)?
@@ -78,6 +88,8 @@ pub fn run_reader(mut app: App) -> u8 needs { std.sys.Signals, std.sys.Fs, std.s
                 let _ = std.sys.enable_vt_fd(1)
                 take_keys_and_mouse()
                 std.sys.Stdio.write_out(ENTER_SCREEN)?
+                if mouse { std.sys.Stdio.write_out(MOUSE_ON)? }
+                if app.notice.is_empty() && stamp_of(settings_file(app.config)) != app.settings_stamp { load_settings(mut app) }
                 // The screen is empty now, and the file can be read right away: the editor is done with it.
                 terminal = batatui.Terminal {}
                 app.explorer.stale = true
@@ -92,6 +104,7 @@ pub fn run_reader(mut app: App) -> u8 needs { std.sys.Signals, std.sys.Fs, std.s
             check_files(mut app)
             let reloaded = reload_if_changed(mut app, mut watch)
             if check_chosen_theme(mut app, mut choice_watch) { redraw = true }
+            if check_settings(mut app, mut settings_watch) { redraw = true }
             if check_worn_theme(mut app, mut theme_watch) || reloaded {
                 updated = now
                 redraw = true

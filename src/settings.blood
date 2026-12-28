@@ -1,0 +1,102 @@
+namespace bloodletter
+
+/// What the reader can change about blt in the file `settings.toml`.
+@derive(Eq)
+pub struct Settings {
+    pub width: u64 = MAX_WIDTH
+    pub contents: bool = false
+    pub line_numbers: bool = false
+    pub mouse: bool = true
+    pub remember: bool = true
+    /// What is wrong with the file, or empty.
+    pub problem: str = ""
+}
+
+/// The file blt makes the first time the reader opens the settings.
+const SETTINGS_TEXT: str = "# Settings for blt. Remove the # in front of a name to change it.\n# An open blt sees the change when you save.\n\n# The widest a page gets, in columns.\n#width = 100\n\n# Show the table of contents when blt starts.\n#contents = true\n\n# Number the lines of code. The # key does the same for now.\n#line_numbers = true\n\n# Use the mouse. Without it, your terminal selects text as it always does.\n#mouse = false\n\n# Open files where you left them, and list recent files.\n#remember = false\n"
+
+pub fn settings_file(config: str) -> str { "$config/settings.toml" }
+
+/// Reads the settings. A line that can't be used keeps the usual value and is reported.
+priv fn read_settings(source: str) -> Settings {
+    let out = Settings {}
+    let number: u64 = 0
+    for line in source.split("\n") {
+        number += 1
+        let text = line[0..line.find("#") ?? line.len()].trim().clone()
+        if text.is_empty() { continue }
+        let equals = text.find("=") ?? text.len()
+        let name = text[0..equals].trim().clone()
+        let value = if equals == text.len() { "" } else { text[equals + 1..].trim().clone() }
+        let problem = set_setting(mut out, name, value)
+        if !problem.is_empty() && out.problem.is_empty() { out.problem = "Settings, line $number: $problem" }
+    }
+    out
+}
+
+/// Changes one setting, or says why it can't.
+priv fn set_setting(mut s: Settings, name: str, value: str) -> str {
+    if name == "width" {
+        let width = std.num.parse_u64(value) catch { std.Malformed { .. } | std.Overflow { .. } => 0 }
+        if width < MIN_ROOM || width > 1000 { return "width needs a number from $MIN_ROOM to 1000" }
+        s.width = width
+        return ""
+    }
+    let on = value == "true"
+    let known = name == "contents" || name == "line_numbers" || name == "mouse" || name == "remember"
+    if !known { return "there is no setting called $name" }
+    if !on && value != "false" { return "$name needs true or false" }
+    match name {
+        "contents" => { s.contents = on }
+        "line_numbers" => { s.line_numbers = on }
+        "mouse" => { s.mouse = on }
+        _ => { s.remember = on }
+    }
+    ""
+}
+
+/// Reads the file, if there is one. Fine without it.
+pub fn load_settings(mut app: App) needs { std.sys.Fs } {
+    let path = settings_file(app.config)
+    app.settings_stamp = if app.config.is_empty() { .None } else { stamp_of(path) }
+    let settings = Settings {}
+    if app.settings_stamp is .Some(_) {
+        let bytes: Vec<u8> = std.sys.Fs.read(path) catch {
+            std.sys.IoError { kind, .. } => { app.notice = "Can't read the settings: ${kind.message()}"; return }
+        }
+        settings = read_settings(clean(bytes))
+    }
+    use_settings(mut app, settings)
+}
+
+/// Puts settings to use. What the reader changed with a key or an option stays, unless that setting is new.
+priv fn use_settings(mut app: App, settings: Settings) {
+    if settings.line_numbers != app.settings.line_numbers { app.numbers = settings.line_numbers }
+    if !app.fixed_width { app.max_width = settings.width }
+    if !settings.problem.is_empty() { app.notice = settings.problem.clone() }
+    app.settings = settings.clone()
+}
+
+/// Opens the settings if the reader asked for them, and sees when they change. Returns whether there is something
+/// new to draw.
+pub fn check_settings(mut app: App, mut watch: Watch) -> bool needs { std.sys.Fs } {
+    if app.config.is_empty() || !watch.ready(app.settings_stamp, stamp_of(settings_file(app.config))) { return false }
+    load_settings(mut app)
+    true
+}
+
+/// Asks for the editor with the settings, and makes the file first if there is none.
+pub fn open_settings(mut app: App) needs { std.sys.Fs } {
+    if !std.mem.replace(mut app.wants_settings, false) { return }
+    if app.config.is_empty() { app.notice = "Can't keep settings: no home folder"; return }
+    let path = settings_file(app.config)
+    try {
+        if !std.sys.Fs.exists(path)? {
+            std.sys.Fs.make_dir_all(app.config)?
+            std.sys.write_text(path, SETTINGS_TEXT)?
+        }
+        app.edit = .Some(Edit { path, line: 1 })
+    } catch {
+        std.sys.IoError { kind, .. } => { app.notice = "Can't open the settings: ${kind.message()}" }
+    }
+}

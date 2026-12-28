@@ -122,7 +122,9 @@ Press `?` for the keys and `q` to quit. When the output is a pipe, blt prints th
 | `s` | Search the text of all files |
 | `esc` | Clear the search |
 | `y` | Copy the first code block on screen. Press it again for the next one |
+| `#` | Number the lines of code, or stop |
 | `T` | Choose a color theme |
+| `,` | Change the settings in your editor |
 | `?` | Help |
 | `q` | Quit |
 
@@ -194,6 +196,19 @@ copies the first part of that line.
 blt puts the `AGENTS.md` there the first time you open it. A theme is a small file with named colors, so you
 can also make one by hand: the [same instructions](themes/AGENTS.md) explain every color and the commands
 `--new-theme`, `--check-theme` and `--use-theme`.
+
+## Settings
+
+Press `,` to open the settings in your editor. Save, and blt uses them at once. They are in `settings.toml`, in the same
+folder as your bookmarks:
+
+| Setting | Usual value | What it does |
+|---|---|---|
+| `width` | `100` | The widest a page gets, in columns. `--width` counts more |
+| `contents` | `false` | Shows the table of contents when blt starts |
+| `line_numbers` | `false` | Numbers the lines of code |
+| `mouse` | `true` | Scrolls and clicks. Without it, your terminal selects text as it always does |
+| `remember` | `true` | Opens files where you left them, and lists recent files |
 
 ## Links and changes
 

@@ -2527,6 +2527,59 @@ test "a bookmark in this file is a jump that can be undone" {
     assert app.notice == "Bookmark removed" && app.places.is_empty()
 }
 
+test "settings are read, and mistakes are reported with their line" {
+    assert read_settings(SETTINGS_TEXT) == Settings {}
+    assert read_settings("width = 72 # narrow\ncontents=true\n\nline_numbers = true\nmouse = false\nremember = false") == Settings { width: 72, contents: true, line_numbers: true, mouse: false, remember: false }
+    assert read_settings("\nwidth = 3").problem == "Settings, line 2: width needs a number from 8 to 1000"
+    assert read_settings("mouse = no\nwidth = 90") == Settings { width: 90, problem: "Settings, line 1: mouse needs true or false" }
+    assert read_settings("colour = 1").problem.contains("no setting called colour") && read_settings("mouse").problem.contains("true or false")
+}
+
+test "the settings file is made once, and used when it changes" {
+    provide { std.sys.MemFs } {
+        let app = sample_app("```\nx\n```", 140, 10)
+        app.config = "/c"
+        load_settings(mut app)
+        press(mut app, ",")
+        open_settings(mut app)
+        assert app.edit is .Some(e) && e.path == "/c/settings.toml" && clean(std.sys.Fs.read("/c/settings.toml")?) == SETTINGS_TEXT
+        std.sys.write_text("/c/settings.toml", "width = 60\nline_numbers = true\n")?
+        press(mut app, ",")
+        open_settings(mut app)
+        load_settings(mut app)
+        let _ = screen(mut app, 140, 10)
+        assert app.page.width == 60 && app.page.to_text().contains("1 x")
+        press(mut app, "#")
+        load_settings(mut app)
+        let _ = screen(mut app, 140, 10)
+        assert !app.page.to_text().contains("1 x")
+        app.fixed_width = true
+        app.max_width = 40
+        load_settings(mut app)
+        assert app.max_width == 40
+    }
+}
+
+test "lines of code have numbers, but not in the search or in a narrow window" {
+    let source = "```\n${std.text.repeat("ab\n", 11)}${std.text.repeat("c", 40)}\n```"
+    let page = layout_folded(parse(source), 30, Theme {}, [], true)
+    assert page.rows[0].text == "ab" && page.to_text().starts_with("  1 ab\n") && page.to_text().contains(" 12 ccc") && page.to_text().contains("\n   ↪ccc")
+    assert layout_folded(parse(source), 16, Theme {}, [], true).to_text().starts_with(" ab\n")
+    for r in page.rows { assert batatui.width(r.text) + r.indent <= 30 }
+}
+
+test "without remembering, only bookmarks are kept" {
+    let app = App.new("/w/a.md", parse(long_document()))
+    app.config = "/c"
+    app.settings.remember = false
+    app.places = [Known { path: "/w/a.md", line: 41 }]
+    return_to_place(mut app)
+    leave_page(mut app)
+    assert app.top == 0 && app.place_changes.is_empty()
+    press(mut app, "m")
+    assert app.place_changes.len() == 1
+}
+
 test "headings that can't reach the top have bookmarks of their own" {
     let app = App.new("/w/a.md", parse("# A\n\n## B\n\n## C\n"))
     app.config = "/c"

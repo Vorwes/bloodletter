@@ -45,7 +45,9 @@ priv fn run(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Tty, std.sys.Stdio
     let app = App.new("", parse(""))
     app.home = own_path(std.sys.home_dir() ?? "")
     app.config = config
-    if options.width is .Some(width) { app.max_width = width }
+    if options.width is .Some(width) { app.max_width = width; app.fixed_width = true }
+    load_settings(mut app)
+    app.contents = app.settings.contents
     start_theme(mut app)
     // Links in piped text start from the current folder, as if a file with this name were there.
     let path = if address is .Some(_) { "" } else { full_path(if from_pipe { PIPE_NAME } else { given })? }

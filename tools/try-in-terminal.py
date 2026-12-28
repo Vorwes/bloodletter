@@ -200,6 +200,19 @@ press("r"); expect("lists the bookmark", "long.md")
 press("\r"); press("m"); expect("goes to the bookmark", "Bookmark removed")
 quit()
 
+settings = os.path.join(folder, "config", "bloodletter", "settings.toml")
+with open(settings, "w") as f:
+    f.write("line_numbers = true\nmouse = false\n")
+with open(os.path.join(folder, "code.md"), "w") as f:
+    f.write("# Code\n\n```\nfirst\nsecond\n```\n")
+start(blt, "code.md")
+expect("uses the settings", "2 second")
+with open(settings, "w") as f:
+    f.write("line_numbers = false\n")
+expect("turns the mouse on when the settings change", "\x1b[?1002h")
+quit()
+os.remove(settings)
+
 start("sh", "-c", 'cat page.md | "$0"', blt)
 expect("reads from a pipe", "First page")
 press("G"); expect("still has the keyboard", "The end")

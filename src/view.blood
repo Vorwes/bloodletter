@@ -180,7 +180,7 @@ priv fn draw_outline(mut app: App, body: batatui.Rect, mut b: batatui.Buffer) {
     }
 }
 
-const HELP: [(str, str); 25] = [
+const HELP: [(str, str); 27] = [
     ("j k  ↓ ↑", "scroll a line"),
     ("space b d u", "scroll a page, or half a page"),
     ("g G", "go to the start or the end"),
@@ -203,7 +203,9 @@ const HELP: [(str, str); 25] = [
     ("s", "search the text of all files"),
     ("esc", "clear the search"),
     ("y", "copy the code on screen"),
+    ("#", "number the lines of code"),
     ("T", "choose a theme, or make one"),
+    (",", "change the settings"),
     ("mouse", "scroll, or click links and contents"),
     ("q", "quit"),
 ]

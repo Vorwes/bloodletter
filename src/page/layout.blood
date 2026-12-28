@@ -33,16 +33,18 @@ pub struct Page {
     pub hidden: Vec<bool> = []
     /// The closed parts.
     pub folds: Vec<Fold> = []
+    /// Whether lines of code have numbers.
+    pub numbers: bool = false
 }
 
 const MIN_ROOM: u64 = 8
 
 /// Lays out a whole document.
-pub fn layout(doc: Document, width: u64, theme: Theme) -> Page { layout_folded(doc, width, theme, []) }
+pub fn layout(doc: Document, width: u64, theme: Theme) -> Page { layout_folded(doc, width, theme, [], false) }
 
-/// Lays out a document without what is in the closed parts.
-pub fn layout_folded(doc: Document, width: u64, theme: Theme, folds: Vec<Fold>) -> Page {
-    let page = Page { width, theme: theme.clone(), folds: folds.clone() }
+/// Lays out a document without what is in the closed parts. `numbers` is for the lines of code.
+pub fn layout_folded(doc: Document, width: u64, theme: Theme, folds: Vec<Fold>, numbers: bool) -> Page {
+    let page = Page { width, theme: theme.clone(), folds: folds.clone(), numbers }
     let group: u64 = 0
     let next: u64 = 0
     // The end of the part that is left out, and the row of its title.
@@ -234,6 +236,10 @@ priv fn lay_code(mut page: Page, block: Block, index: u64, mut group: u64, langu
     let lines = source.split("\n")
     let last = lines.len()
     if last > 1 && lines[last - 1].is_empty() { last -= 1 }
+    // Numbers have a space on both sides. They go when the code would get less room than they and it need.
+    let digits = if page.numbers { "$last".len() } else { 0 }
+    if room < digits + 2 + MIN_ROOM * 2 { digits = 0 }
+    let margin = if digits == 0 { 1 } else { digits + 2 }
     for n in 0..last {
         let line = expand_tabs(lines[n])
         syntax.lex_line(mut lexer, line, mut tones)
@@ -247,8 +253,9 @@ priv fn lay_code(mut page: Page, block: Block, index: u64, mut group: u64, langu
         if at < line.len() { push_glyphs(mut gs, line[at..], page.theme.code_style(), "") }
         group += 1
         let from = page.rows.len()
-        for cut in wrap(gs, room - 2, false) {
-            push_row(mut page, block, index, group, gs, cut, if cut.start == 0 { " " } else { "↪" })
+        for cut in wrap(gs, room - margin - 1, false) {
+            let mark = if cut.start > 0 { "↪" } else if digits == 0 { " " } else { "${n + 1} " }
+            push_row(mut page, block, index, group, gs, cut, "${std.text.repeat(" ", margin - batatui.width(mark))}$mark")
         }
         set_below(mut page, from, n)
     }

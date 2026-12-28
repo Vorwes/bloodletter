@@ -566,6 +566,7 @@ priv fn files_key(mut app: App, key: str) -> batatui.Action {
         "t" => toggle_contents(mut app)
         "T" => show_themes(mut app)
         "r" => show_places(mut app)
+        "," => { app.wants_settings = true }
         "e" => close_files(mut app)
         "\x1b" | "\t" | "q" => {
             if app.path.is_empty() {
