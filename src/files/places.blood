@@ -157,7 +157,7 @@ priv fn places_key(mut app: App, key: str) -> batatui.Action {
             app.places = change_places(app.places, change)
             app.place_changes.push(change)
         }
-        "\r" | "\n" => {
+        "\r" | "\n" | "O" | "\x14" => {
             app.mode = app.behind
             if places.is_empty() { return .Redraw }
             let p = places[choice].clone()
@@ -166,6 +166,7 @@ priv fn places_key(mut app: App, key: str) -> batatui.Action {
                 remember_place(mut app)
                 visit_line(mut app, p.line)
             } else { app.request = .Some(Request { path: p.path, section: "", line: p.line }) }
+            if key == "O" || key == "\x14" { ask_for_tab(mut app) }
         }
         "\x1b" | "q" | "r" => { app.mode = app.behind }
         _ => { return .Continue }

@@ -101,6 +101,13 @@ pub struct App {
     /// The web address to open, which `run_reader` does.
     pub browse: Option<str> = .None
     pub request: Option<Request> = .None
+    /// The pages in other tabs, to the left and right of this one.
+    pub tabs_left: Vec<Tab> = []
+    pub tabs_right: Vec<Tab> = []
+    /// Set to have the next page that opens get a tab of its own.
+    pub new_tab: bool = false
+    /// Whether the row of tabs is on screen.
+    pub tab_row: bool = false
     /// The task whose box to check or clear, which `tick_task` does.
     pub tick: Option<u64> = .None
     /// The file to open in the editor, which `run_reader` does.
@@ -151,7 +158,9 @@ priv fn row_at(page: Page, block: u64, offset: u64) -> u64 {
 
 /// Wraps the page again after a resize and keeps the same paragraph at the top.
 priv fn fit(mut app: App, area: batatui.Rect) {
-    let height = batatui.max(1, batatui.sub(area.h, bar_rows(area.h)))
+    let tabs = tab_rows(app, area.h)
+    app.tab_row = tabs > 0
+    let height = batatui.max(1, batatui.sub(area.h, bar_rows(area.h) + tabs))
     if height != app.height {
         app.contents_seen = .None
         app.explorer.seen = .None
@@ -335,7 +344,11 @@ priv fn clear_search(mut app: App) {
 pub fn App.handle(mut app: App, event: batatui.Event) -> batatui.Action {
     match event {
         .Tick => .Continue
-        .Mouse { button, x, y, released } => {
+        .Mouse { button, x, y: row, released } => {
+            let y = batatui.sub(row, if app.tab_row { 1 } else { 0 })
+            if app.tab_row && row == 0 && button < 3 {
+                return if released || !tabs_can_change(app) { .Continue } else { click_tab(mut app, button, x) }
+            }
             if app.mode == .Finding { return finder_mouse(mut app, button, y, released) }
             let on_side = (app.mode == .Reading || app.mode == .Contents || using_files(app.mode)) && (files_whole(app) || x < side_width(app))
             if button == 0 && !released {
@@ -349,6 +362,12 @@ pub fn App.handle(mut app: App, event: batatui.Event) -> batatui.Action {
                 end_filter(mut app)
                 if app.mode == .Contents || app.mode == .Files { app.mode = .Reading }
                 if app.mode == .Reading && link_at(app, x, y) is .Some(url) { return follow(mut app, url) }
+                return .Redraw
+            }
+            // The middle button.
+            if button == 1 && !released && !on_side && app.mode == .Reading && link_at(app, x, y) is .Some(url) {
+                app.notice = ""
+                open_in_tab(mut app, .Some(url))
                 return .Redraw
             }
             wheel(mut app, button, on_side)
@@ -438,6 +457,15 @@ priv fn reading_key(mut app: App, key: str) -> batatui.Action {
         "?" => show_help(mut app)
         "e" => toggle_files(mut app)
         "E" => edit_page(mut app)
+        "O" | "\x14" => open_in_tab(mut app, picked_url(app))
+        ">" => step_tab(mut app, true)
+        "<" => step_tab(mut app, false)
+        "x" => close_tab(mut app, app.tabs_left.len())
+        "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" => {
+            let n = (key.byte(0) - '1').to_u64()
+            if n >= tab_count(app) { app.notice = if tab_count(app) == 1 { "This is the only tab. O opens another one" } else { "There are ${tab_count(app)} tabs" } }
+            else { go_to_tab(mut app, n) }
+        }
         "s" => start_finder(mut app)
         "y" => copy_code(mut app)
         "T" => show_themes(mut app)

@@ -29,6 +29,7 @@ A Markdown reader for the terminal.
 - A file tree, a table of contents, and search through one file or all of them
 - Tasks to check off with Enter or a click
 - Changes from Git, one version below the other or side by side
+- Tabs, to keep more than one page open
 - Links between Markdown files and to footnotes open inside blt, and `backspace` goes back
 - The page updates when the file changes, and `E` opens it in your editor
 - Opens a file where you left it, and keeps bookmarks
@@ -95,6 +96,7 @@ blood build -o target/release/blt
 blt README.md    # read a file
 blt              # pick a file from this folder
 blt notes/       # pick a file from another folder
+blt a.md b.md    # open files in tabs
 
 git show v1.0:README.md | blt    # read what another program prints
 
@@ -133,6 +135,9 @@ Press `?` for the keys and `q` to quit. When the output is a pipe, blt prints th
 | Enter or click | Open the link, or check the box of a task. Web links open in your browser |
 | `c` | Copy the address of the chosen link |
 | `backspace` or `B`, `F` | Go back, or forward again |
+| `O`, or the middle mouse button | Open the chosen link in a new tab. Without a link, `O` opens this page again |
+| `<` `>`, `1` to `9` | Previous or next tab, or the one with this number |
+| `x` | Close the tab |
 | `e` | Show or hide the files |
 | `E` | Edit the file in your editor |
 | `m` | Set a bookmark where you are, or remove it |
@@ -149,6 +154,10 @@ Press `?` for the keys and `q` to quit. When the output is a pipe, blt prints th
 | `,` | Change the settings in your editor |
 | `?` | Help |
 | `q` | Quit |
+
+`O` opens the chosen file in a new tab from the files and the bookmarks too, and `ctrl-t` does it everywhere, also
+while you search. Each tab has its own way back, search and place on the page. A click on the row of tabs changes tabs,
+and the middle button closes one.
 
 In the table of contents, `j` and `k` move through the headings and the page follows. Enter or `tab`
 keeps the new place, and `esc` goes back to where you were.

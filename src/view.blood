@@ -5,7 +5,9 @@ pub fn App.draw(mut app: App, mut frame: batatui.Frame) {
     if area.empty() { return }
     fit(mut app, area)
     frame.buffer.paint(area, app.theme.page_style())
-    let body = batatui.rect(area.x, area.y, area.w, batatui.sub(area.h, bar_rows(area.h)))
+    let tabs = if app.tab_row { 1 } else { 0 }
+    let body = batatui.rect(area.x, area.y + tabs, area.w, batatui.sub(area.h, bar_rows(area.h) + tabs))
+    if app.tab_row { draw_tabs(app, batatui.rect(area.x, area.y, area.w, 1), mut frame.buffer) }
     if app.mode == .Finding {
         draw_finder(mut app, body, mut frame)
         return draw_status(app, area, mut frame)
@@ -226,7 +228,7 @@ priv fn draw_outline(mut app: App, body: batatui.Rect, mut b: batatui.Buffer) {
     }
 }
 
-const HELP: [(str, str); 30] = [
+const HELP: [(str, str); 32] = [
     ("j k  ↓ ↑", "scroll a line"),
     ("space b d u", "scroll a page, or half a page"),
     ("g G", "go to the start or the end"),
@@ -242,6 +244,8 @@ const HELP: [(str, str); 30] = [
     ("enter", "open the link, or check the box"),
     ("c", "copy the link"),
     ("B F", "go back or forward"),
+    ("O", "open the link, or this page, in a tab"),
+    ("< > x", "previous or next tab, or close it"),
     ("m", "set or remove a bookmark here"),
     ("r", "list bookmarks and recent files"),
     ("/", "search, or filter the files"),

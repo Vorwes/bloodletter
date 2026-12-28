@@ -259,6 +259,17 @@ press("l\r"); expect("opens the file itself", "Press backspace")
 press("\x7f"); expect("goes back to the changes", "1 file changed")
 quit()
 
+start(blt, "page.md", "long.md")
+expect("shows two tabs", "2 long.md")
+press("2"); expect("goes to the second tab", "long.md Part")
+press("<"); time.sleep(0.3)
+press("lO"); expect("opens a link in a tab", "2 other.md")
+press("x"); expect("closes the tab", "First page")
+quit()
+start(blt, "page.md", "nothing.md")
+expect("says which file is missing", "nothing.md")
+os.waitpid(pid, 0)
+
 tasks = os.path.join(folder, "tasks.md")
 with open(tasks, "w") as f:
     f.write("# Tasks\n\n- [x] first\n- [ ] second\n")

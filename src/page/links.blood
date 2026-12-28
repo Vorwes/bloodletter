@@ -223,11 +223,14 @@ priv fn describe_link(doc: Document, url: str) -> str {
 
 /// Shows another document, starting at `section`, and remembers this one if there is one.
 pub fn App.open(mut app: App, path: str, move doc: Document, section: str) {
-    let (block, offset) = place(app.page, app.top)
-    let below = below_at(app.page, app.top)
-    let old = Opened { path: app.path.clone(), stamp: app.stamp, doc: show(mut app, path, move doc) }
-    app.future = []
-    if !old.path.is_empty() { app.history.push(Visit { file: .Some(move old), block, offset, below }) }
+    if std.mem.replace(mut app.new_tab, false) && !app.path.is_empty() { add_tab(mut app, path, move doc) }
+    else {
+        let (block, offset) = place(app.page, app.top)
+        let below = below_at(app.page, app.top)
+        let old = Opened { path: app.path.clone(), stamp: app.stamp, doc: show(mut app, path, move doc) }
+        app.future = []
+        if !old.path.is_empty() { app.history.push(Visit { file: .Some(move old), block, offset, below }) }
+    }
     if find_section(app.doc, section) is .Some(i) { open_heading(mut app, i) }
     else if find_anchor(app.doc, section) is .Some(block) { go_to_block(mut app, block) }
     else if !section.is_empty() {

@@ -2311,7 +2311,7 @@ test "arguments can come in any order" {
     assert read_options([]) is .Some(none) && none.path is .None && none.width is .None && !none.print
     assert read_options(["--width=90", "-"]) is .Some(piped) && piped.path == .Some("-") && piped.width == .Some(90)
     assert read_options(["--", "-p"]) is .Some(named) && named.path == .Some("-p") && !named.print
-    let wrongs: Vec<Vec<str>> = [["-x"], ["a", "b"], ["-w"], ["-w", "x"], ["-w", "3"], ["--width="], ["--", "a", "b"], ["--"]]
+    let wrongs: Vec<Vec<str>> = [["-x"], ["a", "-x"], ["-w"], ["-w", "x"], ["-w", "3"], ["--width="], ["--"]]
     for wrong in wrongs { assert read_options(wrong) is .None }
 }
 
@@ -3237,4 +3237,134 @@ test "charts can be written in other ways too" {
     assert arrows.contains("A --> B  █") && arrows.contains("C        █")
     let plan = mermaid_page("gantt\ndateFormat YYYY-MM-DD\ninclusiveEndDates\nOne : 2026-01-01, 2026-01-09", 60)
     assert plan.contains("2026-01-10")
+}
+
+/// Three tabs: a.md, b.md and c.md, with the last one on screen.
+priv fn tabbed_app() -> App {
+    let long = "# Top\n\nword\n\n"
+    for i in 0..40u64 { long.push("line $i\n\n") }
+    let app = sample_app(long, 60, 12)
+    app.path = "/w/a.md"
+    for name in ["/w/b.md", "/w/c.md"] {
+        app.new_tab = true
+        app.open(name, parse("# Page ${last_part(name)}\n\n[a](a.md) [d](d.md) [here](#deep)\n\n## Deep\n"), "")
+    }
+    let _ = screen(mut app, 60, 12)
+    app
+}
+
+test "pages open in tabs, and each keeps its place" {
+    let app = tabbed_app()
+    assert tab_count(app) == 3 && app.path == "/w/c.md" && app.history.is_empty() && app.notice.starts_with("Tab 3")
+    let row = screen(mut app, 60, 12).plain().split("\n")
+    assert row[0].starts_with(" 1 a.md   2 b.md   3 c.md") && app.height == 9
+    press(mut app, "1")
+    assert app.path == "/w/a.md" && app.tabs_left.is_empty() && app.tabs_right.len() == 2
+    app.top = 20
+    press(mut app, "2")
+    assert app.path == "/w/b.md" && tab_path(app, 0) == "/w/a.md" && tab_path(app, 2) == "/w/c.md"
+    press(mut app, "<")
+    assert app.path == "/w/a.md" && app.top == 20
+    press(mut app, "<")
+    assert app.path == "/w/c.md" && app.tabs_left.len() == 2
+    press(mut app, ">")
+    assert app.path == "/w/a.md" && app.top == 20 && tab_path(app, 1) == "/w/b.md"
+    press(mut app, "3")
+    assert app.path == "/w/c.md" && tab_path(app, 0) == "/w/a.md" && tab_path(app, 1) == "/w/b.md"
+    press(mut app, "9")
+    assert app.path == "/w/c.md" && app.notice == "There are 3 tabs"
+}
+
+test "tabs close, and the last one stays" {
+    let app = tabbed_app()
+    press(mut app, "2x")
+    assert app.path == "/w/a.md" && tab_count(app) == 2 && tab_path(app, 1) == "/w/c.md"
+    press(mut app, "x")
+    assert app.path == "/w/c.md" && tab_count(app) == 1
+    app.path = "/w/a.md"
+    press(mut app, "x")
+    assert app.path == "/w/a.md" && app.notice.contains("only tab")
+    let _ = screen(mut app, 60, 12)
+    assert !app.tab_row && app.height == 10
+}
+
+test "links open in a new tab, or in the one that has the page" {
+    let app = tabbed_app()
+    press(mut app, "lO")
+    // The first link leads to a.md, which is open.
+    assert app.path == "/w/a.md" && app.request is .None && !app.new_tab && tab_count(app) == 3
+    press(mut app, "3llO")
+    assert app.request is .Some(r) && r.path == "/w/d.md" && app.new_tab
+    app.request = .None
+    app.new_tab = false
+    // This page once more, and a section of it.
+    press(mut app, "\x1b")
+    press(mut app, "O")
+    assert tab_count(app) == 4 && app.path == "/w/c.md" && app.tabs_left.len() == 3
+    press(mut app, "lllO")
+    assert tab_count(app) == 5 && section(app) is .Some(i) && app.doc.headings[i].name == "Deep"
+    press(mut app, "B")
+    assert app.path == "/w/c.md" && app.tabs_left.len() == 4
+}
+
+test "a search and the way back belong to their tab" {
+    let app = tabbed_app()
+    press(mut app, "1/line 3\r")
+    let hits = app.matches.hits.len()
+    app.open("/w/e.md", parse("e"), "")
+    press(mut app, "3")
+    assert app.query.is_empty() && app.history.is_empty()
+    press(mut app, "1")
+    assert app.path == "/w/e.md" && app.history.len() == 1 && hits == 11
+    press(mut app, "B/line 3\r32")
+    assert app.path == "/w/b.md" && app.query.is_empty()
+    press(mut app, "1")
+    assert app.query == "line 3" && app.matches.hits.len() == 11
+}
+
+test "a click on the row of tabs changes tabs, and other clicks are a row lower" {
+    let app = tabbed_app()
+    let _ = app.handle(.Mouse { button: 0, x: 12, y: 0, released: false })
+    assert app.path == "/w/b.md"
+    let _ = screen(mut app, 60, 12)
+    let _ = app.handle(.Mouse { button: 1, x: 2, y: 0, released: false })
+    assert tab_count(app) == 2 && app.path == "/w/b.md" && tab_path(app, 1) == "/w/c.md"
+    let _ = screen(mut app, 60, 12)
+    let spot = page_links(app.page)[1].spots[0]
+    let left = page_left(app, batatui.rect(0, 0, 60, 1))
+    let _ = app.handle(.Mouse { button: 0, x: left + spot.x, y: spot.row + 1, released: false })
+    assert app.request is .Some(r) && r.path == "/w/d.md"
+}
+
+test "names of tabs say the folder if they have to, and the row fits any window" {
+    let app = tabbed_app()
+    app.new_tab = true
+    app.open("/w/docs/a.md", parse("x"), "")
+    let first = screen(mut app, 80, 12).plain().split("\n")
+    assert first[0].contains(" 1 w/a.md ") && first[0].contains(" 4 docs/a.md ")
+    for w in [1u64, 5, 12, 20, 33] {
+        for h in [1u64, 5, 7, 8, 12] {
+            let _ = screen(mut app, w, h)
+            let spots = tab_spots(app, w)
+            let shown = for s in spots { if s.tab == 3 { break true } } else { false }
+            assert shown
+        }
+    }
+    // The current one can be anywhere.
+    press(mut app, "1")
+    let _ = screen(mut app, 20, 12)
+    assert tab_spots(app, 20)[0].tab == 0
+}
+
+test "the tree and the bookmarks open files in tabs" {
+    assert read_options(["a.md", "b.md", "c.md"]) is .Some(o) && o.path == .Some("a.md") && o.more == ["b.md", "c.md"]
+    assert read_options(["--", "-a", "-b"]) is .Some(names) && names.path == .Some("-a") && names.more == ["-b"]
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/w")?
+        std.sys.write_text("/w/b.md", "# B")?
+        let app = sample_app("x", 60, 12)
+        app.path = "/w/a.md"
+        assert open_too(mut app, "/w/b.md") == "" && app.path == "/w/b.md" && tab_count(app) == 2
+        assert open_too(mut app, "/w/none.md").contains("none.md") && tab_count(app) == 2 && !app.new_tab
+    }
 }
