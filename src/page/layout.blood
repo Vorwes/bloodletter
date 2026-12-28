@@ -42,9 +42,9 @@ pub struct Page {
 }
 
 /// How code looks. With `whole`, lines don't wrap and the page shows a part of them. With `split`, the two versions in
-/// a diff are next to each other.
+/// a diff are next to each other. With `sideways`, a diagram can be wider than the page, which shows a part of it.
 @derive(Copy, Eq)
-pub struct CodeLook { pub numbers: bool = false, pub whole: bool = false, pub split: bool = false }
+pub struct CodeLook { pub numbers: bool = false, pub whole: bool = false, pub split: bool = false, pub sideways: bool = false }
 
 const MIN_ROOM: u64 = 8
 
@@ -307,10 +307,12 @@ priv fn lay_formula(mut page: Page, block: Block, index: u64, mut group: u64, so
     true
 }
 
-/// Draws a diagram in the same place as a formula. Does nothing for one that can't be read or is too wide.
-priv fn lay_diagram(mut page: Page, block: Block, index: u64, mut group: u64, source: str, room: u64) -> bool {
-    let .Some(c) = draw_diagram(source, room) else { return false }
-    // Only the part with something on it.
+/// The part of a canvas with something on it.
+priv struct Drawing { canvas: Canvas, x0: u64, x1: u64, y0: u64, y1: u64 }
+
+/// Draws a diagram, or returns nothing if it needs more columns.
+priv fn drawing_of(source: str, room: u64) -> Option<Drawing> {
+    let .Some(c) = draw_diagram(source, room) else { return .None }
     let (x0, x1): (u64, u64) = (c.w, 0)
     let (y0, y1): (u64, u64) = (c.h, 0)
     for y in 0..c.h {
@@ -323,8 +325,21 @@ priv fn lay_diagram(mut page: Page, block: Block, index: u64, mut group: u64, so
             y1 = batatui.max(y1, y + 1)
         }
     }
-    if x1 <= x0 || x1 - x0 > room { return false }
-    let left = if block.rest.is_empty() { (room - (x1 - x0)) / 2 } else { 0 }
+    if x1 <= x0 || x1 - x0 > room { return .None }
+    .Some(Drawing { canvas: c, x0, x1, y0, y1 })
+}
+
+/// Draws a diagram in the same place as a formula. One that is too wide moves sideways like wide code, or does nothing
+/// if the page can't do that.
+priv fn lay_diagram(mut page: Page, block: Block, index: u64, mut group: u64, source: str, room: u64) -> bool {
+    let found = drawing_of(source, room)
+    let wide = found is .None
+    if wide && page.look.sideways {
+        for times in [2u64, 4, 8] { if found is .None { found = drawing_of(source, room * times) } }
+    }
+    let .Some(d) = found else { return false }
+    let (c, x0, x1, y0, y1) = (d.canvas.clone(), d.x0, d.x1, d.y0, d.y1)
+    let left = if !wide && block.rest.is_empty() { (room - (x1 - x0)) / 2 } else { 0 }
     for y in y0..y1 {
         let gs: Vec<Glyph> = []
         push_glyphs(mut gs, std.text.repeat(" ", left), batatui.Style {}, "")
@@ -338,7 +353,8 @@ priv fn lay_diagram(mut page: Page, block: Block, index: u64, mut group: u64, so
         }
         group += 1
         let from = page.rows.len()
-        push_row(mut page, block, index, group, gs, Cut { start: 0, end: gs.len(), glue: false }, "")
+        push_row(mut page, block, index, group, gs, Cut { start: 0, end: gs.len(), glue: false }, if wide { " " } else { "" })
+        if wide { page.rows[from].wide = x1 - x0 }
         // About the same part of the source, so that bookmarks and searches lead near the right place.
         set_below(mut page, from, (y - y0) * count_lines(source.trim_end()) / batatui.max(1, y1 - y0 - 1))
     }

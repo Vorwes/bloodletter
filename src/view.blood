@@ -261,7 +261,7 @@ const HELP: [(str, str); 33] = [
     ("y", "copy the code on screen"),
     ("#", "number the lines of code"),
     ("w", "wrap lines of code, or not"),
-    ("← →", "move code that doesn't wrap"),
+    ("← →", "move wide code and diagrams"),
     ("v", "changes side by side, or not"),
     ("T", "choose a theme, or make one"),
     (",", "change the settings"),

@@ -24,7 +24,8 @@ A Markdown reader for the terminal.
 - Formulas (`$x^2$`, `$$` and `math` blocks) drawn as text, with fractions, roots and matrices
 - Pictures, drawn with colored blocks in any terminal with full colors
 - Mermaid diagrams, drawn with lines and boxes: flowcharts, sequences, states, classes, entities, requirements, plans
-  (Gantt), mind maps, timelines, journeys, commit graphs, boards, quadrants, flows (Sankey), pie, bar and line charts
+  (Gantt), mind maps, timelines, journeys, commit graphs, boards, quadrants, flows (Sankey), systems (C4 and
+  architecture), blocks, packets, treemaps, radars, pie, bar and line charts
 - Sections and `<details>` that fold
 - A file tree, a table of contents, and search through one file or all of them
 - Tasks to check off with Enter or a click
@@ -150,7 +151,7 @@ Press `?` for the keys and `q` to quit. When the output is a pipe, blt prints th
 | `y` | Copy the first code block on screen. Press it again for the next one |
 | `#` | Number the lines of code, or stop |
 | `w` | Keep long lines of code whole, or wrap them |
-| `←` `→` | Move code that doesn't wrap |
+| `←` `→` | Move code that doesn't wrap, and diagrams wider than the page |
 | `v` | Show the two versions of a change side by side, or below each other |
 | `T` | Choose a color theme |
 | `,` | Change the settings in your editor |
@@ -293,8 +294,8 @@ When the file changes, blt shows the new version, keeps your place and says `Upd
 
 - The table of contents needs a window at least 64 columns wide. In narrower ones,
   `t` and `tab` open the outline, and the files take the whole window.
-- Mermaid diagrams of other kinds, such as `C4Context`, `block-beta` and `architecture-beta`, and ones that are wider
-  than the page, show as their source. Lines in a chart are drawn as bars.
+- Mermaid diagrams that blt can't read show as their source, and so do ones wider than the page when you print it.
+  Radars are drawn as bars, treemaps as a tree, and the lines between blocks are listed below them.
 - Pictures are drawn with colored blocks, so small details get lost. Ones from the web show as their description, and so do
   icons, badges and SVG files with text in them.
 - Links to folders, pictures and other files that aren't text don't open. When you read on another computer, as with SSH, there is no

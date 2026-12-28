@@ -180,7 +180,7 @@ priv fn fit(mut app: App, area: batatui.Rect) {
     if app.mode == .Contents && contents_width(app) == 0 { app.mode = .Reading }
 }
 
-priv fn code_look(app: App) -> CodeLook { CodeLook { numbers: app.numbers, whole: app.whole, split: app.split } }
+priv fn code_look(app: App) -> CodeLook { CodeLook { numbers: app.numbers, whole: app.whole, split: app.split, sideways: true } }
 
 /// Lays the page out again if the window or the sidebar left it another width.
 priv fn wrap_page(mut app: App) {
@@ -232,9 +232,8 @@ priv fn most_shift(app: App) -> u64 {
 }
 
 priv fn scroll_code(mut app: App, right: bool) {
-    if !app.whole { app.notice = "Lines of code wrap. Press w to keep them whole"; return }
     let most = most_shift(app)
-    if most == 0 { app.notice = "No code here is wider than the page"; return }
+    if most == 0 { app.notice = if app.whole { "No code here is wider than the page" } else { "Lines of code wrap. Press w to keep them whole" }; return }
     let from = batatui.min(app.shift, most)
     app.shift = if right { batatui.min(most, from + SHIFT_COLS) } else { batatui.sub(from, SHIFT_COLS) }
 }
@@ -499,7 +498,7 @@ priv fn reading_key(mut app: App, key: str) -> batatui.Action {
             app.notice = if !app.split { "One version below the other" } else if app.width < 70 { "This window is too narrow for two versions" } else { "Before on the left, after on the right" }
         }
         "\x1b[C" => scroll_code(mut app, true)
-        "\x1b[D" if app.whole && app.shift > 0 && most_shift(app) > 0 => scroll_code(mut app, false)
+        "\x1b[D" if app.shift > 0 && most_shift(app) > 0 => scroll_code(mut app, false)
         "," => { app.wants_settings = true }
         "r" => show_places(mut app)
         "/" => {

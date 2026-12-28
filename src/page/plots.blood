@@ -1,0 +1,257 @@
+namespace bloodletter
+
+// Charts of numbers: lines and columns on two axes, the axes of a radar, the parts of a whole and the bits of a packet.
+
+const PLOT_ROWS: u64 = 12
+/// What the bars of the first, second, third and fourth list of numbers are made of.
+const FILLS: [str; 4] = ["█", "▒", "▓", "░"]
+
+/// One list of numbers in a chart.
+priv struct Series { name: str = "", line: bool = false, values: Vec<f64> = [] }
+
+/// Columns and lines, with the names below and a few numbers on the left.
+priv fn draw_plot(title: str, below: str, names: Vec<str>, series: Vec<Series>, range: Option<(f64, f64)>, room: u64) -> Option<Canvas> {
+    let count: u64 = 0
+    let columns: u64 = 0
+    let first = true
+    let (low, high): (f64, f64) = (0.0, 0.0)
+    for s in series {
+        count = batatui.max(count, s.values.len())
+        if !s.line { columns += 1 }
+        for v in s.values {
+            if first || v < low { low = v }
+            if first || v > high { high = v }
+            first = false
+        }
+    }
+    if first { return .None }
+    if range is .Some(r) { low = std.f64.min(low, r.0); high = std.f64.max(high, r.1) }
+    // Columns only compare well if they start at nothing.
+    else if columns > 0 { low = std.f64.min(low, 0.0); high = std.f64.max(high, 0.0) }
+    if high <= low { high = low + 1.0 }
+    let step = (high - low) / 10.0
+    let marks: Vec<str> = [short_number(high, step), short_number((high + low) / 2.0, step), short_number(low, step)]
+    let left: u64 = 0
+    for m in marks { left = batatui.max(left, batatui.width(m)) }
+    left += 1
+    if room < left + 2 + count * 3 { return .None }
+    let widest: u64 = 0
+    for n in names { widest = batatui.max(widest, batatui.width(n)) }
+    // Each name has room for itself if the page has.
+    let wide = batatui.min(batatui.max(widest + 2, 5), (room - left - 1) / count)
+    let head: u64 = if title.is_empty() { 0 } else { 2 }
+    let base = head + PLOT_ROWS
+    let c = new_canvas(batatui.max(left + 1 + count * wide, batatui.min(room, batatui.max(batatui.width(title), batatui.width(below)))), base + 2 + (if below.is_empty() { 0 } else { 1 }))
+    put(mut c, 0, 0, title, .Label)
+    let row_for = PlotRows { low, high, base }
+    line_to(mut c, Dot { x: left, y: head }, Dot { x: left, y: base }, false, .Line)
+    line_to(mut c, Dot { x: left, y: base }, Dot { x: left + count * wide, y: base }, false, .Line)
+    let places: [u64; 3] = [head, head + (PLOT_ROWS - 1) / 2, base - 1]
+    for i in 0..3u64 { put(mut c, left - 1 - batatui.width(marks[i]), places[i], marks[i], .Line) }
+    for i in 0..batatui.min(count, names.len()) {
+        let name = shorten(names[i], wide - 1)
+        put(mut c, left + 1 + i * wide + (wide - batatui.width(name)) / 2, base + 1, name, .Text)
+    }
+    if !below.is_empty() { put(mut c, left + 1, base + 2, shorten(below, room - left - 1), .Line) }
+    // Lines go in front of the columns, so they come first and keep their cells.
+    let dots: Vec<(Dot, str)> = []
+    for k in 0..series.len() {
+        if !series[k].line { continue }
+        let last: Option<Dot> = .None
+        for i in 0..series[k].values.len() {
+            let to = Dot { x: left + 1 + i * wide + wide / 2, y: row_for.row(series[k].values[i]) }
+            if last is .Some(from) {
+                let middle = (from.x + to.x) / 2
+                line_to(mut c, from, Dot { x: middle, y: from.y }, false, .Border)
+                line_to(mut c, Dot { x: middle, y: from.y }, Dot { x: middle, y: to.y }, false, .Border)
+                line_to(mut c, Dot { x: middle, y: to.y }, to, false, .Border)
+            }
+            dots.push((to, if k % 2 == 0 { "●" } else { "○" }))
+            last = .Some(to)
+        }
+    }
+    for d in dots { put(mut c, d.0.x, d.0.y, d.1, .Label) }
+    let thick = if columns == 0 { 1 } else { batatui.max(1, (wide - 1) / columns) }
+    let nothing = row_for.row(std.f64.max(low, 0.0))
+    let nth: u64 = 0
+    for k in 0..series.len() {
+        if series[k].line { continue }
+        for i in 0..series[k].values.len() {
+            let end = row_for.row(series[k].values[i])
+            for y in batatui.min(end, nothing)..=batatui.max(end, nothing) {
+                for x in 0..thick {
+                    let at = y * c.w + left + 1 + i * wide + nth * thick + x
+                    if c.joints[at] == 0 && c.text[at].is_empty() { c.text[at] = FILLS[nth % 4].clone(); c.inks[at] = .Text }
+                }
+            }
+        }
+        nth += 1
+    }
+    .Some(c)
+}
+
+/// Turns numbers into rows.
+@derive(Copy)
+priv struct PlotRows { low: f64, high: f64, base: u64 }
+
+priv fn PlotRows.row(p: PlotRows, value: f64) -> u64 {
+    let part = std.f64.max(0.0, std.f64.min(1.0, (value - p.low) / (p.high - p.low)))
+    p.base - 1 - (part * (PLOT_ROWS - 1).to_f64() + 0.5).to_u64()
+}
+
+/// The numbers in a list, or nothing if there is something else in it.
+priv fn numbers_in(list: Vec<str>) -> Option<Vec<f64>> {
+    let out: Vec<f64> = []
+    for v in list {
+        let .Some(n) = number_in(v) else { return .None }
+        out.push(n)
+    }
+    .Some(out)
+}
+
+/// Splits at commas that aren't in quotes or brackets.
+priv fn split_list(text: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let part = ""
+    let quoted = false
+    let depth: u64 = 0
+    for c in text.chars() {
+        if c == '"' { quoted = !quoted }
+        if !quoted && (c == '[' || c == '{' || c == '(') { depth += 1 }
+        if !quoted && (c == ']' || c == '}' || c == ')') { depth = batatui.sub(depth, 1) }
+        if c == ',' && !quoted && depth == 0 { out.push(part.trim().clone()); part = "" } else { std.text.push_scalar(mut part, c) }
+    }
+    if !part.trim().is_empty() || !out.is_empty() { out.push(part.trim().clone()) }
+    out
+}
+
+/// The name in `id["name"]`, or the id.
+priv fn named(text: str) -> str {
+    let open = text.find("[") ?? text.len()
+    let close = std.text.rfind(text, "]") ?? 0
+    chart_text(if open < close { text[open + 1..close].clone() } else { text.clone() })
+}
+
+/// A radar as bars: for each axis, one for each curve.
+priv fn draw_radar(t: ChartText, room: u64) -> Option<Canvas> {
+    let ids: Vec<str> = []
+    let axes: Vec<str> = []
+    let curves: Vec<(str, Vec<str>)> = []
+    let most: Option<f64> = .None
+    for raw in t.lines {
+        let line = raw.trim().clone()
+        let space = line.find(" ") ?? line.len()
+        let rest = line[space..].trim().clone()
+        match line[0..space] {
+            "axis" => { for a in split_list(rest) { ids.push(a[0..a.find("[") ?? a.len()].trim().clone()); axes.push(named(a)) } }
+            "curve" => {
+                for c in split_list(rest) {
+                    let open = c.find("{") ?? c.len()
+                    if open == c.len() || !c.ends_with("}") { return .None }
+                    curves.push((named(c[0..open].clone()), split_list(c[open + 1..c.len() - 1].clone())))
+                }
+            }
+            "max" => { most = number_in(rest) }
+            "min" | "graticule" | "ticks" | "showLegend" => {}
+            _ => { return .None }
+        }
+    }
+    let high = most ?? 0.0
+    let widest: u64 = 0
+    let lists: Vec<Vec<(f64, str)>> = []
+    for a in axes { widest = batatui.max(widest, batatui.width(a)) }
+    for c in curves {
+        let list: Vec<(f64, str)> = Vec.filled(axes.len(), (0.0, ""))
+        for i in 0..c.1.len() {
+            // Either in the order of the axes, or as `axis: value`.
+            let colon = c.1[i].find(":") ?? c.1[i].len()
+            let value = if colon < c.1[i].len() { c.1[i][colon + 1..].trim().clone() } else { c.1[i].clone() }
+            let at = i
+            if colon < c.1[i].len() { at = axes.len(); for k in 0..ids.len() { if ids[k] == c.1[i][0..colon].trim() { at = k } } }
+            let .Some(n) = number_in(value) else { return .None }
+            if at >= axes.len() || n < 0.0 { return .None }
+            if most is .None && n > high { high = n }
+            list[at] = (n, value)
+        }
+        lists.push(list)
+    }
+    if axes.is_empty() || lists.is_empty() || high <= 0.0 || room < widest + 24 { return .None }
+    let length = batatui.min(room - widest - 14, 50)
+    let s = titled(t.title)
+    for i in 0..axes.len() {
+        for k in 0..lists.len() {
+            let (value, text) = lists[k][i].clone()
+            let n = (std.f64.min(1.0, value / high) * length.to_f64() + 0.5).to_u64()
+            let bits: Vec<Bit> = []
+            if k == 0 { bits.push(Bit { x: 0, text: axes[i].clone(), ink: .Text }) }
+            bits.push(Bit { x: widest + 2, text: std.text.repeat(FILLS[k % 4], n), ink: .Border })
+            bits.push(Bit { x: widest + 3 + n, text: shorten(text, 10), ink: .Label })
+            add_row(mut s, bits)
+        }
+        if lists.len() > 1 { add_row(mut s, []) }
+    }
+    if lists.len() > 1 { for k in 0..curves.len() { add_row(mut s, [Bit { x: 0, text: "${std.text.repeat(FILLS[k % 4], 2)} ${shorten(curves[k].0, room - 4)}", ink: .Line }]) } }
+    sheet_canvas(s, room)
+}
+
+/// The parts of a whole: a name in quotes, and a number after a colon for the ones without parts.
+priv fn area_text(line: str) -> str {
+    let text = line[0..line.find(":::") ?? line.len()].trim().clone()
+    let quote = std.text.rfind(text, "\"") ?? 0
+    let colon = text.find_from(":", quote) ?? text.len()
+    let name = chart_text(text[0..colon].clone())
+    if colon == text.len() { name } else { "$name (${text[colon + 1..].trim()})" }
+}
+
+const WORD_BITS: u64 = 32
+
+/// The fields of a packet, 32 bits in a row.
+priv fn draw_packet(t: ChartText, room: u64) -> Option<Canvas> {
+    let fields: Vec<(u64, u64, str)> = []
+    let next: u64 = 0
+    for raw in t.lines {
+        let line = raw.trim().clone()
+        let colon = line.find(":") ?? line.len()
+        if colon == line.len() { return .None }
+        let bits = line[0..colon].trim().clone()
+        let dash = bits.find("-") ?? bits.len()
+        let (first, last) = (next, next)
+        if bits.starts_with("+") {
+            let n = std.num.parse_u64(bits[1..]) catch { std.Malformed { .. } | std.Overflow { .. } => { return .None } }
+            if n == 0 || n > 4096 { return .None }
+            last = first + n - 1
+        } else {
+            first = std.num.parse_u64(bits[0..dash]) catch { std.Malformed { .. } | std.Overflow { .. } => { return .None } }
+            last = if dash == bits.len() { first } else { std.num.parse_u64(bits[dash + 1..]) catch { std.Malformed { .. } | std.Overflow { .. } => { return .None } } }
+        }
+        if first != next || last < first || last > 8192 { return .None }
+        fields.push((first, last, chart_text(line[colon + 1..].clone())))
+        next = last + 1
+    }
+    let across = batatui.min(next, WORD_BITS) * 2
+    if fields.is_empty() || across + 2 > room { return .None }
+    let head: u64 = if t.title.is_empty() { 1 } else { 3 }
+    let c = new_canvas(room, head + (next + WORD_BITS - 1) / WORD_BITS * 2 + 1)
+    put(mut c, 0, 0, t.title, .Label)
+    for bit in 0..batatui.min(next, WORD_BITS) { if bit % 8 == 0 || bit + 1 == WORD_BITS { put(mut c, bit * 2 + 1, head - 1, "$bit", .Line) } }
+    for f in fields {
+        let (first, last, name) = f.clone()
+        // A field can go on in the next rows. Its name is in the row that has the most of it.
+        let best = first / WORD_BITS
+        let most: u64 = 0
+        for row in first / WORD_BITS..=last / WORD_BITS {
+            let from = batatui.max(first, row * WORD_BITS) - row * WORD_BITS
+            let to = batatui.min(last, row * WORD_BITS + WORD_BITS - 1) - row * WORD_BITS + 1
+            let (a, b, y) = (from * 2, to * 2, head + row * 2)
+            line_to(mut c, Dot { x: a, y }, Dot { x: b, y }, false, .Border)
+            line_to(mut c, Dot { x: a, y: y + 2 }, Dot { x: b, y: y + 2 }, false, .Border)
+            line_to(mut c, Dot { x: a, y }, Dot { x: a, y: y + 2 }, false, .Border)
+            line_to(mut c, Dot { x: b, y }, Dot { x: b, y: y + 2 }, false, .Border)
+            if to - from > most { most = to - from; best = row }
+        }
+        let from = batatui.max(first, best * WORD_BITS) - best * WORD_BITS
+        let text = shorten(name, most * 2 - 1)
+        put(mut c, from * 2 + 1 + (most * 2 - 1 - batatui.width(text)) / 2, head + best * 2 + 1, text, .Text)
+    }
+    .Some(c)
+}

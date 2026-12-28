@@ -4,7 +4,7 @@ namespace bloodletter
 // most in a terminal: as bars, a tree or a list.
 
 @derive(Copy, Eq)
-priv enum Chart { Entities, Requirements, Gantt, Mindmap, Timeline, Journey, Commits, Bars, Board, Quadrants, Flows }
+priv enum Chart { Entities, Requirements, Gantt, Mindmap, Timeline, Journey, Commits, Bars, Board, Quadrants, Flows, Context, Services, Blocks, Packet, Radar, Areas }
 
 /// A diagram without comments and settings. The lines keep the spaces in front.
 priv struct ChartText { chart: Chart, head: str, title: str = "", lines: Vec<str> = [] }
@@ -36,8 +36,8 @@ priv fn titled(title: str) -> Sheet {
 priv fn draw_chart(source: str, room: u64) -> Option<Canvas> {
     let .Some(t) = read_chart(source) else { return .None }
     match t.chart {
-        .Entities => draw_classes(entity_source(t), room)
-        .Requirements => draw_classes(requirement_source(t), room)
+        .Entities => draw_flowchart(entity_source(t), room)
+        .Requirements => draw_flowchart(requirement_source(t), room)
         .Gantt => draw_gantt(t, room)
         .Mindmap => draw_mindmap(t, room)
         .Board => draw_mindmap(t, room)
@@ -47,6 +47,12 @@ priv fn draw_chart(source: str, room: u64) -> Option<Canvas> {
         .Bars => draw_bars(t, room)
         .Quadrants => draw_quadrants(t, room)
         .Flows => draw_flows(t, room)
+        .Context => draw_flowchart(context_source(t), room)
+        .Services => draw_flowchart(service_source(t), room)
+        .Blocks => draw_blocks(t, room)
+        .Packet => draw_packet(t, room)
+        .Radar => draw_radar(t, room)
+        .Areas => draw_mindmap(t, room)
     }
 }
 
@@ -82,6 +88,12 @@ priv fn read_chart(source: str) -> Option<ChartText> {
                 "kanban" => .Board
                 "quadrantChart" => .Quadrants
                 "sankey-beta" | "sankey" => .Flows
+                "C4Context" | "C4Container" | "C4Component" | "C4Dynamic" | "C4Deployment" => .Context
+                "architecture-beta" | "architecture" => .Services
+                "block-beta" | "block" => .Blocks
+                "packet-beta" | "packet" => .Packet
+                "radar-beta" | "radar" => .Radar
+                "treemap-beta" | "treemap" => .Areas
                 _ => { return .None }
             }
             chart = .Some(found)
@@ -93,7 +105,7 @@ priv fn read_chart(source: str) -> Option<ChartText> {
             continue
         }
         // In the others, this is text like any other.
-        let has_title = !(chart is .Some(.Mindmap)) && !(chart is .Some(.Board)) && !(chart is .Some(.Flows))
+        let has_title = !(chart is .Some(.Mindmap)) && !(chart is .Some(.Board)) && !(chart is .Some(.Flows)) && !(chart is .Some(.Blocks))
         if has_title && (line.starts_with("title ") || line.starts_with("title:")) { title = chart_text(line["title:".len()..].clone()); continue }
         lines.push(raw.clone())
     }
@@ -109,8 +121,8 @@ priv fn chart_text(text: str) -> str {
     out.replace("`", "")
 }
 
-/// A class diagram from `source`, or nothing.
-priv fn draw_classes(source: str, room: u64) -> Option<Canvas> { if source.is_empty() { .None } else { draw_diagram(source, room) } }
+/// A diagram that was written anew for the package, or nothing if that didn't work.
+priv fn draw_flowchart(source: str, room: u64) -> Option<Canvas> { if source.is_empty() { .None } else { draw_diagram(source, room) } }
 
 /// The number of a name in a list, which gets it if it isn't there.
 priv fn number_of(mut names: Vec<str>, name: str) -> u64 {
@@ -318,7 +330,7 @@ priv fn draw_mindmap(t: ChartText, room: u64) -> Option<Canvas> {
         let spaces = depth_of(line)
         while !open.is_empty() && open[open.len() - 1] >= spaces { open.truncate(open.len() - 1) }
         depths.push(open.len())
-        texts.push(node_text(line))
+        texts.push(if t.chart == .Areas { area_text(line) } else { node_text(line) })
         open.push(spaces)
     }
     if texts.is_empty() { return .None }
@@ -553,7 +565,7 @@ priv fn short_number(n: f64, step: f64) -> str {
     "${if n < 0.0 && whole > 0 { "-" } else { "" }}${whole / one}${if after.is_empty() { "" } else { ".$after" }}"
 }
 
-/// Charts with bars and lines. Every value is a bar here, with its number.
+/// Charts with bars and lines. Without lines, every value is a bar across with its number.
 priv fn draw_bars(t: ChartText, room: u64) -> Option<Canvas> {
     let names: Vec<str> = []
     let values: Vec<Vec<str>> = []
@@ -561,6 +573,8 @@ priv fn draw_bars(t: ChartText, room: u64) -> Option<Canvas> {
     let high: f64 = 0.0
     let axis = ""
     let below = ""
+    let series: Vec<Series> = []
+    let ends: Option<(f64, f64)> = .None
     let range: Option<(f64, f64)> = .None
     for raw in t.lines {
         let line = raw.trim().clone()
@@ -578,7 +592,10 @@ priv fn draw_bars(t: ChartText, room: u64) -> Option<Canvas> {
             continue
         }
         if line.starts_with("y-axis") {
-            axis = axis_parts(line["y-axis".len()..].clone()).0.clone()
+            let (name, rest) = axis_parts(line["y-axis".len()..].clone())
+            axis = name
+            let arrow = rest.find("-->") ?? rest.len()
+            if arrow < rest.len() && number_in(rest[0..arrow].clone()) is .Some(a) && number_in(rest[arrow + 3..].clone()) is .Some(b) { ends = .Some((std.f64.min(a, b), std.f64.max(a, b))) }
             continue
         }
         if !line.starts_with("bar") && !line.starts_with("line") { return .None }
@@ -588,9 +605,11 @@ priv fn draw_bars(t: ChartText, room: u64) -> Option<Canvas> {
             if n < low { low = n }
             if n > high { high = n }
         }
+        let .Some(numbers) = numbers_in(list) else { return .None }
+        series.push(Series { line: line.starts_with("line"), values: numbers })
         values.push(list)
     }
-    if values.is_empty() || low < 0.0 || high <= 0.0 { return .None }
+    if values.is_empty() { return .None }
     let count: u64 = 0
     let wide: u64 = 0
     for list in values { count = batatui.max(count, list.len()); for v in list { wide = batatui.max(wide, batatui.width(v)) } }
@@ -599,11 +618,17 @@ priv fn draw_bars(t: ChartText, room: u64) -> Option<Canvas> {
         for i in 0..count { names.push(short_number(r.0 + step * i.to_f64(), step)) }
     }
     while names.len() < count { names.push("${names.len() + 1}") }
+    let title = if axis.is_empty() { t.title.clone() } else if t.title.is_empty() { axis } else { "${t.title} ($axis)" }
+    // Lines need a plot. Columns alone are easier to compare as bars, with their numbers.
+    let has_line = false
+    for x in series { if x.line { has_line = true } }
+    if has_line || low < 0.0 { return draw_plot(title, below, names, series, ends, room) }
+    if high <= 0.0 { return .None }
     let widest: u64 = 0
     for n in names { widest = batatui.max(widest, batatui.width(n)) }
     if room < widest + wide + 12 { return .None }
     let most = batatui.min(room - widest - wide - 4, 60)
-    let s = titled(if axis.is_empty() { t.title.clone() } else if t.title.is_empty() { axis } else { "${t.title} ($axis)" })
+    let s = titled(title)
     for i in 0..count {
         for k in 0..values.len() {
             if i >= values[k].len() { continue }
