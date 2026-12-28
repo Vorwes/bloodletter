@@ -19,9 +19,10 @@ pub struct Piece {
     /// Text the reader adds itself, such as the frame around an image description.
     pub note: bool = false
     pub link: str = ""
-    /// The address of the picture this describes, and how wide it should be in pixels, if the file says so.
+    /// The address of the picture this describes, and how large it should be in pixels, if the file says so.
     pub picture: str = ""
     pub picture_width: u64 = 0
+    pub picture_height: u64 = 0
 }
 
 /// What comes before the description of a picture. A `]` comes after it.

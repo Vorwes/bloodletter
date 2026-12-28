@@ -12,9 +12,9 @@ const MIN_PICTURE_HEIGHT: u64 = 40
 const COLUMN_PIXELS: u64 = 8
 const MAX_PICTURE_BYTES: u64 = 33554432
 
-/// A picture that was read, made small enough to keep. `columns` is how wide it wants to be. Without pixels it
-/// can't be shown.
-pub struct Picture { pub source: str, pub stamp: Option<Stamp> = .None, pub image: image.Image, pub columns: u64 = 0 }
+/// A picture that was read, made small enough to keep. `w` and `h` are its real size in pixels, or 0 if it can't be
+/// shown.
+pub struct Picture { pub source: str, pub stamp: Option<Stamp> = .None, pub image: image.Image, pub w: u64 = 0, pub h: u64 = 0 }
 
 /// The pictures of a paragraph with nothing else in it, or nothing if there is text too.
 priv fn pictures_in(pieces: Vec<Piece>) -> Vec<Vec<Piece>> {
@@ -70,7 +70,8 @@ pub fn load_pictures(mut app: App) -> bool needs { std.sys.Fs } {
 /// The file of a picture, or nothing if it isn't one on this computer.
 priv fn picture_path(from: str, source: str) -> str {
     if source.is_empty() || source.contains("://") || source.starts_with("//") || small_letters(source).starts_with("data:") { return "" }
-    resolve(from, decode(source[0..source.find("?") ?? source.len()]))
+    let end = batatui.min(source.find("?") ?? source.len(), source.find("#") ?? source.len())
+    resolve(from, decode(source[0..end]))
 }
 
 priv fn read_picture(source: str, path: str, stamp: Option<Stamp>) -> Picture needs { std.sys.Fs } {
@@ -78,20 +79,83 @@ priv fn read_picture(source: str, path: str, stamp: Option<Stamp>) -> Picture ne
     if stamp is .None || kind_of(path) != .File || (stamp is .Some(s) && s.size > MAX_PICTURE_BYTES) { return none }
     let bytes: Vec<u8> = std.sys.Fs.read(path) catch { std.sys.IoError { .. } => { return none } }
     let vector = small_letters(path).ends_with(".svg")
-    let full = if vector { read_svg(bytes) } else { image.decode(bytes, image.Caps.default()) catch { _ => { return none } } }
+    let scale: u64 = 1
+    let full = if vector { read_svg(bytes, mut scale) } else { image.decode(bytes, image.Caps.default()) catch { _ => { return none } } }
+    // Phones save photos as the camera was held, and note how to turn them.
+    let turn = if vector { 1 } else { orientation(bytes) }
     let (w, h) = (full.w.to_u64(), full.h.to_u64())
-    if w == 0 || h == 0 || (!vector && h < MIN_PICTURE_HEIGHT) { return none }
-    let (small_w, small_h) = fit_picture(w, h, PICTURE_COLUMNS * 2, PICTURE_HEIGHT * 2)
+    if w == 0 || h == 0 { return none }
+    let (small_w, small_h) = fit_picture(w, h, PICTURE_COLUMNS * 2, PICTURE_COLUMNS * 2)
     let small = image.resample(full, small_w.to_u32(), small_h.to_u32(), .Box) catch { _ => { return none } }
-    Picture { source: source.clone(), stamp, image: move small, columns: batatui.max(1, (w + COLUMN_PIXELS - 1) / COLUMN_PIXELS) }
+    if turn >= 5 { return Picture { source: source.clone(), stamp, image: turned(small, turn), w: h, h: w } }
+    Picture { source: source.clone(), stamp, image: turned(small, turn), w: w / scale, h: h / scale }
+}
+
+/// How a JPEG has to be turned, from 1 to 8 as its EXIF data counts. 1 is as it is.
+priv fn orientation(bytes: Vec<u8>) -> u64 {
+    if bytes.len() < 4 || bytes[0] != 0xff || bytes[1] != 0xd8 { return 1 }
+    let at: u64 = 2
+    while at + 4 <= bytes.len() && bytes[at] == 0xff && bytes[at + 1] != 0xda {
+        let length = two_bytes(bytes, at + 2, true)
+        let data = at + 4
+        // "Exif", two zeros, and then a list of tags in one of two byte orders.
+        if bytes[at + 1] == 0xe1 && data + 14 <= bytes.len() && bytes[data] == 'E' && bytes[data + 1] == 'x' && bytes[data + 2] == 'i' && bytes[data + 3] == 'f' {
+            let start = data + 6
+            let big = bytes[start] == 'M'
+            let (high, low) = (two_bytes(bytes, start + 4, big), two_bytes(bytes, start + 6, big))
+            let list = start + (if big { high * 65536 + low } else { low * 65536 + high })
+            for i in 0..two_bytes(bytes, list, big) {
+                let tag = list + 2 + i * 12
+                if two_bytes(bytes, tag, big) != 0x0112 { continue }
+                let value = two_bytes(bytes, tag + 8, big)
+                return if value >= 1 && value <= 8 { value } else { 1 }
+            }
+            return 1
+        }
+        at += 2 + batatui.max(length, 2)
+    }
+    1
+}
+
+/// Two bytes as a number, or 0 after the end.
+priv fn two_bytes(bytes: Vec<u8>, at: u64, big: bool) -> u64 {
+    if at + 2 > bytes.len() { return 0 }
+    let (a, b) = (bytes[at].to_u64(), bytes[at + 1].to_u64())
+    if big { a * 256 + b } else { b * 256 + a }
+}
+
+/// Turns or mirrors a picture as its EXIF data says.
+priv fn turned(p: image.Image, turn: u64) -> image.Image {
+    let (w, h) = (p.w.to_u64(), p.h.to_u64())
+    let (out_w, out_h) = if turn >= 5 { (h, w) } else { (w, h) }
+    let pixels: Vec<u8> = []
+    for y in 0..out_h {
+        for x in 0..out_w {
+            let (from_x, from_y) = match turn {
+                2 => (w - 1 - x, y)
+                3 => (w - 1 - x, h - 1 - y)
+                4 => (x, h - 1 - y)
+                5 => (y, x)
+                6 => (y, h - 1 - x)
+                7 => (w - 1 - y, h - 1 - x)
+                8 => (w - 1 - y, x)
+                _ => (x, y)
+            }
+            for k in 0..4u64 { pixels.push(p.pixels[(from_y * w + from_x) * 4 + k]) }
+        }
+    }
+    image.Image { w: out_w.to_u32(), h: out_h.to_u32(), pixels }
 }
 
 /// Draws an SVG file. The package for it can't draw text or styles, and half a picture is worse than its description.
-priv fn read_svg(bytes: Vec<u8>) -> image.Image {
+/// A small one is drawn `scale` times as large, because the page can ask for that and it stays sharp.
+priv fn read_svg(bytes: Vec<u8>, mut scale: u64) -> image.Image {
     let none = image.Image { w: 0, h: 0, pixels: [] }
     let text = std.text.from_utf8_lossy(bytes)
     if text.contains("<text") || text.contains("<style") || text.contains("<image") { return none }
     let drawn = svg.render(bytes, 0, 0) catch { _ => { return none } }
+    if drawn.width > 0 && drawn.height > 0 { scale = batatui.max(1, PICTURE_COLUMNS * 2 / batatui.max(drawn.width, drawn.height)) }
+    if scale > 1 { drawn = svg.render(bytes, drawn.width * scale, drawn.height * scale) catch { _ => { return none } } }
     image.Image { w: drawn.width.to_u32(), h: drawn.height.to_u32(), pixels: move drawn.pixels }
 }
 
@@ -108,14 +172,14 @@ priv fn fit_picture(w: u64, h: u64, max_w: u64, max_h: u64) -> (u64, u64) {
 priv fn lay_pictures(mut page: Page, pictures: Vec<Picture>, block: Block, index: u64, mut group: u64, room: u64) -> bool {
     if pictures.is_empty() { return false }
     let parts = pictures_in(block.pieces)
-    if for p in parts { if find_picture(pictures, p[0].picture) is .Some(_) { break false } } else { true } { return false }
+    if for p in parts { if find_picture(pictures, p[0]) is .Some(_) { break false } } else { true } { return false }
     for pieces in parts {
         group += 1
-        let .Some(i) = find_picture(pictures, pieces[0].picture) else {
+        let .Some(i) = find_picture(pictures, pieces[0]) else {
             lay_text(mut page, block, index, group, glyphs(page.theme, pieces, batatui.Style {}), room)
             continue
         }
-        draw_picture(mut page, pictures[i], pieces[0].picture_width, block, index, mut group, room)
+        draw_picture(mut page, pictures[i], pieces[0], block, index, mut group, room)
         let title = picture_title(pieces)
         let link = pieces[0].link.clone()
         if title.is_empty() { title = last_part(link) }
@@ -127,16 +191,27 @@ priv fn lay_pictures(mut page: Page, pictures: Vec<Picture>, block: Block, index
     true
 }
 
-priv fn find_picture(pictures: Vec<Picture>, source: str) -> Option<u64> {
-    for i in 0..pictures.len() { if pictures[i].source == source && pictures[i].columns > 0 { return .Some(i) } }
+/// The picture a piece describes, if it was read and is large enough to say something.
+priv fn find_picture(pictures: Vec<Picture>, piece: Piece) -> Option<u64> {
+    for i in 0..pictures.len() {
+        if pictures[i].source == piece.picture && pictures[i].w > 0 && shown_size(pictures[i], piece).1 >= MIN_PICTURE_HEIGHT { return .Some(i) }
+    }
     .None
 }
 
-/// Draws one picture. `width` is from the HTML tag, in pixels, or 0.
-priv fn draw_picture(mut page: Page, picture: Picture, width: u64, block: Block, index: u64, mut group: u64, room: u64) {
+/// The size of a picture in pixels, as its HTML tag asks for or as it is.
+priv fn shown_size(picture: Picture, piece: Piece) -> (u64, u64) {
+    let (w, h) = (batatui.max(1, picture.w), batatui.max(1, picture.h))
+    if piece.picture_width > 0 { return (piece.picture_width, piece.picture_width * h / w) }
+    if piece.picture_height > 0 { return (piece.picture_height * w / h, piece.picture_height) }
+    (w, h)
+}
+
+/// Draws one picture.
+priv fn draw_picture(mut page: Page, picture: Picture, piece: Piece, block: Block, index: u64, mut group: u64, room: u64) {
     let (w, h) = (picture.image.w.to_u64(), picture.image.h.to_u64())
-    let wanted = if width > 0 { batatui.max(1, width / COLUMN_PIXELS) } else { picture.columns }
-    let columns = batatui.min(batatui.min(wanted, room), PICTURE_COLUMNS)
+    let wanted = (shown_size(picture, piece).0 + COLUMN_PIXELS - 1) / COLUMN_PIXELS
+    let columns = batatui.min(batatui.min(batatui.max(1, wanted), room), PICTURE_COLUMNS)
     let (cols, height) = fit_picture(columns, batatui.max(1, columns * h / w), columns, PICTURE_HEIGHT)
     // An even number, so that every cell has both of its pixels.
     height += height % 2
