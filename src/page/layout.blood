@@ -229,7 +229,7 @@ priv fn extend_link(mut links: Vec<LinkSpan>, x: u64, g: Glyph) {
 
 priv fn lay_code(mut page: Page, block: Block, index: u64, mut group: u64, language: str, source: str, room: u64) {
     if language == "math" && lay_formula(mut page, block, index, mut group, source, room) { return }
-    let lexer = syntax.start(language)
+    let lexer = syntax.start(colors_for(language))
     let tones: Vec<syntax.Span> = []
     let lines = source.split("\n")
     let last = lines.len()
@@ -383,6 +383,27 @@ priv fn lay_table_row(
         group += 1
         push_row(mut page, block, index, group, gs, Cut { start: 0, end: gs.len(), glue: false }, "")
     }
+}
+
+/// The page with colors, for printing. The text has the usual color of the terminal, which can be light or dark.
+pub fn Page.to_ansi(page: Page) -> str {
+    let out = ""
+    for row in page.rows {
+        let x: u64 = 0
+        let line = ""
+        for s in row.line.spans {
+            let on_panel = row.panel is .Some(edge) && x >= edge
+            let style = if on_panel { page.theme.code_style().patch(s.style) } else { s.style }
+            x += batatui.width(s.content)
+            line.push("${style.ansi()}${s.content}\x1b[0m")
+        }
+        if row.panel is .Some(edge) {
+            line.push("${page.theme.code_style().ansi()}${std.text.repeat(" ", batatui.sub(page.width, batatui.max(x, edge)))}\x1b[0m")
+        }
+        out.push(line)
+        out.push("\n")
+    }
+    out
 }
 
 /// The page as plain text, for pipes and tests.

@@ -1,7 +1,7 @@
 namespace bloodletter
 
 const VERSION: str = "0.4.0"
-const USAGE: str = "Usage: blt [FILE.md | FOLDER | -]\n\nRead a Markdown file in the terminal. Press ? inside for the keys.\nWithout a file, starts in the file explorer, or reads what comes through a pipe.\nWhen the output is a pipe, prints the page as plain text.\n\n  update                    Update blt to the latest version\n  --use-theme NAME          Switch to a color theme\n  --new-theme NAME [FROM]   Create a theme to change, as a copy of another one\n  --check-theme NAME        Find mistakes and hard to read colors in a theme\n  -h, --help                Show this help\n  -V, --version             Show the version\n"
+const USAGE: str = "Usage: blt [OPTIONS] [FILE | FOLDER | -]\n\nRead a Markdown file in the terminal. Press ? inside for the keys.\nWithout a file, starts in the file explorer, or reads what comes through a pipe.\nWhen the output is a pipe, prints the page as plain text.\n\n  -w, --width COLUMNS       The widest the page gets. 100 if not set, and 80 when printing\n  -p, --print               Print the page instead of opening it\n  --color                   Print with colors into a pipe too, such as to less -R\n\n  update                    Update blt to the latest version\n  --use-theme NAME          Switch to a color theme\n  --new-theme NAME [FROM]   Create a theme to change, as a copy of another one\n  --check-theme NAME        Find mistakes and hard to read colors in a theme\n  -h, --help                Show this help\n  -V, --version             Show the version\n"
 const PIPE_WIDTH: u64 = 80
 /// What the status bar calls text from a pipe.
 const PIPE_NAME: str = "(pipe)"
@@ -28,20 +28,23 @@ priv fn run(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Tty, std.sys.Stdio
         if uses { return use_theme(config, args[1])? }
         return new_theme(config, args[1], if args.len() == 3 { args[2] } else { "" })?
     }
-    if args.len() > 1 { return wrong_usage() }
-    let given = if args.is_empty() { "." } else { own_path(args[0]) }
-    match given {
-        "-h" | "--help" => { std.sys.Stdio.write_out(USAGE)?; return 0 }
-        "-V" | "--version" => { std.sys.Stdio.write_out("blt $VERSION\n")?; return 0 }
-        _ => {}
+    if args.len() == 1 {
+        match args[0] {
+            "-h" | "--help" => { std.sys.Stdio.write_out(USAGE)?; return 0 }
+            "-V" | "--version" => { std.sys.Stdio.write_out("blt $VERSION\n")?; return 0 }
+            _ => {}
+        }
     }
-    let printing = !std.sys.Stdio.is_tty(1)
+    let .Some(options) = read_options(args) else { return wrong_usage() }
+    let given = own_path(options.path ?? ".")
+    let printing = options.print || !std.sys.Stdio.is_tty(1)
     let piped = !std.sys.Stdio.is_tty(0)
-    let from_pipe = piped && (args.is_empty() || given == "-")
-    if (printing && args.is_empty() || given == "-") && !piped { return wrong_usage() }
+    let from_pipe = piped && (options.path is .None || given == "-")
+    if (printing && options.path is .None || given == "-") && !piped { return wrong_usage() }
     let app = App.new("", parse(""))
     app.home = own_path(std.sys.home_dir() ?? "")
     app.config = config
+    if options.width is .Some(width) { app.max_width = width }
     start_theme(mut app)
     // Links in piped text start from the current folder, as if a file with this name were there.
     let path = full_path(if from_pipe { PIPE_NAME } else { given })?
@@ -59,9 +62,15 @@ priv fn run(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Tty, std.sys.Stdio
             std.sys.Stdio.eprintln("blt: nothing came through the pipe")
             return 1
         }
-        let doc = parse(clean(bytes))
+        if is_binary(bytes) {
+            std.sys.Stdio.eprintln("blt: ${clean(given)} isn't a text file")
+            return 1
+        }
+        let doc = read_document(path, bytes)
         if printing {
-            std.sys.Stdio.write_out_or_broken_pipe(layout(doc, PIPE_WIDTH, Theme {}).to_text())?
+            let page = layout(doc, options.width ?? PIPE_WIDTH, app.theme)
+            let colored = options.color || (std.sys.Stdio.is_tty(1) && std.sys.Env.var_non_empty("NO_COLOR") is .None && std.sys.enable_vt_fd(1))
+            std.sys.Stdio.write_out_or_broken_pipe(if colored { page.to_ansi() } else { page.to_text() })?
             return 0
         }
         app.explorer.root = full_path(".") ?? ""
@@ -78,6 +87,35 @@ priv fn run(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Tty, std.sys.Stdio
     }
     app.has_guide = write_guide(app.config)
     run_reader(mut app)?
+}
+
+/// What the reader typed after `blt`.
+priv struct Options { path: Option<str> = .None, width: Option<u64> = .None, print: bool = false, color: bool = false }
+
+/// Returns nothing if there is something in the arguments that blt doesn't know.
+priv fn read_options(args: Vec<str>) -> Option<Options> {
+    let options = Options {}
+    let i: u64 = 0
+    while i < args.len() {
+        let arg = args[i].clone()
+        i += 1
+        if arg == "-p" || arg == "--print" { options.print = true; continue }
+        if arg == "--color" { options.color = true; continue }
+        if arg == "-w" || arg == "--width" || arg.starts_with("--width=") {
+            if !arg.contains("=") { if i == args.len() { return .None }; i += 1 }
+            let number = if arg.contains("=") { arg["--width=".len()..].clone() } else { args[i - 1].clone() }
+            let width = std.num.parse_u64(number) catch { std.Malformed { .. } | std.Overflow { .. } => { return .None } }
+            if width < MIN_ROOM || width > 1000 { return .None }
+            options.width = .Some(width)
+            continue
+        }
+        // After `--`, even a name that starts with `-` is a file.
+        let only_name = arg == "--" && i + 1 == args.len()
+        if only_name { arg = args[i].clone(); i += 1 } else if arg != "-" && arg.starts_with("-") { return .None }
+        if options.path is .Some(_) { return .None }
+        options.path = .Some(arg)
+    }
+    .Some(options)
 }
 
 /// Everything that comes through the pipe.

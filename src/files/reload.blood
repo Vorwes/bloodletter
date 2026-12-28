@@ -41,7 +41,7 @@ priv fn reload_if_changed(mut app: App, mut watch: Watch) -> bool needs { std.sy
         std.sys.IoError { .. } => { return false }
     }
     app.stamp = now
-    app.reload(parse(clean(bytes)))
+    app.reload(read_document(app.path, bytes))
 }
 
 /// The part of a document that an edit changed, as block numbers. Everything before `from` and

@@ -109,7 +109,8 @@ priv fn open_file(mut app: App, path: str, section: str) needs { std.sys.Fs } {
             return
         }
     }
-    app.open(path, parse(clean(bytes)), section)
+    if is_binary(bytes) { app.notice = "${last_part(clean(path))} isn't a text file"; return }
+    app.open(path, read_document(path, bytes), section)
     app.stamp = stamp
 }
 

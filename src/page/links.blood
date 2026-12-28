@@ -30,7 +30,7 @@ pub fn target(url: str) -> Target {
     let path = decode(url[0..end])
     // Decoding can bring back characters that were cleaned out of the document.
     if clean(path) != path { return .Other }
-    if is_markdown(path) { .File { path, section } } else { .Other }
+    if is_readable(path) { .File { path, section } } else { .Other }
 }
 
 priv fn decode(s: view str) -> str {
@@ -160,7 +160,7 @@ priv fn follow(mut app: App, url: str) -> batatui.Action {
             } else { visit_section(mut app, section) }
         }
         .Web => { app.browse = .Some(if url.starts_with("//") { "https:$url" } else { url.clone() }) }
-        .Other => { app.notice = "Not a Markdown file: $url" }
+        .Other => { app.notice = "Can't show this kind of file: $url" }
     }
     .Redraw
 }

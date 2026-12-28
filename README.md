@@ -81,7 +81,13 @@ blt              # pick a file from this folder
 blt notes/       # pick a file from another folder
 
 git show v1.0:README.md | blt    # read what another program prints
+
+blt --width 120 README.md        # use more of a wide window
+blt --print README.md            # print the page with colors instead of opening it
+blt --color README.md | less -R  # the same into another program
 ```
+
+Files with code open too, with colors: `blt src/main.rs`.
 
 Press `?` for the keys and `q` to quit. When the output is a pipe, blt prints the page as plain text.
 
@@ -177,7 +183,7 @@ can also make one by hand: the [same instructions](themes/AGENTS.md) explain eve
 
 ## Links and changes
 
-Links to other Markdown files and to sections (`guide.md`, `#keys`, `guide.md#keys`) open inside blt. So do
+Links to other Markdown files, to code and to sections (`guide.md`, `main.rs`, `#keys`, `guide.md#keys`) open inside blt. So do
 wiki links as in Obsidian: `[[guide]]`, `[[guide#Keys]]` and `[[guide|the guide]]`, from the folder of the file.
 
 Footnotes are at the end of the page. Choose a number with `l` to see its note in the status bar, and press
@@ -193,7 +199,7 @@ When the file changes, blt shows the new version, keeps your place and says `Upd
 - The table of contents needs a window at least 64 columns wide. In narrower ones,
   `t` and `tab` open the outline, and the files take the whole window.
 - Images show as their description.
-- Links to other kinds of local files don't open. When you read on another computer, as with SSH, there is no
+- Links to folders, pictures and other files that aren't text don't open. When you read on another computer, as with SSH, there is no
   browser for web links. Your terminal may open them itself, often with `ctrl` and a click.
 - Copying needs a terminal that lets programs use the clipboard. Most do, but macOS Terminal doesn't.
   tmux needs `set -g set-clipboard on`.

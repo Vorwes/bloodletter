@@ -381,7 +381,7 @@ test "link addresses are sorted into sections, files and the rest" {
     assert target("#set-up") == .Section("set-up")
     assert target("docs/My%20Guide.MD?plain=1#a%2Db") == .File { path: "docs/My Guide.MD", section: "a-b" }
     assert target("https://a.org/x.md") == .Web && target("mailto:a@b.md") == .Web && target("//a.org/x.md") == .Web
-    assert target("LICENSE") == .Other && target("docs/") == .Other && target("a%1b]0;x.md") == .Other
+    assert target("LICENSE") is .File { .. } && target("src/main.rs") is .File { .. } && target("a.png") == .Other && target("docs/") == .Other && target("a%1b]0;x.md") == .Other
 }
 
 test "paths are relative to the file with the link" {
@@ -2303,4 +2303,91 @@ test "the help scrolls in a short window" {
     assert app.mode == .Help && screen(mut app, 80, 12).plain().contains("quit")
     press(mut app, "x")
     assert app.mode == .Reading
+}
+
+test "arguments can come in any order" {
+    let read = read_options(["-w", "60", "a.md", "--color", "-p"])
+    assert read is .Some(o) && o.path == .Some("a.md") && o.width == .Some(60) && o.print && o.color
+    assert read_options([]) is .Some(none) && none.path is .None && none.width is .None && !none.print
+    assert read_options(["--width=90", "-"]) is .Some(piped) && piped.path == .Some("-") && piped.width == .Some(90)
+    assert read_options(["--", "-p"]) is .Some(named) && named.path == .Some("-p") && !named.print
+    let wrongs: Vec<Vec<str>> = [["-x"], ["a", "b"], ["-w"], ["-w", "x"], ["-w", "3"], ["--width="], ["--", "a", "b"], ["--"]]
+    for wrong in wrongs { assert read_options(wrong) is .None }
+}
+
+test "files with code are one block of it" {
+    let doc = read_document("src/main.rs", "# no heading\nlet x = 1;\n")
+    assert doc.headings.is_empty() && doc.blocks.len() == 1 && doc.blocks[0].kind is .Code { language, .. } && language == "rs"
+    assert layout(doc, 40, Theme {}).to_text() == " # no heading\n let x = 1;\n"
+    assert read_document("empty.py", "\n").blocks.is_empty()
+    assert read_document("LICENSE", "# A").headings.len() == 1 && read_document("a.md", "# A").headings.len() == 1 && read_document("a.txt", "# A").headings.len() == 1
+    assert code_language("Makefile") == "sh" && code_language("a.GO") == "go" && code_language(".gitignore").is_empty()
+    assert is_binary([0x89, 0x50, 0]) && !is_binary("text")
+}
+
+test "code in a file goes to the line that was asked for" {
+    let app = App.new("a.go", read_document("a.go", std.text.repeat("x := 1\n", 60)))
+    let _ = screen(mut app, 40, 10)
+    press(mut app, ":30\r")
+    assert app.page.rows[app.top].below == 29
+}
+
+test "languages without their own colors still have some" {
+    let page = layout(parse("```go\nx := \"text\" // note\n```\n"), 40, Theme {})
+    let colored = for s in page.rows[0].line.spans { if s.content.contains("text") { break s.style.fg == Theme {}.string } } else { false }
+    assert colored
+}
+
+test "printing with colors keeps the text and its width" {
+    let page = layout(parse("# T\n\na **b**\n\n```\nx\n```\n"), 12, Theme {})
+    let printed = page.to_ansi()
+    assert printed.contains("\x1b[") && printed.ends_with("\x1b[0m\n")
+    let plain = ""
+    let inside = false
+    for c in printed.chars() {
+        if c == 0x1b { inside = true } else if inside { if c == 'm' { inside = false } } else { std.text.push_scalar(mut plain, c) }
+    }
+    assert plain == " T \n\na b\n\n x          \n"
+}
+
+test "details end where they end, whatever is in them" {
+    let app = sample_app("<details><summary>x</summary>\n\nSome text</details>\n\nafter\n", 40, 12)
+    assert app.page.to_text() == "▸ x\n\nafter\n"
+    app = sample_app("<details>\n\n## H\n\nin\n\n</details>\n\nafter\n", 40, 12)
+    assert app.page.to_text() == "▸ Details\n\nafter\n"
+    press(mut app, "l\r")
+    assert app.page.to_text().contains("in\n") && app.page.to_text().contains("after") && app.page.folds.is_empty()
+    app = sample_app("## A\n\none\n\n<details><summary>x</summary>\n\n## Deep\n\nin\n\n</details>\n\ntwo\n\n## B\n", 40, 12)
+    press(mut app, "z")
+    assert app.page.to_text().starts_with("A ⋯") && !app.page.to_text().contains("in") && !app.page.to_text().contains("two") && app.page.to_text().contains("B")
+}
+
+test "a heading as the title of details is still a heading" {
+    let app = sample_app("<details><summary><h2>The Title</h2></summary>\n\nin\n\n</details>\n\n[go](#the-title)\n", 40, 12)
+    assert app.doc.headings.len() == 1 && app.doc.headings[0].title == "The Title" && app.page.to_text().starts_with("▸ The Title")
+    let _ = follow(mut app, "#the-title")
+    assert app.page.to_text().contains("in\n")
+}
+
+test "going up skips headings in closed parts" {
+    let app = sample_app("<details><summary>x</summary>\n\n## Deep\n\nin\n\n</details>\n\n${std.text.repeat("a\n\n", 12)}## B\n\n${std.text.repeat("b\n\n", 20)}", 40, 8)
+    press(mut app, "][")
+    assert app.top == 0 && !app.page.to_text().contains("Deep")
+}
+
+test "a part that a search opened can be closed at once" {
+    let app = sample_app(DETAILS, 40, 12)
+    press(mut app, "/hidden\r")
+    press(mut app, "gl\r")
+    assert !app.page.to_text().contains("hidden") && picked_url(app) is .Some(_)
+    press(mut app, "\r")
+    assert app.page.to_text().contains("hidden")
+    press(mut app, "c")
+    assert app.copy is .None
+}
+
+test "a line in details without a title opens them" {
+    let app = sample_app("a\n\n<details>\n\nin\n\n</details>\n", 40, 12)
+    press(mut app, ":5\r")
+    assert app.page.to_text().contains("in")
 }
