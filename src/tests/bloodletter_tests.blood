@@ -3679,3 +3679,12 @@ test "details of systems, plots and areas" {
     let many = mermaid_page("xychart-beta\nx-axis [a, b]\nbar [1, 9]\nbar [2, 8]\nbar [3, 7]\nbar [4, 6]\nbar [5, 5]\nbar [6, 4]\nline [1, 2]", 60)
     assert many.contains("└──────────────\n") && draw_chart("xychart-beta\nbar [1, 9]\nbar [2, 8]\nbar [3, 7]\nbar [4, 6]\nline [1, 2]", 12) is .None
 }
+
+test "more ways to write blocks and their lines" {
+    let page = mermaid_page("block-beta\ncolumns 4\na space b --> c\na o--o b\nb x--x c\na -- wait... --> c\nd>\"See [1] first\"]", 90)
+    for line in ["b ──► c", "a ○─○ b", "b ×─× c", "a ─ wait... ─► c", "│ See [1] first │"] { let found = page.contains(line); assert found }
+    assert page.split("┌").len() == 5
+    let group = mermaid_page("block-beta\nblock:g[\"My group\"]\na\nend\nd\ng --> d", 60)
+    assert group.contains("─ My group ─") && group.contains("My group ──► d") && group.split("┌").len() == 4
+    assert mermaid_page("xychart-beta\nline [28e12, 31e12]", 60).contains("31000000000000 │")
+}

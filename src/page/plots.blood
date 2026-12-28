@@ -3,7 +3,9 @@ namespace bloodletter
 // Charts of numbers: lines and columns on two axes, the axes of a radar, the parts of a whole and the bits of a packet.
 
 const PLOT_ROWS: u64 = 12
-const MOST_PLOTTED: f64 = 1000000000000.0
+/// The largest number with digits after the point, and without.
+const MOST_EXACT: f64 = 1000000000000.0
+const MOST_PLOTTED: f64 = 100000000000000000.0
 /// What the bars of the first, second, third and fourth list of numbers are made of.
 const FILLS: [str; 4] = ["█", "▒", "▓", "░"]
 
@@ -25,13 +27,14 @@ priv fn draw_plot(title: str, below: str, names: Vec<str>, series: Vec<Series>, 
             first = false
         }
     }
-    // Numbers this large have no short form.
-    if first || low < -MOST_PLOTTED || high > MOST_PLOTTED { return .None }
+    if first { return .None }
     if range is .Some(r) { low = std.f64.min(low, r.0); high = std.f64.max(high, r.1) }
     // Columns only compare well if they start at nothing.
     else if columns > 0 { low = std.f64.min(low, 0.0); high = std.f64.max(high, 0.0) }
     if high <= low { high = low + 1.0 }
     let step = (high - low) / 10.0
+    let most = if step < 1.0 { MOST_EXACT } else { MOST_PLOTTED }
+    if low < -most || high > most { return .None }
     let marks: Vec<str> = [short_number(high, step), short_number((high + low) / 2.0, step), short_number(low, step)]
     let left: u64 = 0
     for m in marks { left = batatui.max(left, batatui.width(m)) }
