@@ -2057,3 +2057,25 @@ test "text after a formula keeps its line" {
     let doc = parse("$$$$\n= a\n\n- b\n$$$$\n\nafter\n")
     assert doc.blocks.len() == 2 && doc.lines == [2, 7] && doc.headings.is_empty()
 }
+
+test "flat fractions and roots can't be read two ways" {
+    assert shown("$$\\frac{1}{2}x$$ $$\\frac{1}{2x}$$ $$\\sqrt{2}x$$ $$\\sqrt{2x}$$ $$\\frac{a}{b}^2$$ $$\\frac{a}{\\text{total}}$$ $$\\frac{a_1}{12}$$", 90) == "1/2 x 1/(2x) √2 x √(2x) (a/b)² a/total a₁/12\n"
+}
+
+test "every tall bracket is drawn" {
+    let text = shown("$$$$\\left\\langle x^q \\right\\rangle$$$$", 20)
+    assert text.contains("⟨") && text.contains("⟩")
+}
+
+test "a formula ends in the list or quote it started in" {
+    assert shown("- $$$$\n  a\n$$$$\n\nlast\n", 40).ends_with("\nlast\n") && !shown("> $$$$\n> a\n$$$$\n\nlast\n", 40).contains("~")
+    assert shown("text\n\n    ~~~~~~\n    $$$$\n    a\n    $$$$\n", 40) == "text\n\n ~~~~~~\n $$$$\n a\n $$$$\n"
+    assert shown("<div>\n$$$$\nx\n$$$$\n</div>\n", 40) == "$$$$ x $$$$\n"
+}
+
+test "a found line of a formula is shown even if it has fewer rows" {
+    let app = sample_app("a\n\na\n\na\n\na\n\na\n\na\n\na\n\na\n\na\n\na\n\na\n\na\n\n\n$$$$\nx\n+\ny\n$$$$\n\n", 40, 8)
+    let block = app.doc.blocks.len() - 1
+    go_to_place(mut app, Place { query: "y", block, below: 2 })
+    assert app.top > 0
+}

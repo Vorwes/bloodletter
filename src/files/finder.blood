@@ -284,7 +284,10 @@ priv fn go_to_place(mut app: App, p: Place) {
     }
     // The match can be split over the lines of a narrow table cell, or the file changed.
     for r in 0..app.page.rows.len() {
-        if app.page.rows[r].block != p.block || app.page.rows[r].below < p.below { continue }
+        if app.page.rows[r].block != p.block { continue }
+        // A formula can have fewer rows on the page than lines in the file.
+        let last = r + 1 == app.page.rows.len() || app.page.rows[r + 1].block != p.block
+        if app.page.rows[r].below < p.below && !last { continue }
         // The nearest match from here on, so that `n` doesn't jump back to the start of the file.
         app.current = batatui.sub(app.matches.hits.len(), 1)
         for i in 0..app.matches.hits.len() { if app.matches.hits[i] >= r { app.current = i; break } }

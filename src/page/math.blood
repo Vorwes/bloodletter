@@ -86,7 +86,7 @@ priv fn draw_node(doc: math.tex.MathDoc, id: math.tex.NodeId, look: Look) -> For
         .TextRun { span } => one_row(span_text(doc, span))
         .Scripts { base, sub, sup, limits } => draw_scripts(doc, base, sub, sup, limits, look)
         .Frac { num, den } | .ContinuedFrac { num, den, .. } => {
-            if look.flat { return one_row("${in_brackets(doc, num, look)}/${in_brackets(doc, den, look)}") }
+            if look.flat { return one_row("${in_brackets(doc, num, look, false)}/${in_brackets(doc, den, look, true)}") }
             let top = draw_node(doc, num, look)
             let bottom = draw_node(doc, den, look)
             let line = one_row(std.text.repeat("─", batatui.max(top.width, bottom.width) + 2))
@@ -111,7 +111,7 @@ priv fn draw_node(doc: math.tex.MathDoc, id: math.tex.NodeId, look: Look) -> For
         .Sqrt { degree, body } => {
             let sign = "√"
             if degree is .Some(d) { sign = "${raised(draw_node(doc, d, Look { flat: true, small: true }).rows[0])}√" }
-            if look.flat { return one_row("$sign${in_brackets(doc, body, look)}") }
+            if look.flat { return one_row("$sign${in_brackets(doc, body, look, true)}") }
             under_root(sign, draw_node(doc, body, look))
         }
         .Delimited { left, right, body } => enclosed(left, draw_node(doc, body, look), right)
@@ -169,6 +169,7 @@ priv fn draw_items(doc: math.tex.MathDoc, items: math.tex.NodeRange, look: Look)
     let out = one_row("")
     // A minus at the start or after another sign belongs to what follows, and has no spaces.
     let before: math.tex.AtomKind = .Open
+    let after_flat = false
     for i in items.start.to_u64()..(items.start + items.len).to_u64() {
         let id = doc.children[i]
         let f = draw_node(doc, id, look)
@@ -188,6 +189,9 @@ priv fn draw_items(doc: math.tex.MathDoc, items: math.tex.NodeRange, look: Look)
             } || before is .Rel || before is .Bin || before is .Punct
         }
         if space && !(kind is .Close) && !ends_with_space(out) { out = next_to(out, one_row(" ")) }
+        // A flat fraction and what comes after it need some space, as in `1/2 x`.
+        if after_flat && !space && kind is .Ord { out = next_to(out, one_row(" ")) }
+        after_flat = look.flat && (node is .Frac { .. } || node is .Sqrt { .. })
         out = next_to(out, f)
         before = kind
     }
@@ -207,20 +211,47 @@ priv fn kind_of_node(doc: math.tex.MathDoc, id: math.tex.NodeId) -> math.tex.Ato
     }
 }
 
-/// A flat part of a formula, in brackets if it could be read wrong without them.
-priv fn in_brackets(doc: math.tex.MathDoc, id: math.tex.NodeId, look: Look) -> str {
+/// A flat part of a formula, in brackets if it could be read wrong without them. `one` allows only a number, a
+/// word or a letter, because `1/2x` could be a half of x or one over 2x.
+priv fn in_brackets(doc: math.tex.MathDoc, id: math.tex.NodeId, look: Look, one: bool) -> str {
     let text = draw_node(doc, id, Look { flat: true, small: look.small }).rows[0].trim().clone()
     let close = text.find(")") ?? 0
+    if text.starts_with("(") && close == text.len() - 1 { return text }
     let simple = for c in text.chars() {
         if c == ' ' || c == '/' || c == '+' || c == ',' || c == '=' || c == 0x2212 || c == 0xb7 || c == 0xd7 { break false }
     } else { true }
-    if simple || (text.starts_with("(") && close == text.len() - 1) { text } else { "($text)" }
+    if (simple && (!one || is_one(text))) || is_text(doc, id) { text } else { "($text)" }
+}
+
+/// Whether this is a number, or a single letter that can have scripts.
+priv fn is_one(text: str) -> bool {
+    if text.is_empty() { return true }
+    let digits = for i in 0..text.len() { if !(text.byte(i) >= '0' && text.byte(i) <= '9') && text.byte(i) != '.' { break false } } else { true }
+    if digits { return true }
+    for c in text[std.text.next_grapheme(text, 0)..].chars() { if !is_small(c) { return false } }
+    true
+}
+
+priv fn is_small(c: u32) -> bool {
+    for small in RAISED.1.chars() { if small == c { return true } }
+    for small in LOWERED.1.chars() { if small == c { return true } }
+    false
+}
+
+priv fn is_text(doc: math.tex.MathDoc, id: math.tex.NodeId) -> bool {
+    match node_at(doc, id) {
+        .TextRun { .. } => true
+        .Row { items } | .Group { items, .. } => items.len == 1 && is_text(doc, doc.children[items.start.to_u64()])
+        _ => false
+    }
 }
 
 priv fn draw_scripts(
     doc: math.tex.MathDoc, base: math.tex.NodeId, sub: Option<math.tex.NodeId>, sup: Option<math.tex.NodeId>, limits: math.tex.LimitMode, look: Look,
 ) -> Formula {
     let main = draw_node(doc, base, look)
+    // Without brackets the script would belong to the last part only.
+    if look.flat && !main.rows[0].starts_with("(") && (main.rows[0].contains("/") || main.rows[0].starts_with("√")) { main = enclosed('(', main, ')') }
     let small = Look { flat: true, small: true }
     let below = if sub is .Some(s) { draw_node(doc, s, small).rows[0].trim().clone() } else { "" }
     let above = if sup is .Some(s) { draw_node(doc, s, small).rows[0].trim().clone() } else { "" }
@@ -334,8 +365,11 @@ priv fn bracket(c: u32, body: Formula) -> Formula {
     if c == 0 { return Formula { rows: [""], width: 0 } }
     let height = body.rows.len()
     if height == 1 { return one_row(letter(c)) }
-    let pieces = for b in BRACKETS { if b.0 == c { break b.clone() } } else { (c, " ", letter(c), " ", " ") }
     let rows: Vec<str> = []
+    let pieces = for b in BRACKETS { if b.0 == c { break b.clone() } } else {
+        for y in 0..height { rows.push(if y == body.base { letter(c) } else { " " }) }
+        return Formula { rows, width: 1, base: body.base }
+    }
     for y in 0..height {
         rows.push(if y == 0 { pieces.1.clone() } else if y == height - 1 { pieces.3.clone() } else if y == height / 2 { pieces.2.clone() } else { pieces.4.clone() })
     }

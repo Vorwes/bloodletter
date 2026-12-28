@@ -190,7 +190,7 @@ priv fn after_quotes(line: str, from: u64, most: u64) -> (u64, u64, u64) {
 
 /// What stands in for the lines with `$$` around a formula. The parser doesn't know those and would find lists and
 /// titles in the formula.
-const FORMULA_FENCE: str = "~~~~~~"
+const FORMULA_FENCE: str = "~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~"
 
 /// Turns formulas between lines with `$$` into code blocks. Every line stays where it is.
 priv fn fence_formulas(source: str) -> str {
@@ -206,9 +206,8 @@ priv fn fence_formulas(source: str) -> str {
         let line = lines[n].clone()
         if fence.is_open() {
             if n == end { line = line.replace("$$$$", FORMULA_FENCE) }
-        } else if n < last && is_formula_mark(line) {
-            end = n + 1
-            while !is_formula_mark(lines[end]) { end += 1 }
+        } else if n < last && is_formula_mark(line) && formula_end(lines, n, last) is .Some(found) {
+            end = found
             line = line.replace("$$$$", "${FORMULA_FENCE}math")
         }
         fence.pass(line)
@@ -217,14 +216,34 @@ priv fn fence_formulas(source: str) -> str {
     std.text.join(out, "\n")
 }
 
+/// The line that ends the formula that starts at line `n`. It has to be in the same quote or list item.
+priv fn formula_end(lines: Vec<str>, n: u64, last: u64) -> Option<u64> {
+    let (quotes, indent, _) = line_start(lines[n])
+    for i in n + 1..last + 1 {
+        let (has, space, from) = after_quotes(lines[i], 0, quotes)
+        let text = lines[i][from..].trim()
+        if has < quotes || (!text.is_empty() && space < indent) { return .None }
+        if text == "$$$$" { return .Some(i) }
+    }
+    .None
+}
+
 priv fn is_formula_mark(line: str) -> bool {
     if !line.contains("$$$$") { return false }
     let (_, _, from) = line_start(line)
     line[from..].trim() == "$$$$"
 }
 
-/// Code that isn't between fences, with what was in it before.
-priv fn without_formulas(code: str) -> str { code.replace("${FORMULA_FENCE}math", "$$$$").replace(FORMULA_FENCE, "$$$$") }
+/// HTML, or code that isn't between fences, with what was in it before.
+priv fn without_formulas(text: str) -> str {
+    if !text.contains(FORMULA_FENCE) { return text.clone() }
+    let out: Vec<str> = []
+    for line in text.split("\n") {
+        let ours = line.trim() == FORMULA_FENCE || line.trim() == "${FORMULA_FENCE}math"
+        out.push(if ours { "$$$$" } else { line.clone() })
+    }
+    std.text.join(out, "\n")
+}
 
 /// The formula in a paragraph that is nothing else, as in `$$x^2$$`.
 priv fn only_formula(text: str) -> Option<str> {
