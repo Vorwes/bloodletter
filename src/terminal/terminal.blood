@@ -3,12 +3,16 @@ namespace bloodletter
 const ENTER_SCREEN: str = "\x1b[?25l\x1b[?1049h\x1b[?2004h"
 const MOUSE_ON: str = "\x1b[?1002h\x1b[?1006h"
 const MOUSE_OFF: str = "\x1b[?1002l\x1b[?1006l"
-const LEAVE_SCREEN: str = "\x1b[0m\x1b[?25h\x1b[?1002l\x1b[?1006l\x1b[?2004l\x1b[?1049l"
+/// Has the terminal say when it changes between dark and light. Many don't know this, and ignore it.
+const COLOR_NEWS_ON: str = "\x1b[?2031h"
+const LEAVE_SCREEN: str = "\x1b[0m\x1b[?2031l\x1b[?25h\x1b[?1002l\x1b[?1006l\x1b[?2004l\x1b[?1049l"
 /// How long to wait for a key before looking at the window size and the file again.
 const WAIT_MS: i32 = 150
 /// The same while folders are being searched.
 const SHORT_WAIT_MS: i32 = 5
 const CHECK_NS: u64 = 250_000_000
+/// How long the first drawing waits for the terminal to say its color, so that the colors don't jump.
+const COLOR_NS: u64 = 100_000_000
 /// How long the status bar says that the file was updated.
 const UPDATED_NS: u64 = 2_000_000_000
 
@@ -39,6 +43,8 @@ pub fn run_reader(mut app: App) -> u8 needs { std.sys.Signals, std.sys.Fs, std.s
     let checked = std.sys.Clock.now()
     let updated = checked
     let redraw = true
+    // Until when the drawing waits.
+    let patient: u64 = 0
     loop {
         if std.sys.Signals.try_recv(signals)? is .Some(s) { return ended_by(s) }
         let window = window_size(fd)?
@@ -54,14 +60,20 @@ pub fn run_reader(mut app: App) -> u8 needs { std.sys.Signals, std.sys.Fs, std.s
             take_input(mouse, mode_before)
             std.sys.Stdio.write_out(if mouse { MOUSE_ON } else { MOUSE_OFF })?
         }
-        if redraw {
+        if std.mem.replace(mut app.asks_color, false) {
+            std.sys.Stdio.write_out("$COLOR_NEWS_ON$ASK_COLOR")?
+            patient = std.sys.Clock.now() + COLOR_NS
+        }
+        let waits = patient > 0 && std.sys.Clock.now() < patient
+        if redraw && !waits {
             let frame = terminal.frame(screen)
             app.draw(mut frame)
             std.sys.Stdio.write_out(terminal.flush(move frame))?
             redraw = false
         }
-        for event in read_events(mut input, if is_finding(app) || (app.mode != .Finding && is_searching(app)) || !app.pictures_done { SHORT_WAIT_MS } else { WAIT_MS })? {
+        for event in read_events(mut input, if waits || is_finding(app) || (app.mode != .Finding && is_searching(app)) || !app.pictures_done { SHORT_WAIT_MS } else { WAIT_MS })? {
             if event is .Key("\x03") || event is .Key("\x04") { return 0 }
+            if event is .Key("\x1b[?997;1n") || event is .Key("\x1b[?997;2n") { app.asks_color = true; continue }
             match app.handle(event) {
                 .Quit => { return 0 }
                 .Redraw => { redraw = true }
@@ -101,6 +113,11 @@ pub fn run_reader(mut app: App) -> u8 needs { std.sys.Signals, std.sys.Fs, std.s
                 for _ in 0..2u64 { if reload_if_changed(mut app, mut watch) { updated = std.sys.Clock.now() } }
                 redraw = true
             }
+        }
+        // The theme list shows the themes itself.
+        if app.mode != .Themes && std.mem.replace(mut input.light, .None) is .Some(light) {
+            patient = 0
+            if set_light(mut app, light) { redraw = true }
         }
         let now = std.sys.Clock.now()
         if now - checked >= CHECK_NS {

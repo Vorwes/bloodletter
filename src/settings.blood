@@ -9,12 +9,14 @@ pub struct Settings {
     pub mouse: bool = true
     pub pictures: bool = true
     pub remember: bool = true
+    /// The theme for a terminal with a light background, or empty for the same one everywhere.
+    pub light_theme: str = ""
     /// What is wrong with the file, or empty.
     pub problem: str = ""
 }
 
 /// The file blt makes the first time the reader opens the settings.
-const SETTINGS_TEXT: str = "# Settings for blt. Remove the # in front of a name to change it.\n# An open blt sees the change when you save.\n\n# The widest a page gets, in columns.\n#width = 100\n\n# Show the table of contents when blt starts.\n#contents = true\n\n# Number the lines of code. The # key does the same for now.\n#line_numbers = true\n\n# Use the mouse. Without it, your terminal selects text as it always does.\n#mouse = false\n\n# Draw pictures with colored blocks. Without this, only their description shows.\n#pictures = false\n\n# Open files where you left them, and list recent files.\n#remember = false\n"
+const SETTINGS_TEXT: str = "# Settings for blt. Remove the # in front of a name to change it.\n# An open blt sees the change when you save.\n\n# The widest a page gets, in columns.\n#width = 100\n\n# Show the table of contents when blt starts.\n#contents = true\n\n# Number the lines of code. The # key does the same for now.\n#line_numbers = true\n\n# Use the mouse. Without it, your terminal selects text as it always does.\n#mouse = false\n\n# Draw pictures with colored blocks. Without this, only their description shows.\n#pictures = false\n\n# Open files where you left them, and list recent files.\n#remember = false\n\n# Use another theme while your terminal has a light background.\n#light_theme = \"bone\"\n"
 
 pub fn settings_file(config: str) -> str { "$config/settings.toml" }
 
@@ -43,6 +45,12 @@ priv fn set_setting(mut s: Settings, name: str, value: str) -> str {
         s.width = width
         return ""
     }
+    if name == "light_theme" {
+        let theme = value.replace("\"", "").trim().clone()
+        if !theme.is_empty() && !is_theme_name(theme) || value.is_empty() { return "light_theme needs the name of a theme" }
+        s.light_theme = theme
+        return ""
+    }
     let on = value == "true"
     let known = name == "contents" || name == "line_numbers" || name == "mouse" || name == "pictures" || name == "remember"
     if !known { return "there is no setting called $name" }
@@ -68,7 +76,9 @@ pub fn load_settings(mut app: App) needs { std.sys.Fs } {
         }
         settings = read_settings(clean(bytes))
     }
+    let before = app.settings.light_theme.clone()
     use_settings(mut app, settings)
+    if app.light && app.settings.light_theme != before { wear_wanted(mut app) }
 }
 
 /// Puts settings to use. What the reader changed with a key or an option stays, unless that setting is new.
@@ -77,6 +87,7 @@ priv fn use_settings(mut app: App, settings: Settings) {
     if !app.fixed_width { app.max_width = settings.width }
     if !settings.problem.is_empty() { app.notice = settings.problem.clone() }
     let redo = settings.pictures != app.settings.pictures
+    if settings.light_theme != app.settings.light_theme { app.asks_color = !settings.light_theme.is_empty() }
     app.settings = settings.clone()
     if !redo { return }
     app.doc.pictures = []

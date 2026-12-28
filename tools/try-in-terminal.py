@@ -219,6 +219,15 @@ with open(settings, "w") as f:
     f.write("line_numbers = false\n")
 expect("turns the mouse on when the settings change", "\x1b[?1002h")
 quit()
+with open(settings, "w") as f:
+    f.write('light_theme = "bone"\n')
+bone = "48;2;246;239;228m"
+start(blt, "code.md")
+expect("asks for the color of the terminal", "\x1b]11;?\x07")
+press("\x1b]11;rgb:ffff/ffff/f0f0\x1b\\"); expect("uses the light theme", bone)
+press("\x1b[?997;1n"); expect("asks again when the terminal changes", "\x1b]11;?\x07")
+press("\x1b]11;rgb:0000/0000/0000\x07"); expect("goes back to the dark one", "48;2;20;9;14m")
+quit()
 os.remove(settings)
 
 start("sh", "-c", 'cat page.md | "$0"', blt)

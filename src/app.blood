@@ -52,6 +52,10 @@ pub struct App {
     pub fixed_width: bool = false
     pub settings: Settings = Settings {}
     pub settings_stamp: Option<Stamp> = .None
+    /// Set to have the terminal asked for the color of its background.
+    pub asks_color: bool = false
+    /// Whether that color is a light one.
+    pub light: bool = false
     /// Set to have `open_settings` ask for the editor with them.
     pub wants_settings: bool = false
     /// Whether lines of code have numbers.

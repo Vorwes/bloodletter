@@ -6,7 +6,7 @@ const PICKER_WIDTH: u64 = 50
 /// Puts on the theme the reader chose last time. Says so if that isn't possible.
 pub fn start_theme(mut app: App) needs { std.sys.Fs } {
     app.choice_stamp = stamp_of(choice_file(app.config))
-    wear_chosen(mut app)
+    wear_wanted(mut app)
 }
 
 /// Switches when another blt or `--use-theme` chose a theme. Returns whether there is something new
@@ -17,13 +17,29 @@ pub fn check_chosen_theme(mut app: App, mut watch: Watch) -> bool needs { std.sy
     let now = stamp_of(choice_file(app.config))
     if !watch.ready(app.choice_stamp, now) { return false }
     app.choice_stamp = now
-    if chosen_theme(app.config) == app.wearing.name { return false }
-    wear_chosen(mut app)
+    // This is a new choice, so it counts in a light terminal too.
+    let name = chosen_theme(app.config)
+    if name == app.wearing.name { return false }
+    wear_named(mut app, name)
     true
 }
 
-priv fn wear_chosen(mut app: App) needs { std.sys.Fs } {
-    let name = chosen_theme(app.config)
+/// Switches to the theme for light terminals or back. Returns whether there is something new to draw.
+pub fn set_light(mut app: App, light: bool) -> bool needs { std.sys.Fs } {
+    if light == app.light { return false }
+    app.light = light
+    if app.settings.light_theme.is_empty() { return false }
+    wear_wanted(mut app)
+    true
+}
+
+/// Puts on the theme for the terminal as it is: the one for light terminals, or the chosen one.
+priv fn wear_wanted(mut app: App) needs { std.sys.Fs } {
+    let name = if app.light && !app.settings.light_theme.is_empty() { app.settings.light_theme.clone() } else { chosen_theme(app.config) }
+    wear_named(mut app, name)
+}
+
+priv fn wear_named(mut app: App, name: str) needs { std.sys.Fs } {
     let .Some(t) = load_theme(app.config, name) else { app.notice = "Can't find the theme $name"; return }
     wear(mut app, t)
 }
@@ -85,6 +101,9 @@ pub fn update_themes(mut app: App) -> bool needs { std.sys.Fs } {
 priv fn save_choice(mut app: App) needs { std.sys.Fs } {
     if app.config.is_empty() { app.notice = "Can't save the theme: no home folder"; return }
     let name = app.wearing.name.clone()
+    // The light theme comes back the next time, so say where it is set.
+    let light = app.settings.light_theme.clone()
+    if app.light && !light.is_empty() && light != name { app.notice = "Light terminals still start with $light. Press , to change it" }
     save_theme_name(app.config, name) catch {
         std.sys.IoError { kind, .. } => { app.notice = "Can't save the theme: ${kind.message()}" }
     }

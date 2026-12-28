@@ -212,6 +212,7 @@ folder as your bookmarks:
 | `mouse` | `true` | Scrolls and clicks. Without it, your terminal selects text as it always does |
 | `pictures` | `true` | Draws pictures. Without it, only their description shows |
 | `remember` | `true` | Opens files where you left them, and lists recent files |
+| `light_theme` | none | The theme to use while your terminal has a light background, such as `"bone"` |
 
 ## Links and changes
 

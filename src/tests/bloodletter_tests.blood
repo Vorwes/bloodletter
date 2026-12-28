@@ -2760,3 +2760,42 @@ test "diagrams stay within the page, whatever is in them" {
     }
     assert mermaid_page("graph TD\nA --> B", 40).contains("▼") && shown("- one\n\n  ```mermaid\n  graph TD\n  A --> B\n  ```", 40).contains("\n  ┌───┐\n")
 }
+
+priv fn typed(events: Vec<batatui.Event>) -> str {
+    let out = ""
+    for e in events { if e is .Key(k) { out.push(k) } else { out.push("?") } }
+    out
+}
+
+test "the terminal says its color between the keys" {
+    let input = Input.new()
+    assert typed(input.add(std.bytes.of_str("j\x1b]11;rgb:ffff/fafa/f0f0\x1b\\k"), 0)) == "jk" && input.light is .Some(true)
+    // In two parts, and then without its end.
+    assert input.add(std.bytes.of_str("\x1b]1"), 0).is_empty() && typed(input.add(std.bytes.of_str("1;rgb:00/0/1010\x07q"), 0)) == "q" && input.light is .Some(false)
+    assert input.add(std.bytes.of_str("\x1b]11;rgb:ff"), 0).is_empty() && input.wait(CODE_NS * 2).is_empty() && !input.is_waiting()
+    assert typed(input.add(std.bytes.of_str("\x1b]11;rgb:ff\x03"), 0)) == "\x03"
+    // A paste stays as it is.
+    let _ = input.add(std.bytes.of_str("\x1b[200~\x1b]11;rgb:ff/ff/ff\x07\x1b[201~"), 0)
+    assert input.light is .Some(false)
+    assert is_light("rgba:f/f/f/f") is .Some(true) && is_light("rgb:12/34") is .None && is_light("rgb:zz/00/00") is .None && is_light("?") is .None && is_light("rgb://") is .None
+}
+
+test "a light terminal gets its own theme" {
+    provide { std.sys.MemFs } {
+        let app = sample_app("# A", 40, 10)
+        app.config = "/c"
+        start_theme(mut app)
+        assert app.wearing.name == "blood"
+        use_settings(mut app, read_settings("light_theme = \"bone\""))
+        assert app.asks_color && app.settings.light_theme == "bone"
+        assert set_light(mut app, true) && app.wearing.name == "bone" && !set_light(mut app, true)
+        // A choice counts right away, and says what happens next time.
+        press(mut app, "T")
+        let _ = update_themes(mut app)
+        press(mut app, "G\r")
+        let _ = update_themes(mut app)
+        assert app.wearing.name == "iron" && app.notice.contains("still start with bone")
+        assert set_light(mut app, false) && app.wearing.name == "iron"
+    }
+    assert read_settings("light_theme = a b").problem.contains("name of a theme") && read_settings("light_theme = \"\"") == Settings {}
+}
