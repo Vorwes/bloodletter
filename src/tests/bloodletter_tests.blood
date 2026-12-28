@@ -2529,7 +2529,7 @@ test "a bookmark in this file is a jump that can be undone" {
 
 test "settings are read, and mistakes are reported with their line" {
     assert read_settings(SETTINGS_TEXT) == Settings {}
-    assert read_settings("width = 72 # narrow\ncontents=true\n\nline_numbers = true\nmouse = false\nremember = false") == Settings { width: 72, contents: true, line_numbers: true, mouse: false, remember: false }
+    assert read_settings("width = 72 # narrow\ncontents=true\n\nline_numbers = true\nmouse = false\npictures = false\nremember = false") == Settings { width: 72, contents: true, line_numbers: true, mouse: false, pictures: false, remember: false }
     assert read_settings("\nwidth = 3").problem == "Settings, line 2: width needs a number from 8 to 1000"
     assert read_settings("mouse = no\nwidth = 90") == Settings { width: 90, problem: "Settings, line 1: mouse needs true or false" }
     assert read_settings("colour = 1").problem.contains("no setting called colour") && read_settings("mouse").problem.contains("true or false")
@@ -2606,4 +2606,60 @@ test "the list and the notices follow the settings" {
     assert app.top > 0 && app.notice == "Settings, line 1: oops"
     app.settings.remember = false
     assert listed_places(app) == [Known { path: "/w/c.md", line: 1, bookmark: true }]
+}
+
+/// A picture with a red upper half and a blue lower half.
+priv fn flag(w: u64, h: u64) -> image.Image {
+    let pixels: Vec<u8> = []
+    for y in 0..h { for _ in 0..w { pixels.push(if y < h / 2 { 255 } else { 0 }); pixels.push(0); pixels.push(if y < h / 2 { 0 } else { 255 }); pixels.push(255) } }
+    image.Image { w: w.to_u32(), h: h.to_u32(), pixels }
+}
+
+test "a paragraph with only pictures draws them" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/w/my art")?
+        std.sys.Fs.write("/w/my art/flag.png", image.png_encode(flag(160, 80))?)?
+        let app = App.new("/w/a.md", parse("before\n\n![A flag](my%20art/flag.png)\n\n![](gone.png) ![b](https://x.org/b.png)\n\ntext ![A flag](my%20art/flag.png)\n\nafter\n"))
+        let _ = screen(mut app, 60, 20)
+        assert app.page.to_text().contains("[image: A flag]\n\n[image: ] [image: b]")
+        let loads: u64 = 0
+        while load_pictures(mut app) { loads += 1 }
+        assert loads == 2 && app.pictures_done
+        // 160 pixels are 20 columns, and a cell is twice as high as it is wide.
+        let row = std.text.repeat("▀", 20)
+        assert app.page.to_text() == "before\n\n$row\n$row\n$row\n$row\n$row\nA flag\n\n[image: ] [image: b]\n\ntext [image: A flag]\n\nafter\n"
+        assert app.page.rows[2].line.spans[1].style.fg == .Rgb(255, 0, 0) && app.page.rows[6].line.spans[1].style.bg == .Rgb(0, 0, 255)
+        assert app.page.rows[2].text.is_empty() && !load_pictures(mut app)
+        // It is still there after an edit, and read again only when its file changes.
+        assert app.reload(parse("before!\n\n![A flag](my%20art/flag.png)\n")) && app.page.to_text().contains(row)
+        assert !load_pictures(mut app)
+        use_settings(mut app, Settings { pictures: false })
+        assert !load_pictures(mut app) && app.page.to_text().contains("[image: A flag]")
+    }
+}
+
+test "pictures keep their shape and stay in their place" {
+    assert fit_picture(400, 200, 100, 60) == (100, 50) && fit_picture(100, 400, 100, 60) == (15, 60) && fit_picture(5, 5000, 100, 60) == (1, 60) && fit_picture(3, 2, 100, 60) == (3, 2)
+    assert picture_path("/w/a.md", "../b.png?raw=true") == "/b.png" && picture_path("/w/a.md", "https://x.org/b.png").is_empty() && picture_path("/w/a.md", "DATA:image/png;base64,x").is_empty() && picture_path("/w/a.md", "//x.org/b.png").is_empty()
+    let picture = Picture { source: "f.png", image: flag(80, 40), columns: 80 }
+    let doc = parse("- one\n\n  <a href=\"x.md\"><img src=\"f.png\" width=\"80\" alt=\"Flag\"></a>\n")
+    doc.pictures = [picture]
+    let page = layout(doc, 30, Theme {})
+    assert page.to_text() == "• one\n\n  ▀▀▀▀▀▀▀▀▀▀\n  ▀▀▀▀▀▀▀▀▀▀\n  ▀▀▀▀▀▀▀▀▀▀\n  Flag\n"
+    assert page_links(page).len() == 1 && page_links(page)[0].url == "x.md"
+}
+
+test "files that are no pictures keep the description" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/w")?
+        std.sys.write_text("/w/bad.png", "nope")?
+        std.sys.Fs.write("/w/badge.png", image.png_encode(flag(90, 20))?)?
+        std.sys.write_text("/w/words.svg", "<svg xmlns='http://www.w3.org/2000/svg' width='80' height='80'><text x='1' y='9'>hi</text></svg>")?
+        std.sys.write_text("/w/box.svg", "<svg xmlns='http://www.w3.org/2000/svg' width='80' height='80'><rect width='80' height='80' fill='#00ff00'/></svg>")?
+        let app = App.new("/w/a.md", parse("![a](bad.png)\n\n![b](badge.png)\n\n![c](words.svg)\n\n![d](box.svg)\n"))
+        while load_pictures(mut app) {}
+        assert app.page.to_text().starts_with("[image: a]\n\n[image: b]\n\n[image: c]\n\n▀▀▀▀▀▀▀▀▀▀\n") && app.page.rows[6].line.spans[1].style.fg == .Rgb(0, 255, 0)
+        let web = App.new("https://x.org/a.md", parse("![d](/w/box.svg)\n"))
+        assert !load_pictures(mut web) && web.pictures_done
+    }
 }

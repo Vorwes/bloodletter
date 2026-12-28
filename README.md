@@ -22,6 +22,7 @@ A Markdown reader for the terminal.
 - Headings, lists, tables, callouts, footnotes and highlighted code, wrapped to your window
 - Headings, links, lists and tables written in HTML, as at the top of many READMEs
 - Formulas (`$x^2$`, `$$` and `math` blocks) drawn as text, with fractions, roots and matrices
+- Pictures, drawn with colored blocks in any terminal with full colors
 - Sections and `<details>` that fold
 - A file tree, a table of contents, and search through one file or all of them
 - Links between Markdown files and to footnotes open inside blt, and `backspace` goes back
@@ -208,6 +209,7 @@ folder as your bookmarks:
 | `contents` | `false` | Shows the table of contents when blt starts |
 | `line_numbers` | `false` | Numbers the lines of code |
 | `mouse` | `true` | Scrolls and clicks. Without it, your terminal selects text as it always does |
+| `pictures` | `true` | Draws pictures. Without it, only their description shows |
 | `remember` | `true` | Opens files where you left them, and lists recent files |
 
 ## Links and changes
@@ -229,7 +231,8 @@ When the file changes, blt shows the new version, keeps your place and says `Upd
 
 - The table of contents needs a window at least 64 columns wide. In narrower ones,
   `t` and `tab` open the outline, and the files take the whole window.
-- Images show as their description.
+- Pictures are drawn with colored blocks, so small details get lost. Ones from the web show as their description, and so do
+  icons, badges and SVG files with text in them.
 - Links to folders, pictures and other files that aren't text don't open. When you read on another computer, as with SSH, there is no
   browser for web links. Your terminal may open them itself, often with `ctrl` and a click.
 - Copying needs a terminal that lets programs use the clipboard. Most do, but macOS Terminal doesn't.

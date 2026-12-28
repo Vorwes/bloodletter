@@ -1,0 +1,163 @@
+namespace bloodletter
+
+// Pictures from files next to the document, drawn with half blocks: each cell shows two pixels, one above the other.
+// Pictures on the web keep their description, because getting them would tell a website what the reader reads.
+
+/// The most columns and pixel rows a picture gets. Two pixel rows are one row of the page.
+const PICTURE_COLUMNS: u64 = 100
+const PICTURE_HEIGHT: u64 = 60
+/// A lower picture is an icon or a badge, and those say more as text.
+const MIN_PICTURE_HEIGHT: u64 = 40
+/// About how many pixels of a screen one column is.
+const COLUMN_PIXELS: u64 = 8
+const MAX_PICTURE_BYTES: u64 = 33554432
+
+/// A picture that was read, made small enough to keep. `columns` is how wide it wants to be. Without pixels it
+/// can't be shown.
+pub struct Picture { pub source: str, pub stamp: Option<Stamp> = .None, pub image: image.Image, pub columns: u64 = 0 }
+
+/// The pictures of a paragraph with nothing else in it, or nothing if there is text too.
+priv fn pictures_in(pieces: Vec<Piece>) -> Vec<Vec<Piece>> {
+    let out: Vec<Vec<Piece>> = []
+    let last = ""
+    for p in pieces {
+        if p.picture.is_empty() {
+            if !p.text.trim().is_empty() { return [] }
+            last = ""
+            continue
+        }
+        // Each one starts with a frame of its own.
+        if p.picture != last || p.text.starts_with(PICTURE_FRAME) { out.push([]) }
+        last = p.picture.clone()
+        out[out.len() - 1].push(p.clone())
+    }
+    out
+}
+
+/// The description of a picture, without its frame.
+priv fn picture_title(pieces: Vec<Piece>) -> str {
+    let text = plain_text(pieces)
+    if text.starts_with(PICTURE_FRAME) { text = text[PICTURE_FRAME.len()..].clone() }
+    if text.ends_with("]") { text = text[0..text.len() - 1].clone() }
+    text.trim().clone()
+}
+
+/// Reads the next picture of the page that isn't read yet, or that changed. One at a time, so keys still work in
+/// between. Returns whether there is something new to draw.
+pub fn load_pictures(mut app: App) -> bool needs { std.sys.Fs } {
+    if app.pictures_done { return false }
+    if app.path.is_empty() || is_remote(app.path) || !app.settings.pictures { app.pictures_done = true; return false }
+    for block in app.doc.blocks {
+        if !(block.kind is .Paragraph) { continue }
+        for pieces in pictures_in(block.pieces) {
+            let source = pieces[0].picture.clone()
+            let path = picture_path(app.path, source)
+            if path.is_empty() { continue }
+            let stamp = stamp_of(path)
+            let known: Option<u64> = .None
+            for i in 0..app.doc.pictures.len() { if app.doc.pictures[i].source == source { known = .Some(i) } }
+            if known is .Some(i) && app.doc.pictures[i].stamp == stamp { continue }
+            let picture = read_picture(source, path, stamp)
+            if known is .Some(i) { app.doc.pictures[i] = move picture } else { app.doc.pictures.push(move picture) }
+            lay_again(mut app, app.page.width)
+            return true
+        }
+    }
+    app.pictures_done = true
+    false
+}
+
+/// The file of a picture, or nothing if it isn't one on this computer.
+priv fn picture_path(from: str, source: str) -> str {
+    if source.is_empty() || source.contains("://") || source.starts_with("//") || small_letters(source).starts_with("data:") { return "" }
+    resolve(from, decode(source[0..source.find("?") ?? source.len()]))
+}
+
+priv fn read_picture(source: str, path: str, stamp: Option<Stamp>) -> Picture needs { std.sys.Fs } {
+    let none = Picture { source: source.clone(), stamp, image: image.Image { w: 0, h: 0, pixels: [] } }
+    if stamp is .None || kind_of(path) != .File || (stamp is .Some(s) && s.size > MAX_PICTURE_BYTES) { return none }
+    let bytes: Vec<u8> = std.sys.Fs.read(path) catch { std.sys.IoError { .. } => { return none } }
+    let vector = small_letters(path).ends_with(".svg")
+    let full = if vector { read_svg(bytes) } else { image.decode(bytes, image.Caps.default()) catch { _ => { return none } } }
+    let (w, h) = (full.w.to_u64(), full.h.to_u64())
+    if w == 0 || h == 0 || (!vector && h < MIN_PICTURE_HEIGHT) { return none }
+    let (small_w, small_h) = fit_picture(w, h, PICTURE_COLUMNS * 2, PICTURE_HEIGHT * 2)
+    let small = image.resample(full, small_w.to_u32(), small_h.to_u32(), .Box) catch { _ => { return none } }
+    Picture { source: source.clone(), stamp, image: move small, columns: batatui.max(1, (w + COLUMN_PIXELS - 1) / COLUMN_PIXELS) }
+}
+
+/// Draws an SVG file. The package for it can't draw text or styles, and half a picture is worse than its description.
+priv fn read_svg(bytes: Vec<u8>) -> image.Image {
+    let none = image.Image { w: 0, h: 0, pixels: [] }
+    let text = std.text.from_utf8_lossy(bytes)
+    if text.contains("<text") || text.contains("<style") || text.contains("<image") { return none }
+    let drawn = svg.render(bytes, 0, 0) catch { _ => { return none } }
+    image.Image { w: drawn.width.to_u32(), h: drawn.height.to_u32(), pixels: move drawn.pixels }
+}
+
+/// The largest size within `max_w` and `max_h` that keeps the shape. Never larger than the picture.
+priv fn fit_picture(w: u64, h: u64, max_w: u64, max_h: u64) -> (u64, u64) {
+    let (out_w, out_h) = (w, h)
+    if out_w > max_w { out_h = out_h * max_w / out_w; out_w = max_w }
+    if out_h > max_h { out_w = out_w * max_h / out_h; out_h = max_h }
+    (batatui.max(1, out_w), batatui.max(1, out_h))
+}
+
+/// Draws the pictures of a paragraph with nothing else in it, each with its description below. Returns false if there
+/// are none to draw.
+priv fn lay_pictures(mut page: Page, pictures: Vec<Picture>, block: Block, index: u64, mut group: u64, room: u64) -> bool {
+    if pictures.is_empty() { return false }
+    let parts = pictures_in(block.pieces)
+    if for p in parts { if find_picture(pictures, p[0].picture) is .Some(_) { break false } } else { true } { return false }
+    for pieces in parts {
+        group += 1
+        let .Some(i) = find_picture(pictures, pieces[0].picture) else {
+            lay_text(mut page, block, index, group, glyphs(page.theme, pieces, batatui.Style {}), room)
+            continue
+        }
+        draw_picture(mut page, pictures[i], pieces[0].picture_width, block, index, mut group, room)
+        let title = picture_title(pieces)
+        let link = pieces[0].link.clone()
+        if title.is_empty() { title = last_part(link) }
+        if title.is_empty() { continue }
+        let gs: Vec<Glyph> = []
+        push_glyphs(mut gs, title, if link.is_empty() { page.theme.muted_style() } else { page.theme.piece_style(pieces[0], batatui.Style {}) }, link)
+        lay_text(mut page, block, index, group, gs, room)
+    }
+    true
+}
+
+priv fn find_picture(pictures: Vec<Picture>, source: str) -> Option<u64> {
+    for i in 0..pictures.len() { if pictures[i].source == source && pictures[i].columns > 0 { return .Some(i) } }
+    .None
+}
+
+/// Draws one picture. `width` is from the HTML tag, in pixels, or 0.
+priv fn draw_picture(mut page: Page, picture: Picture, width: u64, block: Block, index: u64, mut group: u64, room: u64) {
+    let (w, h) = (picture.image.w.to_u64(), picture.image.h.to_u64())
+    let wanted = if width > 0 { batatui.max(1, width / COLUMN_PIXELS) } else { picture.columns }
+    let columns = batatui.min(batatui.min(wanted, room), PICTURE_COLUMNS)
+    let (cols, height) = fit_picture(columns, batatui.max(1, columns * h / w), columns, PICTURE_HEIGHT)
+    // An even number, so that every cell has both of its pixels.
+    height += height % 2
+    let back: u32 = if page.theme.background is .Rgb(r, g, b) { r.to_u32() << 16 | g.to_u32() << 8 | b.to_u32() } else { 0 }
+    let sized = image.resample(picture.image, cols.to_u32(), height.to_u32(), .Box) catch { _ => { return } }
+    let flat = image.flatten_rgba(sized, back) catch { _ => { return } }
+    for y in 0..height / 2 {
+        let gs: Vec<Glyph> = []
+        for x in 0..cols {
+            let style = batatui.Style { fg: pixel(flat, x, y * 2), bg: pixel(flat, x, y * 2 + 1) }
+            gs.push(Glyph { text: "▀", cols: 1, style, link: "" })
+        }
+        group += 1
+        push_row(mut page, block, index, group, gs, Cut { start: 0, end: cols, glue: false }, "")
+        // Nothing to search for.
+        page.rows[page.rows.len() - 1].text = ""
+    }
+    group += 1
+}
+
+priv fn pixel(picture: image.Image, x: u64, y: u64) -> batatui.Color {
+    let at = (y * picture.w.to_u64() + x) * 4
+    .Rgb(picture.pixels[at], picture.pixels[at + 1], picture.pixels[at + 2])
+}

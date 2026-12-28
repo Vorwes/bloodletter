@@ -80,6 +80,9 @@ priv fn move_places(mut visits: Vec<Visit>, change: Change) {
 /// version reads the same, as after saving without an edit.
 pub fn App.reload(mut app: App, move doc: Document) -> bool {
     let change = compare(app.doc, doc)
+    // The ones that changed are read again.
+    app.pictures_done = false
+    doc.pictures = app.doc.pictures.clone()
     if change.from == app.doc.blocks.len() && change.from == doc.blocks.len() {
         // Empty lines can still have moved it.
         app.doc.lines = doc.lines.clone()

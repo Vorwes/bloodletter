@@ -64,16 +64,19 @@ pub fn layout_folded(doc: Document, width: u64, theme: Theme, folds: Vec<Fold>, 
         }
         title = page.rows.len()
         page.starts.push(title)
-        lay_block(mut page, doc.blocks[index], index, closes, mut group)
+        lay_block(mut page, doc.pictures, doc.blocks[index], index, closes, mut group)
         group += 1
     }
     page
 }
 
-priv fn lay_block(mut page: Page, block: Block, index: u64, closed: bool, mut group: u64) {
+priv fn lay_block(mut page: Page, pictures: Vec<Picture>, block: Block, index: u64, closed: bool, mut group: u64) {
     let room = batatui.max(MIN_ROOM, batatui.sub(page.width, batatui.width(block.rest)))
     match block.kind {
-        .Paragraph => { lay_text(mut page, block, index, group, glyphs(page.theme, block.pieces, batatui.Style {}), room) }
+        .Paragraph => {
+            if lay_pictures(mut page, pictures, block, index, mut group, room) { return }
+            lay_text(mut page, block, index, group, glyphs(page.theme, block.pieces, batatui.Style {}), room)
+        }
         .Heading { level } => {
             let style = page.theme.heading_style(level)
             let gs = glyphs(page.theme, block.pieces, style)

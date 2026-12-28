@@ -225,7 +225,9 @@ priv fn inline_tag(tag: str, mut state: InlineState, mut piece: Piece) {
         "a" => { state.link = if opens { address_in(tag, "href") } else { "" } }
         "img" => {
             let about = attribute(tag, "alt") ?? ""
-            piece.text = "[image: ${if about.trim().is_empty() { last_part(attribute(tag, "src") ?? "") } else { about }}]"
+            piece.picture = address_in(tag, "src")
+            piece.picture_width = std.num.parse_u64((attribute(tag, "width") ?? "").replace("px", "")) catch { std.Malformed { .. } | std.Overflow { .. } => 0 }
+            piece.text = "$PICTURE_FRAME${if about.trim().is_empty() { last_part(attribute(tag, "src") ?? "") } else { about }}]"
             piece.note = true
         }
         _ => {}

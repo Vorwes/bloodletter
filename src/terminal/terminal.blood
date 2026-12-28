@@ -46,6 +46,8 @@ pub fn run_reader(mut app: App) -> u8 needs { std.sys.Signals, std.sys.Fs, std.s
         if update_files(mut app) { redraw = true }
         if update_themes(mut app) { redraw = true }
         if update_places(mut app) { redraw = true }
+        // After the first drawing, so that the text is there at once.
+        if screen.w > 0 && load_pictures(mut app) { redraw = true }
         if update_finder(mut app) { redraw = true }
         if app.settings.mouse != mouse {
             mouse = app.settings.mouse
@@ -58,7 +60,7 @@ pub fn run_reader(mut app: App) -> u8 needs { std.sys.Signals, std.sys.Fs, std.s
             std.sys.Stdio.write_out(terminal.flush(move frame))?
             redraw = false
         }
-        for event in read_events(mut input, if is_finding(app) || (app.mode != .Finding && is_searching(app)) { SHORT_WAIT_MS } else { WAIT_MS })? {
+        for event in read_events(mut input, if is_finding(app) || (app.mode != .Finding && is_searching(app)) || !app.pictures_done { SHORT_WAIT_MS } else { WAIT_MS })? {
             if event is .Key("\x03") || event is .Key("\x04") { return 0 }
             match app.handle(event) {
                 .Quit => { return 0 }

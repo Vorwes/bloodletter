@@ -228,6 +228,7 @@ priv fn show(mut app: App, path: str, move doc: Document) -> Document {
     end_filter(mut app)
     app.page = layout_folded(doc, app.page.width, app.theme, closed_folds(doc), app.numbers)
     app.path = path.clone()
+    app.pictures_done = false
     app.name = clean(path)
     app.mode = .Reading
     app.picked = .None

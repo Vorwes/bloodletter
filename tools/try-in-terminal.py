@@ -200,6 +200,14 @@ press("r"); expect("lists the bookmark", "long.md")
 press("\r"); press("m"); expect("goes to the bookmark", "Bookmark removed")
 quit()
 
+with open(os.path.join(folder, "box.svg"), "w") as f:
+    f.write('<svg xmlns="http://www.w3.org/2000/svg" width="160" height="80"><rect width="160" height="80" fill="#00ff00"/></svg>')
+with open(os.path.join(folder, "art.md"), "w") as f:
+    f.write("# Art\n\n![A box](box.svg)\n")
+start(blt, "art.md")
+expect("draws a picture", "▀" * 20)
+quit()
+
 settings = os.path.join(folder, "config", "bloodletter", "settings.toml")
 with open(settings, "w") as f:
     f.write("line_numbers = true\nmouse = false\n")

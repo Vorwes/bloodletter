@@ -19,7 +19,13 @@ pub struct Piece {
     /// Text the reader adds itself, such as the frame around an image description.
     pub note: bool = false
     pub link: str = ""
+    /// The address of the picture this describes, and how wide it should be in pixels, if the file says so.
+    pub picture: str = ""
+    pub picture_width: u64 = 0
 }
+
+/// What comes before the description of a picture. A `]` comes after it.
+const PICTURE_FRAME: str = "[image: "
 
 @derive(Eq)
 pub struct Cell { pub pieces: Vec<Piece>, pub align: md.Align }
@@ -68,6 +74,8 @@ pub struct Document {
     pub anchors: Vec<Anchor> = []
     /// The parts that can be closed, in the order they start.
     pub folds: Vec<Fold> = []
+    /// The pictures that were read so far.
+    pub pictures: Vec<Picture> = []
 }
 
 /// An open quote or list item around the current block.
@@ -309,13 +317,15 @@ priv struct InlineState {
     marked: bool = false
     mark_tag: bool = false
     link: str = ""
+    /// The picture that is described.
+    picture: str = ""
 }
 
 /// A piece without text that looks as the state says.
 priv fn look_of(state: InlineState) -> Piece {
     Piece {
         text: "", bold: state.bold > 0, italic: state.italic > 0, strike: state.strike > 0
-        code: state.code > 0, mark: state.marked || state.mark_tag, link: state.link.clone()
+        code: state.code > 0, mark: state.marked || state.mark_tag, link: state.link.clone(), picture: state.picture.clone()
     }
 }
 
@@ -360,8 +370,13 @@ priv fn read_inline(event: md.Inline, extras: Vec<Extra>, mut state: InlineState
         }
         .Link { dest, safe, .. } => { if safe { state.link = without_extras(clean(dest), extras) } }
         .EndLink => { state.link = "" }
-        .Image { .. } => { piece.text = "[image: "; piece.note = true }
-        .EndImage => { piece.text = "]"; piece.note = true }
+        .Image { dest, .. } => {
+            state.picture = without_extras(clean(dest), extras)
+            piece.text = PICTURE_FRAME.clone()
+            piece.note = true
+            piece.picture = state.picture.clone()
+        }
+        .EndImage => { piece.text = "]"; piece.note = true; state.picture = "" }
         .Break { kind } => { piece.text = if kind is .Hard { "\n" } else { " " } }
     }
     if !piece.text.is_empty() || !piece.anchor.is_empty() || piece.ends_details { out.push(piece) }
