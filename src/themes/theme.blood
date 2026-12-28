@@ -66,10 +66,12 @@ pub fn Theme.piece_style(t: Theme, piece: Piece, base: batatui.Style) -> batatui
     if piece.code { style = style.patch(batatui.Style { fg: t.inline_code, bg: t.code_background }) }
     // The largest heading has its own background, and only its own text color is sure to be readable there.
     let on_page = base.bg == batatui.Style {}.bg
+    // The same colors as a chosen row, because a theme has to make those easy to read.
+    if piece.mark { style = style.patch(t.choice_style()) }
     if piece.note && on_page { style = style.patch(t.muted_style()) }
     if !piece.link.is_empty() {
         style.add |= batatui.UNDERLINED
-        if on_page { style.fg = t.link }
+        if on_page && !piece.mark { style.fg = t.link }
     }
     style
 }

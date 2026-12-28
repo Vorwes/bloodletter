@@ -1,0 +1,158 @@
+namespace bloodletter
+
+// Pages from the web. Their path in the app is their address, and curl gets them, like for `blt update`.
+
+/// A larger file than this is not a page to read.
+const MAX_DOWNLOAD: str = "16777216"
+
+pub fn is_remote(path: str) -> bool { path.starts_with("https://") || path.starts_with("http://") }
+
+/// The address for what the reader typed, or nothing if it isn't one. `github.com/owner/repo` is short for its
+/// README.
+priv fn typed_address(text: str) -> Option<str> {
+    let small = small_letters(text)
+    if small.starts_with("https://") { return .Some("https://${text[8..]}") }
+    if small.starts_with("http://") { return .Some("http://${text[7..]}") }
+    for host in ["github.com/", "www.github.com/", "gitlab.com/", "raw.githubusercontent.com/"] { if small.starts_with(host) { return .Some("https://$text") } }
+    .None
+}
+
+/// The part of an address after `#`.
+priv fn target_section(address: str) -> str {
+    let hash = address.find("#") ?? address.len()
+    if hash == address.len() { "" } else { decode(address[hash + 1..]) }
+}
+
+/// The addresses to try for a page. GitHub and GitLab show files on a page of their own, but also give out the
+/// file itself, and the README of a project can have a few names.
+priv fn file_addresses(address: str) -> Vec<str> {
+    let url = address[0..address.find("#") ?? address.len()].clone()
+    let question = url.find("?") ?? url.len()
+    let bare = url[0..question].clone()
+    let parts: Vec<str> = []
+    for p in bare.split("/") { parts.push(p.clone()) }
+    while parts.len() > 3 && parts[parts.len() - 1].is_empty() { parts.truncate(parts.len() - 1) }
+    if parts.len() < 5 { return [url] }
+    let host = small_letters(parts[2])
+    let github = host == "github.com" || host == "www.github.com"
+    if !github && host != "gitlab.com" { return [url] }
+    // GitLab has groups in groups, so there the name of the project ends at one of these words.
+    let end: u64 = 5
+    while !github && end < parts.len() && parts[end] != "-" && parts[end] != "blob" && parts[end] != "raw" && parts[end] != "tree" { end += 1 }
+    let project = parts[3].clone()
+    for i in 4..end { project.push("/${parts[i]}") }
+    if project.ends_with(".git") { project = project[0..project.len() - 4].clone() }
+    let rest: Vec<str> = []
+    for i in end..parts.len() { if !(i == end && parts[i] == "-") { rest.push(parts[i].clone()) } }
+    let start = if github { "https://raw.githubusercontent.com/$project" } else { "https://gitlab.com/$project/-/raw" }
+    if rest.len() > 2 && (rest[0] == "blob" || rest[0] == "raw") { return ["$start/${rest_of(rest)}"] }
+    let folder = if rest.is_empty() { "HEAD" } else if rest.len() > 1 && rest[0] == "tree" { rest_of(rest) } else { return [url] }
+    let out: Vec<str> = []
+    for readme in ["README.md", "readme.md", "Readme.md", "README.markdown", "README"] { out.push("$start/$folder/$readme") }
+    out
+}
+
+/// The parts after the first one, as a path.
+priv fn rest_of(parts: Vec<str>) -> str {
+    let out = parts[1].clone()
+    for i in 2..parts.len() { out.push("/${parts[i]}") }
+    out
+}
+
+/// An address without what comes after `?`.
+priv fn without_query(address: str) -> str { address[0..address.find("?") ?? address.len()].clone() }
+
+/// What a link has after `?`, with the `?`.
+priv fn query_of(url: str) -> str {
+    let link = url[0..url.find("#") ?? url.len()].clone()
+    link[link.find("?") ?? link.len()..].clone()
+}
+
+/// Where the files of a project start in an address, or `host`, the end of the website's name, if this is no project.
+priv fn project_top(bare: str, scheme: u64, host: u64) -> u64 {
+    let name = bare[scheme..host].clone()
+    let top = host
+    let steps: u64 = 0
+    if name == "raw.githubusercontent.com" {
+        // Owner, name and version. The version can also be `refs/heads/main`.
+        steps = 3
+        let slash = host
+        for _ in 0..2u64 { slash = bare.find_from("/", batatui.min(slash + 1, bare.len())) ?? bare.len() }
+        if bare[slash..].starts_with("/refs/") { steps = 5 }
+    } else if name == "gitlab.com" {
+        let raw = bare.find("/-/raw/") ?? bare.len()
+        if raw < bare.len() { top = raw + "/-/raw".len(); steps = 1 }
+    }
+    for _ in 0..steps { top = bare.find_from("/", batatui.min(top + 1, bare.len())) ?? bare.len() }
+    top
+}
+
+/// A link in the page at `from`, as a whole address. `path` has no `%20` and the like in it any more.
+priv fn resolve_address(from: str, path: str) -> str {
+    let bare = without_query(from)
+    let scheme = (bare.find("://") ?? 0) + 3
+    let host = bare.find_from("/", scheme) ?? bare.len()
+    // In a project, a link that starts with `/` starts at the top of its files.
+    let top = if path.starts_with("/") { project_top(bare, scheme, host) } else { host }
+    let parts: Vec<str> = []
+    let folder = if path.starts_with("/") { "" } else { bare[top..batatui.max(top, std.text.rfind(bare, "/") ?? top)].clone() }
+    for p in "$folder/".split("/") { if !p.is_empty() { parts.push(p.clone()) } }
+    for p in path.split("/") {
+        if p.is_empty() || p == "." { continue }
+        if p == ".." { let _ = parts.pop() catch { std.NotFound { .. } => "" }; continue }
+        parts.push(encoded(p))
+    }
+    "${bare[0..top]}/${std.text.join(parts, "/")}"
+}
+
+/// A part of a path as it is written in an address.
+priv fn encoded(part: str) -> str {
+    let out = ""
+    for i in 0..part.len() {
+        let c = part.byte(i)
+        if std.text.is_ascii_alnum(c) || c == '-' || c == '.' || c == '_' || c == '~' || c == '+' || c == '@' || c == ',' || c == '(' || c == ')' {
+            std.text.push_scalar(mut out, c.to_u32())
+        } else { out.push("%${std.text.ascii_upper_str(std.enc.hex_str([c]))}") }
+    }
+    out
+}
+
+/// What came from the web: the address it is at and its text, or what went wrong.
+priv enum Fetched { Page { address: str, text: str }, Failed(str) }
+
+/// Gets a page. Waits until it is here, but not for ever.
+priv fn fetch(address: str) -> Fetched needs { std.sys.Env, std.sys.Process } {
+    let problem = ""
+    for url in file_addresses(address) {
+        let command = std.sys.command(tool_path("curl"))
+        // A safe address never leads to one that isn't.
+        let redirects = if url.starts_with("https:") { "=https" } else { "=https,http" }
+        for a in ["-fsSL", "--write-out", "\\n%{url_effective}", "--globoff", "--proto", "=https,http", "--proto-redir", redirects, "--connect-timeout", "10", "--max-time", "30", "--max-filesize", MAX_DOWNLOAD, "--", url.clone()] { std.sys.arg(mut command, a) }
+        let output = std.sys.Process.run(command) catch {
+            std.sys.IoError { .. } => { return .Failed("Can't start curl, which gets pages from the web") }
+            std.sys.Nonzero { output } => { problem = fetch_problem(output.status); if output.status is .Code { code } && code == 22 { continue }; return .Failed(problem) }
+        }
+        // The last line is the address that the page was at in the end, which its links start from.
+        let cut = std.text.rfind(output.stdout, "\n") ?? 0
+        let text = output.stdout[0..cut].clone()
+        let found = output.stdout[batatui.min(cut + 1, output.stdout.len())..].trim().clone()
+        if is_binary(text) { return .Failed("That isn't a text file") }
+        let start = small_letters(text[0..std.text.floor_char_boundary(text, batatui.min(text.len(), 200))].trim().clone())
+        if start.starts_with("<!doctype html") || start.starts_with("<html") { return .Failed("That is a web page and not a Markdown file") }
+        return .Page { address: if is_remote(found) { found } else { url.clone() }, text }
+    }
+    .Failed(problem)
+}
+
+/// Says what curl's exit code means.
+priv fn fetch_problem(status: std.sys.Exit) -> str {
+    let code = if status is .Code { code } { code } else { 0 }
+    match code {
+        5 | 6 => "Can't find that website"
+        7 | 28 => "The website doesn't answer"
+        22 => "There is no page to read at that address"
+        35 | 51 | 58 | 60 => "Can't make a safe connection to that website"
+        63 => "That file is too large"
+        _ => "Can't get that page from the web"
+    }
+}

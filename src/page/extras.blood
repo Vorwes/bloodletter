@@ -1,0 +1,515 @@
+namespace bloodletter
+
+/// Things in Markdown that the parser doesn't know. They are found before it runs and marked with characters
+/// that Unicode keeps free for uses like this. The `%` around them is for the parser: bold text can end before a
+/// sign such as `[`, but not always before a letter.
+/// An extra is its number between these two.
+const EXTRA_START: str = "%\u{fdd2}"
+const EXTRA_END: str = "\u{fdd3}%"
+/// Around highlighted text, which can have other Markdown in it.
+const MARK_START: str = "%\u{fdd0}%"
+const MARK_END: str = "%\u{fdd1}%"
+
+/// What an extra shows, and how it was written, in case it turns out to be part of an address.
+priv struct Extra { piece: Piece, raw: str }
+
+/// A footnote as written: `[^label]: text`, with the lines that belong to it.
+priv struct Note { label: str, line: u64, lines: Vec<str> }
+
+/// Markdown with its footnotes moved to the end as a numbered list.
+priv struct Gathered {
+    text: str
+    /// The number of each footnote, by its label.
+    numbers: Map<str, u64> = Map.new<str, u64>()
+    /// How many lines are where they were, and the old lines of the ones after them.
+    kept: u64 = std.u64.MAX
+    moved: Vec<u64> = []
+}
+
+priv fn gather_notes(source: str) -> Gathered {
+    if !source.contains("[^") { return Gathered { text: source.clone() } }
+    let notes: Vec<Note> = []
+    let labels: Set<str> = Set.new<str>()
+    let kept: Vec<str> = []
+    // Everything outside of code blocks, to look for references.
+    let prose = ""
+    let fence = Fence {}
+    let number: u64 = 0
+    let inside = false
+    let after_empty = false
+    for line in source.split("\n") {
+        number += 1
+        if inside {
+            let last = notes.len() - 1
+            let indented = line.starts_with("    ") || line.starts_with("\t")
+            if line.trim().is_empty() || indented || (!after_empty && !starts_block(line)) {
+                after_empty = line.trim().is_empty()
+                let start: u64 = if !indented { 0 } else if line.byte(0) == '\t' { 1 } else { 4 }
+                notes[last].lines.push(if indented { line[start..].clone() } else { line.trim().clone() })
+                kept.push("")
+                continue
+            }
+            inside = false
+        }
+        if !fence.is_open() && note_label(line) is .Some(label) && !labels.contains(label) {
+            let rest = line[(line.find("]:") ?? 0) + 2..].trim().clone()
+            let _ = labels.insert(label.clone())
+            notes.push(Note { label, line: number, lines: [rest] })
+            kept.push("")
+            inside = true
+            after_empty = false
+            continue
+        }
+        fence.pass(line)
+        if !fence.is_open() { prose.push(line); prose.push("\n") }
+        kept.push(line.clone())
+    }
+    if notes.is_empty() { return Gathered { text: source.clone() } }
+    for n in notes { for line in n.lines { prose.push(line); prose.push("\n") } }
+    // Without this, code that never ends would take in the notes.
+    if fence.is_open() && fence.quotes == 0 && fence.indent == 0 {
+        if kept[kept.len() - 1].is_empty() { kept[kept.len() - 1] = fence.mark.clone() } else { kept.push(fence.mark.clone()) }
+    }
+    let g = Gathered { text: std.text.join(kept, "\n"), kept: kept.len() }
+    g.text.push("\n\n---\n")
+    for _ in 0..3u64 { g.moved.push(number) }
+    for n in notes_in_order(prose, notes) {
+        g.numbers.insert(notes[n].label.clone(), g.numbers.len() + 1)
+        let marker = "${g.numbers.len()}. "
+        while notes[n].lines.len() > 1 && notes[n].lines[0].is_empty() { let _ = notes[n].lines.try_remove(0); notes[n].line += 1 }
+        while notes[n].lines.len() > 1 && notes[n].lines[notes[n].lines.len() - 1].is_empty() { let _ = notes[n].lines.try_remove(notes[n].lines.len() - 1) }
+        for i in 0..notes[n].lines.len() {
+            let line = notes[n].lines[i].clone()
+            g.text.push("\n")
+            if i == 0 { g.text.push(marker) } else if !line.is_empty() { g.text.push(std.text.repeat(" ", marker.len())) }
+            g.text.push(line)
+            g.moved.push(notes[n].line + i)
+        }
+    }
+    g.text.push("\n")
+    g
+}
+
+/// The notes in the order the text refers to them, then the others.
+priv fn notes_in_order(prose: str, notes: Vec<Note>) -> Vec<u64> {
+    let order: Vec<u64> = []
+    let at: u64 = 0
+    while at < prose.len() {
+        let next = skip_literal(prose, at)
+        if next == at {
+            next = at + 1
+            if reference_at(prose, at) is .Some(label) {
+                for n in 0..notes.len() { if notes[n].label == label && !order.contains(n) { order.push(n) } }
+            }
+        }
+        at = next
+    }
+    for n in 0..notes.len() { if !order.contains(n) { order.push(n) } }
+    order
+}
+
+/// The label of a footnote that starts on this line.
+priv fn note_label(line: str) -> Option<str> {
+    let text = line.trim_start()
+    if line.len() - text.len() > 3 || line.starts_with("\t") { return .None }
+    let .Some(label) = reference_at(text, 0) else { return .None }
+    if text[label.len() + 3..].starts_with(":") { .Some(label) } else { .None }
+}
+
+/// The label in `[^label]` at a place in the text.
+priv fn reference_at(text: str, at: u64) -> Option<str> {
+    if at + 3 >= text.len() || text.byte(at) != '[' || text.byte(at + 1) != '^' { return .None }
+    for i in at + 2..text.len() {
+        match text.byte(i) {
+            ']' => { return if i == at + 2 { .None } else { .Some(text[at + 2..i].clone()) } }
+            '[' | ' ' | '\t' | '\n' => { return .None }
+            _ => {}
+        }
+    }
+    .None
+}
+
+/// Whether a line can't be the rest of a paragraph.
+priv fn starts_block(line: str) -> bool {
+    let text = line.trim_start()
+    for mark in ["#", ">", "```", "~~~", "- ", "* ", "+ ", "---", "***", "<", "|", "[^"] { if text.starts_with(mark) { return true } }
+    let digits: u64 = 0
+    while digits < text.len() && text.byte(digits) >= '0' && text.byte(digits) <= '9' { digits += 1 }
+    digits > 0 && (text[digits..].starts_with(". ") || text[digits..].starts_with(") "))
+}
+
+/// The code block between ``` that a line is in. `mark` is what ends it, or nothing outside of one. Lines
+/// with fewer quotes or less space before them than here are out of the quote or list item it is in.
+priv struct Fence { mark: str = "", quotes: u64 = 0, indent: u64 = 0 }
+
+priv fn Fence.is_open(f: Fence) -> bool { !f.mark.is_empty() }
+
+/// Goes on to the next line.
+priv fn Fence.pass(mut f: Fence, line: str) {
+    if f.is_open() {
+        let (quotes, indent, from) = after_quotes(line, 0, f.quotes)
+        if quotes == f.quotes && (from == line.len() || indent >= f.indent) {
+            let mark = fence_mark(line, from)
+            let ends = mark.starts_with(f.mark) && line[from + mark.len()..].trim().is_empty()
+            if ends { f = Fence {} }
+            return
+        }
+        f = Fence {}
+    }
+    let (quotes, indent, from) = line_start(line)
+    let mark = fence_mark(line, from)
+    // Three of these with another one after them are code within a line.
+    if mark.is_empty() || (mark.starts_with("`") && line[from + mark.len()..].contains("`")) { return }
+    f = Fence { mark, quotes, indent }
+}
+
+/// The three or more `\`` or `~` at a place in a line, or nothing.
+priv fn fence_mark(line: str, from: u64) -> str {
+    let end = from
+    while end < line.len() && line.byte(end) == line.byte(from) { end += 1 }
+    if end - from < 3 || (line.byte(from) != '`' && line.byte(from) != '~') { "" } else { line[from..end].clone() }
+}
+
+/// Goes past at most this many `>`. Gives how many there were, the space after them and where the text starts.
+priv fn after_quotes(line: str, from: u64, most: u64) -> (u64, u64, u64) {
+    let quotes: u64 = 0
+    let indent: u64 = 0
+    let at = from
+    while at < line.len() {
+        let c = line.byte(at)
+        if c == '>' && quotes < most {
+            quotes += 1
+            indent = 0
+            // One space after it is a part of it.
+            if at + 1 < line.len() && line.byte(at + 1) == ' ' { at += 1 }
+        } else if c == ' ' { indent += 1 } else if c == '\t' { indent += 4 - indent % 4 } else { break }
+        at += 1
+    }
+    (quotes, indent, at)
+}
+
+/// What stands in for the lines with `$$` around a formula. The parser doesn't know those and would find lists and
+/// titles in the formula.
+const FORMULA_FENCE: str = "~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~"
+
+/// Turns formulas between lines with `$$` into code blocks. Every line stays where it is.
+priv fn fence_formulas(source: str) -> str {
+    if !source.contains("$$$$") { return source.clone() }
+    let lines = source.split("\n")
+    let out: Vec<str> = []
+    let fence = Fence {}
+    let end: u64 = 0
+    // The last line that can end a formula, so that one without an end isn't looked for again and again.
+    let last: u64 = 0
+    for n in 0..lines.len() { if is_formula_mark(lines[n]) { last = n } }
+    for n in 0..lines.len() {
+        let line = lines[n].clone()
+        if fence.is_open() {
+            if n == end { line = line.replace("$$$$", FORMULA_FENCE) }
+        } else if n < last && is_formula_mark(line) && formula_end(lines, n, last) is .Some(found) {
+            end = found
+            line = line.replace("$$$$", "${FORMULA_FENCE}math")
+        }
+        fence.pass(line)
+        out.push(line)
+    }
+    std.text.join(out, "\n")
+}
+
+/// The line that ends the formula that starts at line `n`. It has to be in the same quote or list item.
+priv fn formula_end(lines: Vec<str>, n: u64, last: u64) -> Option<u64> {
+    let (quotes, indent, _) = line_start(lines[n])
+    for i in n + 1..last + 1 {
+        let (has, space, from) = after_quotes(lines[i], 0, quotes)
+        let text = lines[i][from..].trim()
+        if has < quotes || (!text.is_empty() && space < indent) { return .None }
+        if text == "$$$$" { return .Some(i) }
+    }
+    .None
+}
+
+priv fn is_formula_mark(line: str) -> bool {
+    if !line.contains("$$$$") { return false }
+    let (_, _, from) = line_start(line)
+    line[from..].trim() == "$$$$"
+}
+
+/// HTML, or code that isn't between fences, with what was in it before.
+priv fn without_formulas(text: str) -> str {
+    if !text.contains(FORMULA_FENCE) { return text.clone() }
+    let out: Vec<str> = []
+    for line in text.split("\n") {
+        let ours = line.trim() == FORMULA_FENCE || line.trim() == "${FORMULA_FENCE}math"
+        out.push(if ours { "$$$$" } else { line.clone() })
+    }
+    std.text.join(out, "\n")
+}
+
+/// The formula in a paragraph that is nothing else, as in `$$x^2$$`.
+priv fn only_formula(text: str) -> Option<str> {
+    let t = text.trim()
+    if t.len() <= 4 || !t.starts_with("$$$$") || !t.ends_with("$$$$") { return .None }
+    let inside = t[2..t.len() - 2].clone()
+    if inside.contains("$$$$") { .None } else { .Some(inside) }
+}
+
+/// How many quotes a line is in, how much space the next lines of its list item have, and where its text starts.
+priv fn line_start(line: str) -> (u64, u64, u64) {
+    let quotes: u64 = 0
+    let item: u64 = 0
+    let column: u64 = 0
+    let at: u64 = 0
+    loop {
+        let (more, indent, from) = after_quotes(line, at, std.u64.MAX)
+        if more > 0 { quotes += more; item = 0; column = 0 }
+        // Only text in a list can be this far in, but not how far the list is.
+        if item == 0 && indent >= 4 { item = 2 }
+        column += indent
+        at = from
+        let end = from
+        while end < line.len() && line.byte(end) >= '0' && line.byte(end) <= '9' { end += 1 }
+        if end + 1 >= line.len() || line.byte(end + 1) != ' ' { break }
+        let c = line.byte(end)
+        let marker = if end == from { c == '-' || c == '*' || c == '+' } else { c == '.' || c == ')' }
+        if !marker { break }
+        column += end + 1 - from
+        item = column + 1
+        at = end + 1
+    }
+    (quotes, item, at)
+}
+
+/// Where the text goes on after code, a tag or a character with `\` before it. Nothing in there is an extra.
+/// Returns `at` if there is none of them.
+priv fn skip_literal(text: str, at: u64) -> u64 {
+    match text.byte(at) {
+        '\\' => batatui.min(at + 2, text.len())
+        '`' => {
+            let end = at
+            while end < text.len() && text.byte(end) == '`' { end += 1 }
+            let from = end
+            while from < text.len() {
+                let start = text.find_from("`", from) ?? text.len()
+                from = start
+                while from < text.len() && text.byte(from) == '`' { from += 1 }
+                if start < text.len() && from - start == end - at { return from }
+            }
+            end
+        }
+        '<' => {
+            let named = at + 1 < text.len() && (text.byte(at + 1) == '/' || std.text.is_ascii_alpha(text.byte(at + 1)))
+            let end = if named { text.find_from(">", at) ?? text.len() } else { text.len() }
+            if end == text.len() { at } else { end + 1 }
+        }
+        _ => at
+    }
+}
+
+/// Marks the extras in the text of a paragraph, a heading or a cell.
+priv fn mark_extras(text: str, numbers: Map<str, u64>, mut extras: Vec<Extra>) -> str {
+    let out = ""
+    let from: u64 = 0
+    let at: u64 = 0
+    // Where the highlighted text ends.
+    let close: Option<u64> = .None
+    while at < text.len() {
+        let next = skip_literal(text, at)
+        if next > at { at = next; continue }
+        let ends = close == .Some(at)
+        if ends || close is .None {
+            close = if ends { .None } else { highlight_end(text, at) }
+            if ends || close is .Some(_) {
+                out.push(text[from..at])
+                out.push(if ends { MARK_END } else { MARK_START })
+                at += 2
+                from = at
+                continue
+            }
+        }
+        let (piece, end) = extra_at(text, at, numbers)
+        if end == at { at += 1; continue }
+        out.push(text[from..at])
+        out.push("$EXTRA_START${extras.len()}$EXTRA_END")
+        extras.push(Extra { piece, raw: text[at..end].clone() })
+        at = end
+        from = end
+    }
+    out.push(text[from..])
+    out
+}
+
+/// The extra at a place in the text and where it ends. Without one, that is where it starts.
+priv fn extra_at(text: str, at: u64, numbers: Map<str, u64>) -> (Piece, u64) {
+    if reference_at(text, at) is .Some(label) && numbers.lookup(label) is .Some(n) {
+        return (Piece { text: raised("$n"), link: "$NOTE_LINK$n" }, at + label.len() + 3)
+    }
+    if text.byte(at) == '$' { return formula_at(text, at) }
+    if has_at(text, at, "[[") { return wiki_link(text, at) }
+    if has_at(text, at, "![[") {
+        let (piece, end) = wiki_link(text, at + 1)
+        if end > at + 1 { return (piece, end) }
+    }
+    (Piece { text: "" }, at)
+}
+
+/// The formula that starts here, as in `$x^2$`. The rules are GitHub's, and by them the prices in "$5 or $6"
+/// are not a formula.
+priv fn formula_at(text: str, at: u64) -> (Piece, u64) {
+    let nothing = (Piece { text: "" }, at)
+    if at > 0 && (is_letter(text.byte(at - 1)) || text.byte(at - 1) == '$') { return nothing }
+    let (start, stop) = if has_at(text, at, "$$$$") { ("$$$$", "$$$$") } else if has_at(text, at, "$$`") { ("$$`", "`$$") } else { ("$$", "$$") }
+    let from = at + start.len()
+    let to = from
+    while to < text.len() && !has_at(text, to, stop) { to += if text.byte(to) == '\\' { 2 } else { 1 } }
+    let end = to + stop.len()
+    if to == from || end > text.len() { return nothing }
+    if start.len() == 1 && (is_space(text.byte(from)) || is_space(text.byte(to - 1))) { return nothing }
+    if end < text.len() && (is_letter(text.byte(end)) || text.byte(end) == '$') { return nothing }
+    let rows = formula_rows(text[from..to], true) ?? []
+    if rows.is_empty() || rows[0].is_empty() { nothing } else { (Piece { text: rows[0].clone() }, end) }
+}
+
+/// The end of the highlighted text that starts here with `==`: the place of the `==` after it. In code such
+/// as `a==b` these are between letters or have spaces around them.
+priv fn highlight_end(text: str, at: u64) -> Option<u64> {
+    if !has_at(text, at, "==") || at + 2 >= text.len() || is_space(text.byte(at + 2)) || text.byte(at + 2) == '=' { return .None }
+    if at > 0 && (is_letter(text.byte(at - 1)) || text.byte(at - 1) == '=') { return .None }
+    let i = at + 3
+    while i + 1 < text.len() {
+        let next = skip_literal(text, i)
+        if next > i { i = next; continue }
+        if text.byte(i) == '=' && text.byte(i + 1) == '=' {
+            let after: u8 = if i + 2 < text.len() { text.byte(i + 2) } else { ' ' }
+            return if is_space(text.byte(i - 1)) || is_letter(after) || after == '=' { .None } else { .Some(i) }
+        }
+        i += 1
+    }
+    .None
+}
+
+/// Whether `part` is at this place, which can be in the middle of a letter.
+priv fn has_at(text: str, at: u64, part: str) -> bool {
+    if at + part.len() > text.len() { return false }
+    for i in 0..part.len() { if text.byte(at + i) != part.byte(i) { return false } }
+    true
+}
+
+priv fn is_space(c: u8) -> bool { c == ' ' || c == '\n' || c == '\t' }
+
+/// Letters outside of ASCII count too.
+priv fn is_letter(c: u8) -> bool { c >= 128 || std.text.is_ascii_alnum(c) }
+
+/// A link as in Obsidian and other wikis: `[[Page]]`, `[[Page#Section]]` or `[[Page|text]]`.
+priv fn wiki_link(text: str, at: u64) -> (Piece, u64) {
+    let nothing = (Piece { text: "" }, at)
+    let from = at + 2
+    let end = text.find_from("]]", from) ?? from
+    // `[[^1]]` is a footnote in brackets.
+    if end == from || is_space(text.byte(from)) || text.byte(from) == '^' { return nothing }
+    for i in from..end { if text.byte(i) == '[' || text.byte(i) == ']' || text.byte(i) == '\n' { return nothing } }
+    // `[[1]](address)` is a usual link with brackets in its text.
+    if end + 2 < text.len() && (text.byte(end + 2) == '(' || text.byte(end + 2) == '[') { return nothing }
+    let inside = clean(text[from..end])
+    let bar = inside.find("|") ?? inside.len()
+    // In a table, the line has a `\` before it.
+    let place = inside[0..(if bar > 0 && bar < inside.len() && inside.byte(bar - 1) == '\\' { bar - 1 } else { bar })].trim().clone()
+    let shown = if bar < inside.len() && !inside[bar + 1..].trim().is_empty() { inside[bar + 1..].trim().clone() } else { place.clone() }
+    let hash = place.find("#") ?? place.len()
+    let page = place[0..hash].trim().clone()
+    let link = ""
+    if !page.is_empty() {
+        // The parts of an address that have a meaning don't have it here. `./` keeps `a: b` from being a web link.
+        link = "./${page.replace("%", "%25").replace("?", "%3F")}"
+        if !has_ending(last_part(page)) { link.push(".md") }
+    }
+    if hash < place.len() { link.push("#${slug(place[(std.text.rfind(place, "#") ?? hash) + 1..].clone())}") }
+    (Piece { text: shown, link }, end + 2)
+}
+
+/// Links to a footnote start with this. No heading can have such a name.
+const NOTE_LINK: str = "#fn:"
+
+/// Whether a file name says what kind of file it is, as in `map.png`. The one in `Version 1.2` doesn't.
+priv fn has_ending(name: str) -> bool {
+    let dot = std.text.rfind(name, ".") ?? name.len()
+    if dot == name.len() || is_markdown(name) { return is_markdown(name) }
+    if !code_language(name).is_empty() { return true }
+    let ending = name[dot + 1..].clone()
+    let letters = for i in 0..ending.len() { if !std.text.is_ascii_alnum(ending.byte(i)) { break false } } else { true }
+    letters && ending.len() >= 2 && ending.len() <= 4 && std.text.is_ascii_alpha(ending.byte(0))
+}
+
+/// Small letters above and below the line. Unicode doesn't have all of them.
+const RAISED: (str, str) = ("0123456789+-=()abcdefghijklmnoprstuvwxyzT−′", "⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻⁼⁽⁾ᵃᵇᶜᵈᵉᶠᵍʰⁱʲᵏˡᵐⁿᵒᵖʳˢᵗᵘᵛʷˣʸᶻᵀ⁻′")
+const LOWERED: (str, str) = ("0123456789+-=()aehijklmnoprstuvx−", "₀₁₂₃₄₅₆₇₈₉₊₋₌₍₎ₐₑₕᵢⱼₖₗₘₙₒₚᵣₛₜᵤᵥₓ₋")
+
+/// The text in small letters, or nothing if one is missing.
+priv fn in_letters(text: str, letters: (str, str)) -> Option<str> {
+    let out = ""
+    for c in text.chars() {
+        let to = letters.1.chars()
+        let found = false
+        for from in letters.0.chars() {
+            let .Some(small) = to.next() else { break }
+            if from == c { std.text.push_scalar(mut out, small); found = true; break }
+        }
+        if !found { return .None }
+    }
+    .Some(out)
+}
+
+priv fn raised(text: str) -> str { in_letters(text, RAISED) ?? text.clone() }
+
+/// The place and number of the next extra in a text after parsing.
+priv struct Marked { start: u64, end: u64, number: u64 }
+
+/// Adds text that can have marks in it. `look` says how it looks.
+priv fn add_text(mut out: Vec<Piece>, mut state: InlineState, look: Piece, text: str, extras: Vec<Extra>) {
+    let at: u64 = 0
+    while at < text.len() {
+        // One can be here without the other, as when a highlight goes over two cells of a table.
+        let start = text.find_from(MARK_START, at) ?? text.len()
+        let mark = batatui.min(start, text.find_from(MARK_END, at) ?? text.len())
+        add_marked(mut out, Piece { mark: state.marked || state.mark_tag, ..look.clone() }, text[at..mark].clone(), extras)
+        if mark == text.len() { return }
+        state.marked = mark == start
+        // Both marks have the same length.
+        at = mark + MARK_START.len()
+    }
+}
+
+priv fn next_marked(text: str, from: u64) -> Option<Marked> {
+    let start = text.find_from(EXTRA_START, from) ?? text.len()
+    if start == text.len() { return .None }
+    let digits = start + EXTRA_START.len()
+    let close = text.find_from(EXTRA_END, digits) ?? digits
+    // The characters could also be in the file itself, and then they don't have to make sense.
+    let number = std.num.parse_u64(text[digits..close]) catch { std.Malformed { .. } | std.Overflow { .. } => std.u64.MAX }
+    .Some(Marked { start, end: if number == std.u64.MAX { digits } else { close + EXTRA_END.len() }, number })
+}
+
+priv fn add_marked(mut out: Vec<Piece>, look: Piece, text: str, extras: Vec<Extra>) {
+    let at: u64 = 0
+    while next_marked(text, at) is .Some(m) {
+        if m.start > at { out.push(Piece { text: text[at..m.start].clone(), ..look.clone() }) }
+        if m.number < extras.len() {
+            let p = extras[m.number].piece.clone()
+            out.push(Piece { text: p.text, link: if look.link.is_empty() { p.link } else { look.link.clone() }, ..look.clone() })
+        }
+        at = m.end
+    }
+    if at < text.len() { out.push(Piece { text: text[at..].clone(), ..look.clone() }) }
+}
+
+/// Text with the extras as they were written, for addresses and code.
+priv fn without_extras(text: str, extras: Vec<Extra>) -> str {
+    let out = ""
+    let at: u64 = 0
+    while next_marked(text, at) is .Some(m) {
+        out.push(text[at..m.start])
+        if m.number < extras.len() { out.push(extras[m.number].raw) }
+        at = m.end
+    }
+    out.push(text[at..])
+    out.replace(MARK_START, "==").replace(MARK_END, "==")
+}

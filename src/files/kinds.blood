@@ -1,0 +1,88 @@
+namespace bloodletter
+
+/// Endings of files with code that have no colors of their own here. Most of them look enough like C for
+/// `generic` to find the words, strings and comments.
+const GENERIC: [str; 34] = [
+    "go", "java", "cs", "php", "rb", "ruby", "lua", "dart", "scala", "groovy", "gradle", "zig", "v", "odin", "nim", "d", "jl", "r"
+    "pl", "ex", "exs", "elixir", "hs", "ml", "fs", "clj", "css", "scss", "less", "proto", "graphql", "hcl", "tf", "golang"
+]
+/// Endings of files that are shown as they are.
+const PLAIN: [str; 20] = [
+    "html", "htm", "xml", "svg", "ini", "cfg", "conf", "env", "properties", "csv", "tsv", "log", "lock", "tex", "vim", "bat", "cmd", "ps1", "cmake", "vue"
+]
+/// Files without an ending that are text.
+const TEXT_NAMES: [str; 12] = ["license", "licence", "copying", "notice", "authors", "contributors", "changelog", "changes", "readme", "todo", "news", "install"]
+
+/// Reads Markdown as a document, and a file with code as a single block of it.
+pub fn read_document(path: str, bytes: [u8]) -> Document {
+    let language = code_language(if is_remote(path) { without_query(path) } else { path.clone() })
+    let source = if has_no_file(path) { clean(std.bytes.of_str(without_colors(std.text.from_utf8_lossy(bytes)))) } else { clean(bytes) }
+    if last_part(path) == DIFF_NAME {
+        if starts_file(source) || source.contains("\ndiff -") { return read_diff(source) }
+        let doc = Document { diff: source.trim().is_empty() }
+        push_block(mut doc, if doc.diff { .Paragraph } else { .Code { language: "", source: source.trim_end().clone() } }, if doc.diff { [Piece { text: "There are no changes", note: true }] } else { [] }, 1)
+        return doc
+    }
+    // What `git diff` prints comes through a pipe, without a name.
+    if language == "diff" || language == "patch" || (language.is_empty() && has_no_file(path)) {
+        if is_diff(source) || (!language.is_empty() && source.contains("\n@@ ")) {
+            let doc = read_diff(source)
+            if !doc.headings.is_empty() { return doc }
+        }
+    }
+    if language.is_empty() { return parse(source) }
+    let doc = Document {}
+    if source.trim().is_empty() { return doc }
+    doc.blocks.push(Block { kind: .Code { language, source }, pieces: [], first: "", rest: "", gap: false, gap_prefix: "" })
+    doc.lines.push(1)
+    doc
+}
+
+/// Text for a terminal without the codes for its colors.
+priv fn without_colors(text: str) -> str {
+    if !text.contains("\x1b[") { return text.clone() }
+    let out = ""
+    let at: u64 = 0
+    while at < text.len() {
+        let start = text.find_from("\x1b[", at) ?? text.len()
+        out.push(text[at..start])
+        at = batatui.min(start + 2, text.len())
+        while at < text.len() && ((text.byte(at) >= '0' && text.byte(at) <= '9') || text.byte(at) == ';') { at += 1 }
+        if at < text.len() && (text.byte(at) == 'm' || text.byte(at) == 'K') { at += 1 }
+    }
+    out
+}
+
+/// The language of a file with code, or nothing for one that is read as Markdown.
+priv fn code_language(path: str) -> str {
+    let name = small_letters(last_part(path))
+    if name == "makefile" || name == "dockerfile" || name == "justfile" { return "sh" }
+    let dot = std.text.rfind(name, ".") ?? name.len()
+    if dot == name.len() || is_markdown(name) { return "" }
+    let ending = name[dot + 1..].clone()
+    if !(syntax.lang_from_name(ending) is .Plain) { return ending }
+    for e in GENERIC { if e == ending { return ending } }
+    for e in PLAIN { if e == ending { return ending } }
+    ""
+}
+
+/// Whether blt can show a file, going by its name.
+priv fn is_readable(path: str) -> bool {
+    let name = small_letters(last_part(path))
+    if is_markdown(name) || name.ends_with(".txt") || !code_language(name).is_empty() { return true }
+    for t in TEXT_NAMES { if t == name { return true } }
+    false
+}
+
+/// The name of the colors for a language.
+priv fn colors_for(language: str) -> str {
+    let small = small_letters(language)
+    for e in GENERIC { if e == small { return "generic" } }
+    language.clone()
+}
+
+/// Whether these bytes are something else than text, such as a picture.
+priv fn is_binary(bytes: [u8]) -> bool {
+    for i in 0..batatui.min(bytes.len(), 8000) { if bytes[i] == 0 { return true } }
+    false
+}

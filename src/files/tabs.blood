@@ -1,0 +1,186 @@
+namespace bloodletter
+
+// Tabs: more than one page open at a time. The app holds the one on screen as it always does, and the ones to the left
+// and right of it wait in two lists.
+
+/// The longest name in the row of tabs.
+const TAB_NAME: u64 = 28
+
+/// A page that waits, and everything that belongs to it.
+pub struct Tab {
+    pub page: Opened
+    pub block: u64 = 0
+    pub offset: u64 = 0
+    pub below: u64 = 0
+    pub query: str = ""
+    pub history: Vec<Visit> = []
+    pub future: Vec<Visit> = []
+}
+
+/// Where a tab is in the row, to draw it and to click on it.
+priv struct TabSpot { tab: u64, x: u64, text: str }
+
+priv fn tab_count(app: App) -> u64 { app.tabs_left.len() + 1 + app.tabs_right.len() }
+
+/// The row of tabs is only there if it says something, and in windows that aren't very short.
+priv fn tab_rows(app: App, height: u64) -> u64 { if tab_count(app) > 1 && height >= 8 { 1 } else { 0 } }
+
+/// Shows a tab, and returns the one that was on screen.
+priv fn swap_tab(mut app: App, move tab: Tab) -> Tab {
+    let Tab { page, block, offset, below, query, history, future } = move tab
+    let Opened { path, doc, stamp } = move page
+    let (here, here_offset) = place(app.page, app.top)
+    let here_below = below_at(app.page, app.top)
+    let (from, from_stamp, from_query) = (app.path.clone(), app.stamp, app.query.clone())
+    let from_history = std.mem.replace(mut app.history, move history)
+    let from_future = std.mem.replace(mut app.future, move future)
+    let old = show(mut app, path, move doc)
+    app.stamp = stamp
+    if !query.is_empty() {
+        app.query = query
+        update_folds(mut app)
+        app.matches = search(app.page, app.query)
+    }
+    scroll_to(mut app, same_line(app.page, row_at(app.page, block, offset), below))
+    for i in 0..app.matches.hits.len() { if app.matches.hits[i] >= app.top { app.current = i; break } }
+    if last_part(app.path) == DIFF_NAME { app.ask_git = true }
+    Tab { page: Opened { path: from, doc: old, stamp: from_stamp }, block: here, offset: here_offset, below: here_below, query: from_query, history: from_history, future: from_future }
+}
+
+/// Opens a page in a tab of its own, to the right of this one.
+priv fn add_tab(mut app: App, path: str, move doc: Document) {
+    let old = swap_tab(mut app, Tab { page: Opened { path: path.clone(), doc, stamp: .None } })
+    app.tabs_left.push(old)
+    app.notice = "Tab ${app.tabs_left.len() + 1}. < and > change tabs, and x closes this one"
+}
+
+/// Shows the tab with this number, counted from 0.
+priv fn go_to_tab(mut app: App, n: u64) {
+    let here = app.tabs_left.len()
+    if n == here || n >= tab_count(app) { return }
+    let between: Vec<Tab> = []
+    if n < here {
+        while app.tabs_left.len() > n + 1 { between.push(app.tabs_left.pop() catch { std.NotFound { .. } => { return } }) }
+        between.reverse()
+        let next = app.tabs_left.pop() catch { std.NotFound { .. } => { return } }
+        between.push(swap_tab(mut app, move next))
+        while app.tabs_right.try_remove(0) is .Some(t) { between.push(move t) }
+        app.tabs_right = between
+        return
+    }
+    for _ in here + 1..n { if app.tabs_right.try_remove(0) is .Some(t) { between.push(move t) } }
+    if app.tabs_right.try_remove(0) is .Some(t) { app.tabs_left.push(swap_tab(mut app, move t)) }
+    while between.try_remove(0) is .Some(t) { app.tabs_left.push(move t) }
+}
+
+priv fn step_tab(mut app: App, forward: bool) {
+    let count = tab_count(app)
+    if count == 1 { app.notice = "This is the only tab. O opens another one"; return }
+    let here = app.tabs_left.len()
+    go_to_tab(mut app, if forward { (here + 1) % count } else { (here + count - 1) % count })
+}
+
+/// Closes a tab. The one to the left takes its place, which is where most of them were opened from.
+priv fn close_tab(mut app: App, n: u64) {
+    let count = tab_count(app)
+    if count == 1 { app.notice = "This is the only tab. q quits"; return }
+    let here = app.tabs_left.len()
+    if n == here { go_to_tab(mut app, if n > 0 { n - 1 } else { 1 }) }
+    // The tab to close waits in one of the lists now.
+    let left = app.tabs_left.len()
+    if n < left { let _ = app.tabs_left.try_remove(n) } else if n > left { let _ = app.tabs_right.try_remove(n - left - 1) }
+}
+
+/// Has the page that was just asked for open in a tab, or shows the tab that has it already. That one stays where the
+/// reader left it, unless they chose a line.
+priv fn ask_for_tab(mut app: App, chose_line: bool) {
+    let .Some(r) = app.request else { return }
+    let (path, line) = (r.path.clone(), r.line)
+    if r.section.is_empty() && r.place is .None {
+        for i in 0..tab_count(app) {
+            if tab_path(app, i) != path { continue }
+            app.request = .None
+            app.mode = .Reading
+            go_to_tab(mut app, i)
+            if chose_line && line > 0 { remember_place(mut app); visit_line(mut app, line) }
+            return
+        }
+    }
+    app.new_tab = true
+}
+
+/// Opens this page once more in a tab, at the same place.
+priv fn copy_tab(mut app: App) {
+    let (block, offset) = place(app.page, app.top)
+    let (below, stamp) = (below_at(app.page, app.top), app.stamp)
+    add_tab(mut app, app.path.clone(), app.doc.clone())
+    app.stamp = stamp
+    // A search shows closed parts, but the new tab has none.
+    reveal(mut app, block)
+    scroll_to(mut app, same_line(app.page, row_at(app.page, block, offset), below))
+}
+
+/// Opens the chosen link in a tab, or this page once more if there is none.
+priv fn open_in_tab(mut app: App, url: Option<str>) {
+    let .Some(link) = url else { return copy_tab(mut app) }
+    if find_fold(link) is .Some(_) || find_task(link) is .Some(_) { app.notice = "This is no link"; return }
+    let leads_here = match target(link) { .Section(_) => true, .File { path, .. } => resolve(app.path, path) == app.path, _ => false }
+    if leads_here { copy_tab(mut app) }
+    let _ = follow(mut app, link)
+    if !leads_here { ask_for_tab(mut app, false) }
+}
+
+priv fn tab_path(app: App, n: u64) -> str {
+    let here = app.tabs_left.len()
+    if n < here { app.tabs_left[n].page.path.clone() } else if n == here { app.path.clone() } else { app.tabs_right[n - here - 1].page.path.clone() }
+}
+
+/// The name of a tab, with its folder if another tab has a file with the same name.
+priv fn tab_name(app: App, n: u64) -> str {
+    let path = tab_path(app, n)
+    let name = last_part(path)
+    for i in 0..tab_count(app) {
+        let other = tab_path(app, i)
+        if other != path && last_part(other) == name && !folder_of(path).is_empty() { name = "${last_part(folder_of(path))}/$name"; break }
+    }
+    shorten(clean(name), TAB_NAME)
+}
+
+/// The tabs that fit in the row. The one on screen is always there.
+priv fn tab_spots(app: App, width: u64) -> Vec<TabSpot> {
+    let texts: Vec<str> = []
+    for i in 0..tab_count(app) { texts.push(" ${i + 1} ${tab_name(app, i)} ") }
+    let here = app.tabs_left.len()
+    let first = here
+    let used = batatui.width(texts[here])
+    while first > 0 && used + batatui.width(texts[first - 1]) + 1 <= width { first -= 1; used += batatui.width(texts[first]) + 1 }
+    let out: Vec<TabSpot> = []
+    let x: u64 = 0
+    for i in first..texts.len() {
+        if i > here && x + batatui.width(texts[i]) > width { break }
+        out.push(TabSpot { tab: i, x, text: texts[i].clone() })
+        x += batatui.width(texts[i]) + 1
+    }
+    out
+}
+
+priv fn draw_tabs(app: App, line: batatui.Rect, mut b: batatui.Buffer) {
+    for s in tab_spots(app, line.w) {
+        let style = if s.tab == app.tabs_left.len() { app.theme.choice_style() } else { app.theme.muted_style() }
+        let _ = b.write(batatui.rect(line.x + s.x, line.y, batatui.sub(line.w, s.x), 1), s.text, style)
+    }
+}
+
+/// A click shows a tab, and the middle button closes it.
+priv fn click_tab(mut app: App, button: u64, x: u64) -> batatui.Action {
+    for s in tab_spots(app, app.width) {
+        if x < s.x || x >= s.x + batatui.width(s.text) { continue }
+        app.notice = ""
+        if button == 1 { close_tab(mut app, s.tab) } else { go_to_tab(mut app, s.tab) }
+        return .Redraw
+    }
+    .Continue
+}
+
+/// Leaves the lists and boxes that a click on a tab would have left open.
+priv fn tabs_can_change(app: App) -> bool { app.mode == .Reading || app.mode == .Contents || app.mode == .Files }

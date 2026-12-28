@@ -57,41 +57,6 @@ pub fn visible_text(text: str) -> str {
     out
 }
 
-/// The readable text inside a block of raw HTML, without tags, comments, scripts or styles.
-pub fn html_text(html: str) -> str {
-    let out = ""
-    let at: u64 = 0
-    while at < html.len() {
-        let open = html.find_from("<", at) ?? html.len()
-        out.push(html[at..open])
-        if open == html.len() { break }
-        at = skip_tag(html, open)
-        out.push(" ")
-    }
-    let words = std.text.split_whitespace(out)
-    std.text.join(words, " ")
-        .replace("&nbsp;", " ").replace("&lt;", "<").replace("&gt;", ">")
-        .replace("&quot;", "\"").replace("&amp;", "&")
-}
-
-/// Where reading continues after the tag that opens at `open`.
-priv fn skip_tag(html: str, open: u64) -> u64 {
-    let rest: view str = html[open..]
-    if rest.starts_with("<!--") { return after(html, "-->", open + 4) }
-    for name in ["script", "style"] {
-        let tag = "<$name"
-        if (std.text.find_fold_from(html, tag, open) ?? html.len()) == open {
-            return after(html, ">", std.text.find_fold_from(html, "</$name", open) ?? html.len())
-        }
-    }
-    after(html, ">", open)
-}
-
-priv fn after(s: str, needle: str, from: u64) -> u64 {
-    let found = s.find_from(needle, from) ?? s.len()
-    if found == s.len() { found } else { found + needle.len() }
-}
-
 /// Text to compare without looking at upper and lower case, in every language.
 pub fn fold(s: str) -> str {
     let out = ""

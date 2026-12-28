@@ -1,0 +1,209 @@
+namespace bloodletter
+
+// Plans: a bar for each task, on a line of time.
+
+const MINUTES_A_DAY: i64 = 1440
+
+/// `start` and `end` are in minutes. `look` is `done`, `active`, `crit`, `milestone` or empty.
+priv struct Planned { name: str, id: str, start: i64, end: i64, look: str, section: str }
+
+/// The days since 1970 of a date.
+priv fn days_of(year: i64, month: i64, day: i64) -> i64 {
+    // Years start in March here, so that the day that some have more comes last.
+    let y = if month <= 2 { year - 1 } else { year }
+    let era = y / 400
+    let of_era = y - era * 400
+    let of_year = (153 * (if month > 2 { month - 3 } else { month + 9 }) + 2) / 5 + day - 1
+    era * 146097 + of_era * 365 + of_era / 4 - of_era / 100 + of_year - 719468
+}
+
+/// The year, month and day that are so many days after 1970 starts.
+priv fn date_of(days: i64) -> (i64, i64, i64) {
+    let z = days + 719468
+    let era = z / 146097
+    let of_era = z - era * 146097
+    let y = (of_era - of_era / 1460 + of_era / 36524 - of_era / 146096) / 365
+    let of_year = of_era - (365 * y + y / 4 - y / 100)
+    let m = (5 * of_year + 2) / 153
+    let month = if m < 10 { m + 3 } else { m - 9 }
+    (y + era * 400 + (if month <= 2 { 1 } else { 0 }), month, of_year - (153 * m + 2) / 5 + 1)
+}
+
+/// Reads a date in a format such as `YYYY-MM-DD HH:mm`, in minutes since 1970.
+priv fn read_date(text: str, format: str) -> Option<i64> {
+    let (year, month, day, hour, minute): (i64, i64, i64, i64, i64) = (1970, 1, 1, 0, 0)
+    let (at, f): (u64, u64) = (0, 0)
+    while f < format.len() {
+        let part = ""
+        for p in ["YYYY", "MM", "DD", "HH", "mm", "ss"] { if format.is_char_boundary(f) && format[f..].starts_with(p) { part = p.clone() } }
+        if part.is_empty() {
+            if at >= text.len() || text.byte(at) != format.byte(f) { return .None }
+            at += 1
+            f += 1
+            continue
+        }
+        let n: i64 = 0
+        for k in 0..part.len() {
+            if at + k >= text.len() || text.byte(at + k) < '0' || text.byte(at + k) > '9' { return .None }
+            n = n * 10 + (text.byte(at + k) - '0').to_i64()
+        }
+        match part { "YYYY" => { year = n }, "MM" => { month = n }, "DD" => { day = n }, "HH" => { hour = n }, "mm" => { minute = n }, _ => {} }
+        at += part.len()
+        f += part.len()
+    }
+    if at != text.len() || year < 1 || month < 1 || month > 12 || day < 1 || day > 31 || hour > 24 || minute > 59 { return .None }
+    .Some(days_of(year, month, day) * MINUTES_A_DAY + hour * 60 + minute)
+}
+
+/// A time such as `3d` or `1.5h`, in minutes.
+priv fn read_duration(text: str) -> Option<i64> {
+    let end: u64 = 0
+    while end < text.len() && ((text.byte(end) >= '0' && text.byte(end) <= '9') || text.byte(end) == '.') { end += 1 }
+    let .Some(n) = number_in(text[0..end].clone()) else { return .None }
+    let unit: f64 = match text[end..] { "ms" => 0.0, "s" => 1.0 / 60.0, "m" => 1.0, "h" => 60.0, "d" => 1440.0, "w" => 10080.0, "M" => 43200.0, "y" => 525600.0, _ => { return .None } }
+    if n > 100000.0 { return .None }
+    .Some((n * unit + 0.5).to_i64())
+}
+
+/// The days without work: `weekends`, names of days and dates. The ones in `kept` have work anyway.
+priv struct FreeDays { names: Vec<str> = [], kept: Vec<str> = [], format: str = "YYYY-MM-DD", from_friday: bool = false }
+
+priv fn is_free(day: i64, free: FreeDays) -> bool { is_named(day, free.names, free) && !is_named(day, free.kept, free) }
+
+priv fn is_named(day: i64, names: Vec<str>, free: FreeDays) -> bool {
+    // The first day of 1970 was a Thursday.
+    let days: [str; 7] = ["thursday", "friday", "saturday", "sunday", "monday", "tuesday", "wednesday"]
+    let name = days[(((day % 7) + 7) % 7).to_u64()].clone()
+    let other = if free.from_friday { "friday" } else { "sunday" }
+    for f in names {
+        if f == name || (f == "weekends" && (name == "saturday" || name == other)) { return true }
+        for format in [free.format.clone(), "YYYY-MM-DD"] {
+            if read_date(f, format) is .Some(minutes) && minutes / MINUTES_A_DAY == day { return true }
+        }
+    }
+    false
+}
+
+/// The end of a task moves by each free day in it.
+priv fn without_free(start: i64, end: i64, free: FreeDays) -> i64 {
+    if free.names.is_empty() { return end }
+    let out = end
+    let day = start
+    for _ in 0..4000u64 {
+        if day >= out { break }
+        if is_free(day / MINUTES_A_DAY, free) { out += MINUTES_A_DAY }
+        day += MINUTES_A_DAY
+    }
+    out
+}
+
+priv fn read_plan(t: ChartText) -> Option<Vec<Planned>> {
+    let format = "YYYY-MM-DD"
+    let section = ""
+    let free = FreeDays {}
+    // Whether the day that a task ends on is part of it.
+    let last_day = false
+    let tasks: Vec<Planned> = []
+    for raw in t.lines {
+        let line = raw.trim().clone()
+        let space = line.find(" ") ?? line.len()
+        let rest = line[space..].trim().clone()
+        match line[0..space] {
+            "dateFormat" => { format = rest.clone(); free.format = rest.clone(); continue }
+            "section" => { section = chart_text(rest); continue }
+            "excludes" => { for f in rest.replace(",", " ").split(" ") { if !f.is_empty() { free.names.push(small_letters(f)) } }; continue }
+            "includes" => { for f in rest.replace(",", " ").split(" ") { if !f.is_empty() { free.kept.push(small_letters(f)) } }; continue }
+            "weekend" => { free.from_friday = small_letters(rest) == "friday"; continue }
+            "inclusiveEndDates" => { last_day = true; continue }
+            "axisFormat" | "tickInterval" | "todayMarker" | "topAxis" | "weekday" | "click" | "displayMode" => { continue }
+            _ => {}
+        }
+        // The name can have a colon too, but what follows the last one says when.
+        let colon = std.text.rfind(line, " :") ?? line.find(":") ?? line.len()
+        if colon == line.len() { return .None }
+        let name = chart_text(line[0..colon].clone())
+        let parts: Vec<str> = []
+        let when = line[(line.find_from(":", colon) ?? colon) + 1..].clone()
+        for p in when.split(",") { parts.push(p.trim().clone()) }
+        let look = ""
+        // The words for the look come first, then a name for `after`, and then the times.
+        let k: u64 = 0
+        while k < parts.len() && (parts[k] == "done" || parts[k] == "active" || parts[k] == "crit" || parts[k] == "milestone" || parts[k] == "vert") {
+            // What is done stays that, even if it was critical.
+            if look != "done" && look != "milestone" { look = parts[k].clone() }
+            k += 1
+        }
+        let id = ""
+        if parts.len() - k == 3 { id = parts[k].clone(); k += 1 }
+        let times = parts.len() - k
+        if times == 0 || times > 2 { return .None }
+        let start = if tasks.is_empty() { 0 } else { tasks[tasks.len() - 1].end }
+        if times == 2 {
+            if start_of(tasks, parts[k], format) is .Some(s) { start = s } else { return .None }
+        } else if tasks.is_empty() { return .None }
+        let last = parts[parts.len() - 1].clone()
+        let end = start
+        if read_duration(last) is .Some(minutes) { end = without_free(start, start + minutes, free) }
+        else if read_date(last, format) is .Some(at) { end = if last_day { at + MINUTES_A_DAY } else { at } }
+        else { return .None }
+        if end < start { return .None }
+        tasks.push(Planned { name, id, start, end, look, section: section.clone() })
+    }
+    if tasks.is_empty() { .None } else { .Some(tasks) }
+}
+
+/// When a task starts: at a date, or after others.
+priv fn start_of(tasks: Vec<Planned>, text: str, format: str) -> Option<i64> {
+    if !text.starts_with("after ") { return read_date(text, format) }
+    let latest: Option<i64> = .None
+    let ids = text["after ".len()..].clone()
+    for id in ids.split(" ") {
+        for task in tasks { if task.id == id && !id.is_empty() && task.end > (latest ?? task.end - 1) { latest = .Some(task.end) } }
+    }
+    latest
+}
+
+priv fn date_text(minutes: i64, days_only: bool) -> str {
+    let (year, month, day) = date_of(minutes / MINUTES_A_DAY)
+    let date = "$year-${two_digits(month)}-${two_digits(day)}"
+    if days_only { return date }
+    let left = minutes % MINUTES_A_DAY
+    "${two_digits(month)}-${two_digits(day)} ${two_digits(left / 60)}:${two_digits(left % 60)}"
+}
+
+priv fn two_digits(n: i64) -> str { if n < 10 { "0$n" } else { "$n" } }
+
+priv fn draw_gantt(t: ChartText, room: u64) -> Option<Canvas> {
+    let .Some(tasks) = read_plan(t) else { return .None }
+    let (first, last) = (tasks[0].start, tasks[0].end)
+    let widest: u64 = 0
+    for task in tasks {
+        if task.start < first { first = task.start }
+        if task.end > last { last = task.end }
+        widest = batatui.max(widest, batatui.width(task.name) + 2)
+    }
+    widest = batatui.min(widest, room / 3)
+    let line = batatui.sub(batatui.min(room, 100), widest + 2)
+    if line < 24 || first < 0 { return .None }
+    let span = (if last > first { last - first } else { 1 }).to_f64()
+    let days_only = last - first >= 2 * MINUTES_A_DAY
+    let (left, right) = (date_text(first, days_only), date_text(last, days_only))
+    let s = titled(t.title)
+    let axis: Vec<Bit> = [Bit { x: widest + 2, text: left.clone(), ink: .Line }, Bit { x: widest + 2 + line - right.len(), text: right.clone(), ink: .Line }]
+    if line >= left.len() * 3 + 8 { axis.push(Bit { x: widest + 2 + (line - left.len()) / 2, text: date_text(first + (last - first) / 2, days_only), ink: .Line }) }
+    add_row(mut s, axis)
+    let section = ""
+    for task in tasks {
+        if task.section != section { section = task.section.clone(); add_row(mut s, [Bit { x: 0, text: section.clone(), ink: .Label }]) }
+        let from = ((task.start - first).to_f64() / span * line.to_f64() + 0.5).to_u64()
+        let to = ((task.end - first).to_f64() / span * line.to_f64() + 0.5).to_u64()
+        from = batatui.min(from, line - 1)
+        let length = batatui.max(1, batatui.sub(to, from))
+        let mark = if task.look == "milestone" { "◆" } else { std.text.repeat(if task.look == "done" { "▒" } else if task.look == "active" { "▓" } else { "█" }, length) }
+        add_row(mut s, [
+            Bit { x: 2, text: shorten(task.name, widest - 2), ink: .Text }
+            Bit { x: widest + 2 + from, text: mark, ink: if task.look == "done" { .Line } else if task.look == "crit" || task.look == "milestone" { .Label } else { .Border } }
+        ])
+    }
+    sheet_canvas(s, room)
+}

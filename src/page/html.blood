@@ -1,0 +1,456 @@
+namespace bloodletter
+
+// HTML in Markdown: which tags change the look of text, and what a block of HTML shows.
+
+/// A tag that is open and changes what comes after it. `count` is for the items of a numbered list.
+priv struct OpenTag { name: str, count: u64 = 0 }
+
+/// What is read of a block of HTML so far.
+priv struct HtmlReader {
+    state: InlineState = InlineState {}
+    /// The text since the last block ended, and the line it starts on.
+    pieces: Vec<Piece> = []
+    line: u64 = 0
+    /// The level of the heading this is in, or 0.
+    level: u64 = 0
+    /// Whether this is in the title of a `<details>`.
+    in_summary: bool = false
+    open: Vec<OpenTag> = []
+    in_table: bool = false
+    /// How many tables are open in a cell of this one.
+    inner: u64 = 0
+    /// The line the table starts on, and how far below it each row is.
+    table_line: u64 = 0
+    rows: Vec<Vec<Cell>> = []
+    below: Vec<u64> = []
+    /// Set within a cell of the table.
+    align: Option<md.Align> = .None
+}
+
+/// Tags that start on a new line, and that nothing else is known about.
+const BLOCK_TAGS: [str; 24] = [
+    "p", "div", "center", "section", "article", "header", "footer", "main", "nav", "aside", "address", "figure"
+    "figcaption", "form", "fieldset", "dl", "dt", "dd", "details", "summary", "table", "thead", "tbody", "caption"
+]
+
+/// Adds what a block of HTML shows. It doesn't have to be complete: Markdown ends it at an empty line.
+priv fn read_html(mut b: Builder, source: str) {
+    let line = b.line
+    let h = HtmlReader {}
+    let at: u64 = 0
+    while at < source.len() {
+        let open = next_tag(source, at)
+        html_text(mut b, mut h, source[at..open].clone())
+        if open == source.len() { break }
+        let end = skip_tag(source, open)
+        let tag = source[open..end].clone()
+        if small_letters(tag_name(tag)) == "pre" && !tag.starts_with("</") {
+            let close = std.text.find_fold_from(source, "</pre", end) ?? source.len()
+            let (language, code) = preformatted(source[end..close].clone())
+            if h.align is .Some(_) {
+                new_line(mut h)
+                h.pieces.push(Piece { text: code, code: true })
+            } else {
+                end_table(mut b, mut h)
+                end_block(mut b, mut h)
+                if !code.trim().is_empty() { add(mut b, .Code { language, source: code }, []) }
+            }
+            end = close
+        } else { html_tag(mut b, mut h, tag) }
+        b.line += count_lines(source[open..end])
+        at = end
+    }
+    end_table(mut b, mut h)
+    end_block(mut b, mut h)
+    while h.open.len() > 0 { close_last(mut b, mut h) }
+    b.line = line
+}
+
+/// The start of the next tag or comment. A `<` before a space or a number is only text.
+priv fn next_tag(source: str, from: u64) -> u64 {
+    let at = from
+    loop {
+        at = source.find_from("<", at) ?? source.len()
+        if at + 1 >= source.len() { return source.len() }
+        let c = source.byte(at + 1)
+        if std.text.is_ascii_alpha(c) || c == '/' || c == '!' || c == '?' { return at }
+        at += 1
+    }
+}
+
+/// Adds text with the space between words as in a browser.
+priv fn html_text(mut b: Builder, mut h: HtmlReader, source: str) {
+    // Between the cells of a table is no text.
+    if h.in_table && h.align is .None { b.line += count_lines(source); return }
+    let last = h.pieces.len()
+    let after_space = last == 0 || h.pieces[last - 1].text.ends_with(" ") || h.pieces[last - 1].text.ends_with("\n")
+    let out = ""
+    for c in clean(html.decode_entities(source)).chars() {
+        if c == ' ' || c == '\n' || c == '\t' {
+            if !after_space { out.push(" ") }
+            after_space = true
+        } else {
+            if h.pieces.is_empty() && out.is_empty() { h.line = b.line + count_lines(source[0..source.len() - source.trim_start().len()]) }
+            std.text.push_scalar(mut out, c)
+            after_space = false
+        }
+    }
+    b.line += count_lines(source)
+    if !out.is_empty() { push_text(mut h.pieces, h.state, out) }
+}
+
+/// Adds text that looks as the open tags say.
+priv fn push_text(mut out: Vec<Piece>, state: InlineState, text: str) {
+    let piece = look_of(state)
+    piece.text = text.clone()
+    small_text(mut piece, state)
+    out.push(piece)
+}
+
+/// Uses smaller letters for text above or below the line.
+priv fn small_text(mut piece: Piece, state: InlineState) {
+    if state.above == 0 && state.below == 0 { return }
+    let typed = piece.text.clone()
+    piece.text = if state.above > 0 { raised(typed) } else { in_letters(typed, LOWERED) ?? typed.clone() }
+    piece.typed = typed
+}
+
+priv fn html_tag(mut b: Builder, mut h: HtmlReader, tag: str) {
+    let name = tag_name(tag)
+    let opens = !tag.starts_with("</")
+    // A table in a cell becomes lines of the cell.
+    if h.inner > 0 && (name == "td" || name == "th" || name == "tr" || name == "table") {
+        if name == "table" { count(mut h.inner, opens) }
+        return new_line(mut h)
+    }
+    match name {
+        "td" | "th" => {
+            end_cell(mut h)
+            if !opens { return }
+            start_table(mut b, mut h)
+            if h.rows.is_empty() { start_row(b, mut h) }
+            name_table(mut b, tag)
+            h.align = .Some(match small_letters(attribute(tag, "align") ?? "") { "center" => .Center, "right" => .Right, _ => .None })
+            return
+        }
+        "tr" => {
+            end_cell(mut h)
+            if !opens { return }
+            start_table(mut b, mut h)
+            start_row(b, mut h)
+            name_table(mut b, tag)
+            return
+        }
+        _ => {}
+    }
+    // A cell can only have text in it, so that blocks in it are only lines.
+    if h.align is .Some(_) && (is_block_tag(name) || name == "li" || name == "hr") {
+        if name == "table" && !opens { return end_table(mut b, mut h) }
+        if name == "table" { h.inner = 1 }
+        return new_line(mut h)
+    }
+    match name {
+        "table" => {
+            end_table(mut b, mut h)
+            if !opens { return }
+            start_table(mut b, mut h)
+            name_table(mut b, tag)
+            return
+        }
+        // It goes above the table.
+        "caption" => {
+            end_block(mut b, mut h)
+            h.in_table = false
+        }
+        "hr" => { end_block(mut b, mut h); add(mut b, .Rule, []) }
+        "ul" | "ol" | "li" | "blockquote" => {
+            end_block(mut b, mut h)
+            if !opens { return close_tag(mut b, mut h, name) }
+            if name == "li" { open_html_item(mut b, mut h) } else {
+                if name == "blockquote" { b.containers.push(Container { quote: true, marker: "", used: false }) } else {
+                    b.tight.push(true)
+                    b.list_starts = true
+                }
+                h.open.push(OpenTag { name })
+            }
+        }
+        "details" => {
+            end_block(mut b, mut h)
+            if opens { b.details.push(Details { open: attribute(tag, "open") is .Some(_), line: b.line, depth: b.containers.len(), lists: b.tight.len() }) } else { close_details(mut b) }
+        }
+        "summary" => {
+            end_block(mut b, mut h)
+            h.in_summary = opens
+            count(mut h.state.bold, opens)
+        }
+        _ => {
+            let level = heading_level(name)
+            if level > 0 {
+                end_block(mut b, mut h)
+                h.level = if opens { level } else { 0 }
+            } else if is_block_tag(name) { end_block(mut b, mut h) }
+        }
+    }
+    let piece = look_of(h.state)
+    inline_tag(tag, mut h.state, mut piece)
+    if !piece.text.is_empty() || !piece.anchor.is_empty() {
+        if h.pieces.is_empty() { h.line = b.line }
+        h.pieces.push(piece)
+    }
+}
+
+priv fn is_block_tag(name: str) -> bool {
+    for t in BLOCK_TAGS { if t == name { return true } }
+    heading_level(name) > 0 || name == "ul" || name == "ol" || name == "blockquote"
+}
+
+priv fn heading_level(name: str) -> u64 {
+    if name.len() == 2 && name.byte(0) == 'h' && name.byte(1) >= '1' && name.byte(1) <= '6' { (name.byte(1) - '0').to_u64() } else { 0 }
+}
+
+/// Changes the look of the text after a tag, and gives `piece` what the tag itself shows.
+priv fn inline_tag(tag: str, mut state: InlineState, mut piece: Piece) {
+    let opens = !tag.starts_with("</")
+    let name = tag_name(tag)
+    match name {
+        "br" => { piece.text = "\n" }
+        "b" | "strong" => count(mut state.bold, opens)
+        "i" | "em" | "cite" | "var" => count(mut state.italic, opens)
+        "s" | "del" | "strike" => count(mut state.strike, opens)
+        "kbd" | "code" | "samp" | "tt" => count(mut state.code, opens)
+        "sup" => count(mut state.above, opens)
+        "sub" => count(mut state.below, opens)
+        "mark" => { state.mark_tag = opens }
+        "details" => { piece.ends_details = !opens }
+        "a" => { state.link = if opens { address_in(tag, "href") } else { "" } }
+        "img" => {
+            let about = attribute(tag, "alt") ?? ""
+            piece.picture = address_in(tag, "src")
+            piece.picture_width = pixels_in(tag, "width")
+            piece.picture_height = pixels_in(tag, "height")
+            piece.text = "$PICTURE_FRAME${if about.trim().is_empty() { last_part(attribute(tag, "src") ?? "") } else { about }}]"
+            piece.note = true
+        }
+        _ => {}
+    }
+    if opens {
+        piece.anchor = attribute(tag, "id") ?? ""
+        if name == "a" && piece.anchor.is_empty() { piece.anchor = attribute(tag, "name") ?? "" }
+    }
+}
+
+/// A size in pixels from a tag, or 0 for none and for one that isn't in pixels.
+priv fn pixels_in(tag: str, name: str) -> u64 {
+    let size = std.num.parse_u64((attribute(tag, name) ?? "").replace("px", "").trim()) catch { std.Malformed { .. } | std.Overflow { .. } => 0 }
+    batatui.min(size, 10000)
+}
+
+priv fn new_line(mut h: HtmlReader) {
+    let last = h.pieces.len()
+    if last > 0 && !h.pieces[last - 1].text.ends_with("\n") { h.pieces.push(Piece { text: "\n" }) }
+}
+
+/// Takes the text so far, without the space at its end.
+priv fn take_pieces(mut h: HtmlReader) -> Vec<Piece> {
+    let pieces = std.mem.replace(mut h.pieces, [])
+    while pieces.len() > 0 {
+        let last = pieces.len() - 1
+        pieces[last].text = pieces[last].text.trim_end().clone()
+        if !pieces[last].text.is_empty() || !pieces[last].anchor.is_empty() { break }
+        pieces.truncate(last)
+    }
+    pieces
+}
+
+priv fn end_block(mut b: Builder, mut h: HtmlReader) {
+    if h.in_table { return }
+    let pieces = take_pieces(mut h)
+    if plain_text(pieces).trim().is_empty() {
+        // What only has a name gives it to the block after it.
+        add_anchors(mut b, pieces)
+        return
+    }
+    let line = b.line
+    b.line = h.line
+    if h.in_summary && b.details.len() > 0 && b.details[b.details.len() - 1].summary is .None {
+        let (title, name) = (plain_text(pieces), typed_text(pieces))
+        add_summary(mut b, move pieces)
+        if h.level > 0 { b.doc.headings.push(Heading { title, name, level: h.level, block: b.doc.blocks.len() - 1 }) }
+    }
+    else if h.level > 0 { add_heading(mut b, h.level, move pieces) } else { add(mut b, .Paragraph, move pieces) }
+    b.line = line
+}
+
+priv fn open_html_item(mut b: Builder, mut h: HtmlReader) {
+    // The end of the item before may be left out.
+    if h.open.len() > 0 && h.open[h.open.len() - 1].name == "li" { close_last(mut b, mut h) }
+    let marker = "• "
+    if h.open.len() > 0 && h.open[h.open.len() - 1].name == "ol" {
+        h.open[h.open.len() - 1].count += 1
+        marker = "${h.open[h.open.len() - 1].count}. "
+    }
+    b.containers.push(Container { quote: false, marker, used: false })
+    h.open.push(OpenTag { name: "li" })
+}
+
+/// Rows and cells can come without a table: Markdown ends HTML at an empty line, also within a table.
+priv fn start_table(mut b: Builder, mut h: HtmlReader) {
+    if h.in_table { return }
+    end_block(mut b, mut h)
+    h.in_table = true
+    if h.rows.is_empty() { h.table_line = b.line }
+}
+
+priv fn start_row(b: Builder, mut h: HtmlReader) {
+    h.rows.push([])
+    h.below.push(batatui.sub(b.line, h.table_line))
+}
+
+/// Links to a part of a table lead to its start.
+priv fn name_table(mut b: Builder, tag: str) {
+    if attribute(tag, "id") is .Some(name) { b.doc.anchors.push(Anchor { name, block: b.doc.blocks.len() }) }
+}
+
+/// Closes a tag and the ones in it. Does nothing if it isn't open.
+priv fn close_tag(mut b: Builder, mut h: HtmlReader, name: str) {
+    let found = for t in h.open { if t.name == name { break true } } else { false }
+    while found {
+        let last = h.open[h.open.len() - 1].name == name
+        close_last(mut b, mut h)
+        if last { return }
+    }
+}
+
+priv fn close_last(mut b: Builder, mut h: HtmlReader) {
+    let last = h.open.len() - 1
+    let name = h.open[last].name.clone()
+    h.open.truncate(last)
+    if name == "li" || name == "blockquote" { close(mut b, 1) } else { b.tight.truncate(batatui.sub(b.tight.len(), 1)) }
+}
+
+priv fn end_cell(mut h: HtmlReader) {
+    let .Some(align) = h.align else { return }
+    let pieces = take_pieces(mut h)
+    h.rows[h.rows.len() - 1].push(Cell { pieces, align })
+    h.align = .None
+}
+
+priv fn end_table(mut b: Builder, mut h: HtmlReader) {
+    if !h.in_table { return }
+    end_cell(mut h)
+    h.in_table = false
+    let columns: u64 = 0
+    let rows: Vec<Vec<Cell>> = []
+    let below: Vec<u64> = []
+    let lines = std.mem.replace(mut h.below, [])
+    let read = std.mem.replace(mut h.rows, [])
+    for r in 0..read.len() {
+        let row = read[r].clone()
+        if for c in row { if !c.pieces.is_empty() { break false } } else { true } { continue }
+        columns = batatui.max(columns, row.len())
+        rows.push(row)
+        below.push(lines[r])
+    }
+    if rows.is_empty() { return }
+    for row in mut rows { while row.len() < columns { row.push(Cell { pieces: [], align: .None }) } }
+    let line = b.line
+    b.line = h.table_line
+    add(mut b, .Table { rows, below }, [])
+    b.line = line
+}
+
+/// The language and the code in a `<pre>`.
+priv fn preformatted(source: str) -> (str, str) {
+    let out = ""
+    let language = ""
+    let at: u64 = 0
+    while at < source.len() {
+        let open = next_tag(source, at)
+        out.push(source[at..open])
+        if open == source.len() { break }
+        let end = skip_tag(source, open)
+        let tag = source[open..end].clone()
+        for word in std.text.split_whitespace(attribute(tag, "class") ?? "") {
+            if word.starts_with("language-") { language = word["language-".len()..].clone() }
+        }
+        if tag_name(tag) == "br" { out.push("\n") }
+        at = end
+    }
+    // A line break right after the tag isn't a part of the code.
+    (language, clean(html.decode_entities(if out.starts_with("\n") { out[1..].clone() } else { out.clone() })))
+}
+
+/// Where reading continues after the tag that opens at `open`. Scripts and drawings are left out as a whole.
+priv fn skip_tag(source: str, open: u64) -> u64 {
+    if has_at(source, open, "<!--") { return after(source, "-->", open + 4) }
+    let end = tag_end(source, open)
+    let name = tag_name(source[open..end].clone())
+    if source.byte(open + 1) == '/' || !(name == "script" || name == "style" || name == "svg" || name == "title") { return end }
+    after(source, ">", std.text.find_fold_from(source, "</$name", open) ?? source.len())
+}
+
+/// The end of a tag. A `>` in the value of an attribute isn't it.
+priv fn tag_end(source: str, open: u64) -> u64 {
+    let quote: u8 = 0
+    for i in open..source.len() {
+        let c = source.byte(i)
+        if quote != 0 { if c == quote { quote = 0 } }
+        else if c == '>' { return i + 1 }
+        else if (c == '"' || c == '\'') && source.byte(i - 1) == '=' { quote = c }
+    }
+    after(source, ">", open)
+}
+
+/// The name of a tag such as `<a href="...">` or `</a>`, in small letters.
+priv fn tag_name(tag: str) -> str {
+    let from: u64 = if tag.starts_with("</") { 2 } else { 1 }
+    let end = from
+    while end < tag.len() && std.text.is_ascii_alnum(tag.byte(end)) { end += 1 }
+    small_letters(tag[from..end].clone())
+}
+
+priv fn small_letters(text: str) -> str { std.text.ascii_lower_str(text).clone() }
+
+priv fn in_name(c: u8) -> bool { std.text.is_ascii_alnum(c) || c == '-' || c == '_' || c == ':' }
+
+/// The value of an attribute in a tag. One without a value, such as `open`, is empty.
+priv fn attribute(tag: str, name: str) -> Option<str> {
+    let at: u64 = 1
+    while at < tag.len() && in_name(tag.byte(at)) { at += 1 }
+    while at < tag.len() {
+        while at < tag.len() && !in_name(tag.byte(at)) { at += 1 }
+        let from = at
+        while at < tag.len() && in_name(tag.byte(at)) { at += 1 }
+        let found = small_letters(tag[from..at].clone()) == name
+        while at < tag.len() && is_space(tag.byte(at)) { at += 1 }
+        if at >= tag.len() || tag.byte(at) != '=' {
+            if found { return .Some("") }
+            continue
+        }
+        at += 1
+        while at < tag.len() && is_space(tag.byte(at)) { at += 1 }
+        if at >= tag.len() { break }
+        let quote = tag.byte(at)
+        let start = at
+        if quote == '"' || quote == '\'' {
+            start += 1
+            at = tag.find_from(if quote == '"' { "\"" } else { "'" }, start) ?? tag.len()
+        } else { while at < tag.len() && !is_space(tag.byte(at)) && tag.byte(at) != '>' { at += 1 } }
+        if found { return .Some(clean(html.decode_entities(tag[start..at].clone())).replace("\n", " ")) }
+    }
+    .None
+}
+
+/// The address in a tag, or nothing if it is one that could run something, such as `javascript:`.
+priv fn address_in(tag: str, name: str) -> str {
+    let address = (attribute(tag, name) ?? "").trim().clone()
+    let colon = address.find(":") ?? address.len()
+    for mark in ["/", "#", "?"] { if (address.find(mark) ?? address.len()) <= colon { return address } }
+    let scheme = small_letters(address[0..colon].clone())
+    if scheme == "http" || scheme == "https" || scheme == "mailto" { address } else { "" }
+}
+
+priv fn after(s: str, needle: str, from: u64) -> u64 {
+    let found = s.find_from(needle, from) ?? s.len()
+    if found == s.len() { found } else { found + needle.len() }
+}

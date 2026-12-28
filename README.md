@@ -19,12 +19,24 @@ A Markdown reader for the terminal.
 
 ![blt opening a file, showing its contents, searching all files and changing the theme](docs/demo.gif)
 
-- Headings, lists, tables, callouts and highlighted code, wrapped to your window
+- Headings, lists, tables, callouts, footnotes and highlighted code, wrapped to your window
+- Headings, links, lists and tables written in HTML, as at the top of many READMEs
+- Formulas (`$x^2$`, `$$` and `math` blocks) drawn as text, with fractions, roots and matrices
+- Pictures, drawn with colored blocks in any terminal with full colors
+- Mermaid diagrams, drawn with lines and boxes: flowcharts, sequences, states, classes, entities, requirements, plans
+  (Gantt), mind maps, timelines, journeys, commit graphs, boards, quadrants, flows (Sankey), systems (C4 and
+  architecture), blocks, packets, treemaps, radars, pie, bar and line charts
+- Sections and `<details>` that fold
 - A file tree, a table of contents, and search through one file or all of them
-- Links between Markdown files open inside blt, and `backspace` goes back
-- The page updates when the file changes, and `E` opens it in your editor
-- Reads from a pipe, and copies code blocks
-- Four color themes, and your coding agent can make you more
+- Tasks to check off with Enter or a click
+- Changes from Git, one version below the other or side by side
+- Tabs, to keep more than one page open
+- Links between Markdown files and to footnotes open inside blt, and `backspace` goes back
+- `i` lets you write in the page itself, and `E` opens the file in your editor
+- The page updates when the file changes
+- Opens a file where you left it, and keeps bookmarks
+- Reads from a pipe or the web, and copies code blocks
+- Four color themes, another one for light terminals if you like, and your coding agent can make you more
 
 It is written in [Blood](https://blood-lang.org) with [batatui](https://github.com/orhun/batatui).
 
@@ -60,6 +72,16 @@ This downloads the latest release, checks it and replaces `blt`. It uses `curl` 
 Windows, macOS and most Linux systems. On Windows the old version stays beside the new one as `blt.exe.old`
 until the next update. To read a file or folder called `update`, write `blt ./update`.
 
+### Complete with Tab
+
+Your shell can complete the options and the names of themes. Add the line for your shell to its settings:
+
+| Shell | File | Line |
+|---|---|---|
+| bash | `~/.bashrc` | `eval "$(blt --completions bash)"` |
+| zsh | `~/.zshrc`, after `compinit` | `eval "$(blt --completions zsh)"` |
+| fish | `~/.config/fish/config.fish` | `blt --completions fish \| source` |
+
 ### Build it yourself
 
 You need [Blood](https://github.com/anomalyco/blood).
@@ -76,9 +98,23 @@ blood build -o target/release/blt
 blt README.md    # read a file
 blt              # pick a file from this folder
 blt notes/       # pick a file from another folder
+blt a.md b.md    # open files in tabs
 
 git show v1.0:README.md | blt    # read what another program prints
+
+blt --diff                       # see what you changed in a project
+blt --diff --staged              # or anything else that git diff can show
+git show | blt                   # the same for a commit
+
+blt github.com/anomalyco/blood   # read the README of a project
+blt https://example.com/page.md  # read a page from the web
+
+blt --width 120 README.md        # use more of a wide window
+blt --print README.md            # print the page with colors instead of opening it
+blt --color README.md | less -R  # the same into another program
 ```
+
+Files with code open too, with colors: `blt src/main.rs`.
 
 Press `?` for the keys and `q` to quit. When the output is a pipe, blt prints the page as plain text.
 
@@ -90,22 +126,41 @@ Press `?` for the keys and `q` to quit. When the output is a pipe, blt prints th
 | `space` `b`, `PgDn` `PgUp` | Scroll a page |
 | `d` `u` | Scroll half a page |
 | `g` `G` | Go to the start or the end |
+| `:` | Go to a line of the file, or to a part of the page such as `50%` |
 | `[` `]` | Previous or next heading |
+| `z` | Close or open the section you are in |
+| `Z` | Close all sections, or open them |
 | `t` | Show or hide the table of contents. Click a heading to go to it |
 | `tab` | Move between the page and the sidebar |
 | `o` | Outline: pick a heading with `j` `k` and Enter |
 | `l` `L` | Next or previous link |
-| Enter or click | Open the link |
-| `backspace` | Go back |
+| Enter or click | Open the link, or check the box of a task. Web links open in your browser |
+| `c` | Copy the address of the chosen link |
+| `backspace` or `B`, `F` | Go back, or forward again |
+| `O`, or the middle mouse button | Open the chosen link in a new tab. Without a link, `O` opens this page again |
+| `<` `>`, `1` to `9` | Previous or next tab, or the one with this number |
+| `x` | Close the tab |
 | `e` | Show or hide the files |
+| `i` | Write in the page: see [Editing](#editing) |
 | `E` | Edit the file in your editor |
+| `m` | Set a bookmark where you are, or remove it |
+| `r` | List your bookmarks and recent files |
 | `/` then `n` `N` | Search, then next or previous match |
 | `s` | Search the text of all files |
 | `esc` | Clear the search |
 | `y` | Copy the first code block on screen. Press it again for the next one |
+| `#` | Number the lines of code, or stop |
+| `w` | Keep long lines of code whole, or wrap them |
+| `←` `→` | Move code that doesn't wrap, and diagrams wider than the page |
+| `v` | Show the two versions of a change side by side, or below each other |
 | `T` | Choose a color theme |
+| `,` | Change the settings in your editor |
 | `?` | Help |
 | `q` | Quit |
+
+`O` opens the chosen file in a new tab from the files and the bookmarks too, and `ctrl-t` does it everywhere, also
+while you search. Each tab has its own way back, search and place on the page. A click on the row of tabs changes tabs,
+and the middle button closes one.
 
 In the table of contents, `j` and `k` move through the headings and the page follows. Enter or `tab`
 keeps the new place, and `esc` goes back to where you were.
@@ -119,7 +174,30 @@ match marked. `s` again brings the list back.
 It finds the text as you read it, so `very important` also finds `very **important**`, or the two words on
 separate lines. Hidden files, `node_modules` and files over 16 MB are skipped.
 
+## Bookmarks and recent files
+
+`blt FILE` opens a file where you left it, and `g` goes to its start. `r` lists your bookmarks and the last 100 files you
+read. Move with `j` `k`, open one with Enter, and remove one with `d`.
+
+They are in `~/.config/bloodletter/places` on your computer, or in the same folder as your own themes on other systems.
+Delete that file to forget all of them.
+
 ## Editing
+
+`i` shows the source of the page where you're reading, and you can write in it. Nothing is in the file until you save.
+
+| Key | Action |
+|---|---|
+| `ctrl-s` | Save |
+| `esc` | Go back to the page. Asks first if something isn't saved |
+| `ctrl-z` `ctrl-y` | Undo, or do it again |
+| `ctrl-k` `ctrl-u` | Cut the line, or put back what was cut. Several `ctrl-k` in a row cut several lines |
+| `ctrl-←` `ctrl-→`, `ctrl-w` | Move by a word, or remove the one before. `alt-b`, `alt-f` and `alt-backspace` do too |
+| `home` `end`, `ctrl-home` `ctrl-end` | Go to the start or end of the line, or of the text |
+
+Enter goes on with a list or a quote, and once more ends it. If another program changed the file in the meantime, blt
+says so before it writes over it. If blt has to stop, the text you didn't save is in `~/.config/bloodletter`, as
+`unsaved-` and the name of the file.
 
 `E` opens the file in your editor, at the line you're reading. Close the editor to come back to the
 updated page. In the file explorer, `E` edits the chosen file.
@@ -168,9 +246,47 @@ blt puts the `AGENTS.md` there the first time you open it. A theme is a small fi
 can also make one by hand: the [same instructions](themes/AGENTS.md) explain every color and the commands
 `--new-theme`, `--check-theme` and `--use-theme`.
 
+## Settings
+
+Press `,` to open the settings in your editor. Save, and blt uses them at once. They are in `settings.toml`, in the same
+folder as your bookmarks:
+
+| Setting | Usual value | What it does |
+|---|---|---|
+| `width` | `100` | The widest a page gets, in columns. `--width` counts more |
+| `contents` | `false` | Shows the table of contents when blt starts |
+| `line_numbers` | `false` | Numbers the lines of code |
+| `wrap_code` | `true` | Wraps long lines of code. Without it, `←` and `→` move them |
+| `mouse` | `true` | Scrolls and clicks. Without it, your terminal selects text as it always does |
+| `pictures` | `true` | Draws pictures. Without it, only their description shows |
+| `remember` | `true` | Opens files where you left them, and lists recent files |
+| `light_theme` | none | The theme to use while your terminal has a light background, such as `"bone"` |
+
+## Changes from Git
+
+`blt --diff` shows what `git diff` does, and passes on everything after it: `blt --diff --staged`,
+`blt --diff main..next`, `blt --diff -- docs`. Each file is a section, so `t` lists the files, `]` goes to the next one
+and `z` closes it. `v` puts the two versions next to each other in a wide window, `l` and Enter open the file, and `E`
+edits it at that line. Patches and the output of `git show` and `git log -p` look the same: `git log -p | blt`,
+`blt fix.patch`.
+
 ## Links and changes
 
-Links to other Markdown files and to sections (`guide.md`, `#keys`, `guide.md#keys`) open inside blt.
+Links to other Markdown files, to code and to sections (`guide.md`, `main.rs`, `#keys`, `guide.md#keys`) open inside blt. So do
+wiki links as in Obsidian: `[[guide]]`, `[[guide#Keys]]` and `[[guide|the guide]]`, from the folder of the file.
+
+A link to a folder opens it in the list of files.
+
+To check off a task such as `- [ ] Buy milk`, choose its box with `l` and press Enter, or click it. The same again
+clears it. This is the only thing blt changes in your files, and it writes just that one letter.
+
+Footnotes are at the end of the page. Choose a number with `l` to see its note in the status bar, and press
+Enter to go there.
+
+A `<details>` starts closed, as on GitHub. Choose its title with `l` and press Enter, or click it. Searching and
+links open the parts they lead to.
+
+In a page from the web, links to other pages there open too. blt gets them with `curl`, and only when you open one.
 
 When the file changes, blt shows the new version, keeps your place and says `Updated` for a moment.
 
@@ -178,9 +294,12 @@ When the file changes, blt shows the new version, keeps your place and says `Upd
 
 - The table of contents needs a window at least 64 columns wide. In narrower ones,
   `t` and `tab` open the outline, and the files take the whole window.
-- Images show as their description. Footnotes and math show as plain text.
-- Web links open with your terminal's own link support, if it has any. Links to other kinds of local
-  files don't open.
+- Mermaid diagrams that blt can't read show as their source, and so do ones wider than the page when you print it.
+  Radars are drawn as bars, treemaps as a tree, and the lines between blocks are listed below them.
+- Pictures are drawn with colored blocks, so small details get lost. Ones from the web show as their description, and so do
+  icons, badges and SVG files with text in them.
+- Links to pictures and other files that aren't text don't open, and neither do links to folders in a page from the web. When you read on another computer, as with SSH, there is no
+  browser for web links. Your terminal may open them itself, often with `ctrl` and a click.
 - Copying needs a terminal that lets programs use the clipboard. Most do, but macOS Terminal doesn't.
   tmux needs `set -g set-clipboard on`.
 - Searching all files reads them, so OneDrive downloads the Markdown files it only keeps online.

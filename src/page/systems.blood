@@ -1,0 +1,489 @@
+namespace bloodletter
+
+// Diagrams of systems: C4 and architecture diagrams become flowcharts, and blocks have a grid of their own.
+
+/// How wide the text about a part of a system gets.
+const ABOUT_WIDTH: u64 = 28
+
+/// Text for a node of a flowchart, which is in quotes there.
+priv fn node_label(text: str) -> str { chart_text(text).replace("\"", "'").replace("<", "‹").replace(">", "›").replace("&", "＆").replace("#", "＃") }
+
+/// A line such as `Rel(a, b, "uses", $techn="x")`: its name, and its arguments with and without names.
+priv struct Call { kind: str, parts: Vec<str>, named: Vec<(str, str)> }
+
+priv fn read_call(line: str) -> Option<Call> {
+    let open = line.find("(") ?? line.len()
+    let close = std.text.rfind(line, ")") ?? 0
+    if close < open { return .None }
+    let call = Call { kind: line[0..open].trim().clone(), parts: [], named: [] }
+    for p in split_list(line[open + 1..close].clone()) {
+        let equals = p.find("=") ?? p.len()
+        if !p.starts_with("$$") { call.parts.push(chart_text(p)) } else if equals < p.len() { call.named.push((p[1..equals].trim().clone(), chart_text(p[equals + 1..].clone()))) }
+    }
+    .Some(call)
+}
+
+/// An argument by its name, or else by its place.
+priv fn Call.part(call: Call, name: str, at: u64) -> str {
+    for n in call.named { if n.0 == name { return node_label(n.1) } }
+    if at < call.parts.len() { node_label(call.parts[at]) } else { "" }
+}
+
+/// A C4 diagram as a flowchart, or nothing.
+priv fn context_source(t: ChartText) -> str {
+    let names: Vec<str> = []
+    let nodes = ""
+    let links = ""
+    let depth: u64 = 0
+    let step: u64 = 0
+    for raw in t.lines {
+        let line = raw.trim().clone()
+        if line == "}" { if depth == 0 { return "" }; depth -= 1; nodes.push("end\n"); continue }
+        if line == "{" { continue }
+        let .Some(call) = read_call(line) else { return "" }
+        let kind = call.kind.clone()
+        let parts = call.parts.clone()
+        if kind.starts_with("Update") || kind.starts_with("Lay_") || kind == "SHOW_LEGEND" { continue }
+        if kind.starts_with("Rel") || kind.starts_with("BiRel") {
+            let skip: u64 = if kind == "RelIndex" { 1 } else { 0 }
+            if parts.len() < skip + 2 { return "" }
+            let (from, to) = (number_of(mut names, parts[skip]), number_of(mut names, parts[skip + 1]))
+            let label = call.part("label", skip + 2)
+            let tech = call.part("techn", skip + 3)
+            if !tech.is_empty() { label = "$label [$tech]".trim().clone() }
+            // The steps of a dynamic diagram have an order.
+            step += 1
+            if skip == 1 { label = "${node_label(parts[0])}: $label" } else if t.chart == .Dynamic { label = "$step: $label" }
+            let arrow = if kind.starts_with("BiRel") { "<-->" } else { "-->" }
+            let (a, b) = if kind == "Rel_Back" { (to, from) } else { (from, to) }
+            links.push(if label.is_empty() { "N$a $arrow N$b\n" } else { "N$a $arrow|\"$label\"| N$b\n" })
+            continue
+        }
+        if parts.is_empty() { return "" }
+        let i = number_of(mut names, parts[0])
+        let label = call.part("label", 1)
+        if label.is_empty() { label = node_label(parts[0]) }
+        if kind.ends_with("Boundary") || line.ends_with("{") {
+            nodes.push("subgraph N$i [\"$label\"]\n")
+            depth += 1
+            continue
+        }
+        let base = small_letters(kind)
+        let outside = base.ends_with("_ext")
+        if outside { base = base[0..base.len() - 4].clone() }
+        let store = base.ends_with("db") || base.ends_with("queue")
+        base = base.replace("db", " database").replace("queue", " queue")
+        // People and systems have no technology in front of what they do.
+        let technical = base.starts_with("container") || base.starts_with("component") || base.contains("node")
+        if !technical && !base.starts_with("person") && !base.starts_with("system") { return "" }
+        let tech = if technical { call.part("techn", 2) } else { "" }
+        let about = call.part("descr", if technical { 3 } else { 2 })
+        let text = "$label<br/>[${if outside { "external " } else { "" }}$base${if tech.is_empty() { "" } else { ": $tech" }}]"
+        if !about.is_empty() { for l in fill(about, ABOUT_WIDTH) { text.push("<br/>$l") } }
+        nodes.push(if store { "N$i[(\"$text\")]\n" } else if base == "person" { "N$i([\"$text\"])\n" } else { "N$i[\"$text\"]\n" })
+    }
+    if nodes.is_empty() || depth > 0 { "" } else { "${flow_title(t.title)}flowchart TB\n$nodes$links" }
+}
+
+priv fn flow_title(title: str) -> str { if title.is_empty() { "" } else { "---\ntitle: ${node_label(title)}\n---\n" } }
+
+/// A part of an architecture, and the number of the group it is in.
+priv struct Service { id: str, kind: str, label: str, group: Option<u64> }
+
+/// An architecture diagram as a flowchart, or nothing.
+priv fn service_source(t: ChartText) -> str {
+    let services: Vec<Service> = []
+    let links = ""
+    for raw in t.lines {
+        let line = raw.trim().clone()
+        let space = line.find(" ") ?? line.len()
+        let kind = line[0..space].clone()
+        let rest = line[space..].trim().clone()
+        if kind == "group" || kind == "service" || kind == "junction" {
+            // The label can have this word too.
+            let labelled = batatui.max(std.text.rfind(rest, "]") ?? 0, std.text.rfind(rest, ")") ?? 0)
+            let inside = rest.find_from(" in ", labelled) ?? rest.len()
+            let group: Option<u64> = .None
+            if inside < rest.len() {
+                let parent = rest[inside + 4..].trim().clone()
+                for i in 0..services.len() { if services[i].id == parent && services[i].kind == "group" { group = .Some(i) } }
+                if group is .None { return "" }
+            }
+            let text = rest[0..inside].trim().clone()
+            let end = batatui.min(text.find("(") ?? text.len(), text.find("[") ?? text.len())
+            services.push(Service { id: text[0..end].trim().clone(), kind, label: if end == text.len() { text } else { named(text) }, group })
+            continue
+        }
+        // `a:R --> L:b`, where the letters say which sides the line is on.
+        let dash = line.find("--") ?? line.len()
+        if dash == line.len() { return "" }
+        let (left, right) = (line[0..dash].trim().clone(), line[dash + 2..].trim().clone())
+        let (from_arrow, to_arrow) = (left.ends_with("<"), right.starts_with(">"))
+        if from_arrow { left = left[0..left.len() - 1].trim().clone() }
+        if to_arrow { right = right[1..].trim().clone() }
+        let from = service_at(services, left[0..left.find(":") ?? left.len()].clone())
+        let to = service_at(services, right[(right.find(":") ?? 0) + (if right.contains(":") { 1 } else { 0 })..].clone())
+        let .Some(a) = from else { return "" }
+        let .Some(b) = to else { return "" }
+        links.push(if from_arrow && to_arrow { "N$a <--> N$b\n" } else if from_arrow { "N$b --> N$a\n" } else if to_arrow { "N$a --> N$b\n" } else { "N$a --- N$b\n" })
+    }
+    let nodes = ""
+    push_services(mut nodes, services, .None, 0)
+    if nodes.is_empty() { "" } else { "${flow_title(t.title)}flowchart LR\n$nodes$links" }
+}
+
+/// Finds a part by its id. `{group}` after it only says that the line ends at the group.
+priv fn service_at(services: Vec<Service>, written: str) -> Option<u64> {
+    let id = written[0..written.find("{") ?? written.len()].trim().clone()
+    for i in 0..services.len() { if services[i].id == id { return .Some(i) } }
+    .None
+}
+
+priv fn push_services(mut out: str, services: Vec<Service>, group: Option<u64>, depth: u64) {
+    if depth > services.len() { return }
+    for i in 0..services.len() {
+        if services[i].group != group { continue }
+        let label = node_label(services[i].label)
+        if services[i].kind == "group" {
+            out.push("subgraph N$i [\"$label\"]\n")
+            push_services(mut out, services, .Some(i), depth + 1)
+            out.push("end\n")
+        } else { out.push(if services[i].kind == "junction" { "N$i((\"+\"))\n" } else { "N$i[\"$label\"]\n" }) }
+    }
+}
+
+/// A block, or a group of them if it has parts. A space has no text and no border. One that is `linked` comes from a line
+/// between blocks, and is only new if there is no other with its id.
+priv struct Tile { id: str = "", label: str = "", span: u64 = 1, space: bool = false, round: bool = false, group: bool = false, linked: bool = false, title_room: u64 = 0, columns: u64 = 0, parts: Vec<Tile> = [] }
+
+/// A line between two blocks, and what its ends look like.
+priv struct TileLink { from: str, to: str, label: str, back: str, head: str }
+
+/// The id, text and width of each block in a line such as `a["One"]:2 space b`.
+priv fn tiles_in(line: str) -> Option<Vec<Tile>> {
+    let out: Vec<Tile> = []
+    let at: u64 = 0
+    while at < line.len() {
+        if line.byte(at) == ' ' { at += 1; continue }
+        let start = at
+        while at < line.len() && line.byte(at) != ' ' && line.byte(at) != ':' && line.byte(at) != '>' && !opens_shape(line.byte(at)) { at += 1 }
+        let tile = Tile { id: line[start..at].clone(), label: line[start..at].clone() }
+        if at < line.len() && line.byte(at) == '>' {
+            // A flag, as in `id>"text"]`.
+            let close = at
+            let quoted = false
+            while close < line.len() && (quoted || line.byte(close) != ']') { if line.byte(close) == '"' { quoted = !quoted }; close += 1 }
+            if close == line.len() { return .None }
+            tile.label = chart_text(line[at + 1..close].clone())
+            at = close + 1
+        } else if at < line.len() && opens_shape(line.byte(at)) {
+            let from = at
+            let quoted = false
+            let depth: u64 = 0
+            while at < line.len() {
+                let c = line.byte(at)
+                if c == '"' { quoted = !quoted }
+                if !quoted && opens_shape(c) { depth += 1 }
+                if !quoted && (c == ')' || c == ']' || c == '}' || c == '>') { depth = batatui.sub(depth, 1) }
+                at += 1
+                if depth == 0 && (at == line.len() || line.byte(at) == ' ' || line.byte(at) == ':') { break }
+            }
+            let shape = line[from..at].clone()
+            let (a, b) = (shape.find("\"") ?? shape.len(), std.text.rfind(shape, "\"") ?? 0)
+            tile.label = if a < b { chart_text(shape[a + 1..b].clone()) } else { node_text(shape) }
+            tile.round = shape.starts_with("(")
+        }
+        // The name of a style.
+        if line[at..].starts_with(":::") { while at < line.len() && line.byte(at) != ' ' { at += 1 } }
+        if at < line.len() && line.byte(at) == ':' {
+            let from = at + 1
+            at = from
+            while at < line.len() && line.byte(at) >= '0' && line.byte(at) <= '9' { at += 1 }
+            tile.span = std.num.parse_u64(line[from..at]) catch { std.Malformed { .. } | std.Overflow { .. } => { return .None } }
+            if tile.span == 0 || tile.span > 100 { return .None }
+        }
+        tile.space = tile.id == "space"
+        if at == start { return .None }
+        out.push(tile)
+    }
+    .Some(out)
+}
+
+priv fn opens_shape(c: u8) -> bool { c == '(' || c == '[' || c == '{' || c == '<' }
+
+/// Reads blocks up to the `end` of their group. Lines between them come after the drawing.
+priv fn read_tiles(lines: Vec<str>, mut i: u64, mut links: Vec<TileLink>, depth: u64) -> Option<Tile> {
+    let group = Tile { group: true }
+    if depth > 20 { return .None }
+    while i < lines.len() {
+        let line = lines[i].trim().clone()
+        i += 1
+        if line == "end" { return if depth == 0 { .None } else { .Some(group) } }
+        if line.starts_with("columns ") {
+            group.columns = std.num.parse_u64(line["columns ".len()..].trim()) catch { std.Malformed { .. } | std.Overflow { .. } => 0 }
+            if group.columns > 100 { return .None }
+            continue
+        }
+        if line.starts_with("style ") || line.starts_with("class ") || line.starts_with("classDef ") { continue }
+        if line == "block" || line.starts_with("block:") {
+            let inner = read_tiles(lines, mut i, mut links, depth + 1)
+            let .Some(tile) = inner else { return .None }
+            if line.starts_with("block:") {
+                let header = line["block:".len()..].trim().clone()
+                // A width that makes no sense is left out.
+                let names = tiles_in(header) ?? tiles_in(header[0..std.text.rfind(header, ":") ?? header.len()].clone()) ?? []
+                if names.len() == 1 {
+                    tile.id = names[0].id.clone()
+                    tile.span = names[0].span
+                    if names[0].label != tile.id { tile.label = names[0].label.clone() }
+                } else { tile.id = header[0..header.find(":") ?? header.len()].trim().clone() }
+            }
+            group.parts.push(tile)
+            continue
+        }
+        let read = if next_arrow(bare_line(line), 0) is .Some(_) { linked_tiles(line, mut links) } else { tiles_in(line) }
+        let .Some(tiles) = read else { return .None }
+        for t in tiles { group.parts.push(t.clone()) }
+    }
+    if depth > 0 { .None } else { .Some(group) }
+}
+
+/// The line with everything in quotes and brackets blanked out, so that only arrows look like arrows.
+priv fn bare_line(line: str) -> str {
+    let out = ""
+    let quoted = false
+    let depth: u64 = 0
+    for at in 0..line.len() {
+        let c = line.byte(at)
+        if c == '"' { quoted = !quoted }
+        if !quoted && (c == '(' || c == '[' || c == '{') { depth += 1 }
+        let hidden = quoted || depth > 0 || c == '"' || c >= 128
+        out.push(if hidden { "_" } else { line[at..at + 1] })
+        if !quoted && (c == ')' || c == ']' || c == '}') { depth = batatui.sub(depth, 1) }
+    }
+    out
+}
+
+/// Where an arrow is in a line, and the letters at its ends, or spaces. The label follows if it is `open`.
+@derive(Copy)
+priv struct Arrow { from: u64, to: u64, back: u8, head: u8, open: bool }
+
+const LINE_KINDS: [str; 5] = ["--", "==", "-.", ".-", "~~"]
+
+priv fn next_arrow(bare: str, start: u64) -> Option<Arrow> {
+    let at = start
+    while at < bare.len() {
+        let end = at
+        while end < bare.len() && (bare.byte(end) == '-' || bare.byte(end) == '=' || bare.byte(end) == '.' || bare.byte(end) == '~') { end += 1 }
+        let is_line = for kind in LINE_KINDS { if bare[at..end].contains(kind) { break true } } else { false }
+        if !is_line { at = batatui.max(end, at + 1); continue }
+        // A circle or a cross only counts if the name of the block isn't what is there.
+        let head: u8 = if end < bare.len() { bare.byte(end) } else { ' ' }
+        let round = (head == 'x' || head == 'o') && end + 1 < bare.len() && bare.byte(end + 1) == ' '
+        if head != '>' && !round { head = ' ' }
+        let back: u8 = if at > start { bare.byte(at - 1) } else { ' ' }
+        let begins = (back == 'x' || back == 'o') && at > start + 1 && bare.byte(at - 2) == ' ' && !bare[start..at - 1].trim().is_empty()
+        if back != '<' && !begins { back = ' ' }
+        return .Some(Arrow { from: if back == ' ' { at } else { at - 1 }, to: if head == ' ' { end } else { end + 1 }, back, head, open: head == ' ' && end == at + 2 })
+    }
+    .None
+}
+
+/// The second half of an arrow with its label in the middle. The same kind of line as in the first half comes before others.
+priv fn closing_arrow(bare: str, first: Arrow) -> Option<Arrow> {
+    let start = bare[first.from..first.to]
+    let kind = if start.contains("==") { "==" } else if start.contains("-.") { ".-" } else { "--" }
+    let at = first.to
+    while next_arrow(bare, at) is .Some(a) {
+        let from = bare.find_from(kind, a.from) ?? a.to
+        // Without a space in front, the first dots can be the end of the label.
+        if from < a.to && (bare.byte(a.from - 1) == ' ' || bare.byte(a.from - 1) == '_') { from = a.from }
+        if from < a.to { return .Some(Arrow { from, to: a.to, back: ' ', head: a.head, open: false }) }
+        at = a.to
+    }
+    next_arrow(bare, first.to)
+}
+
+priv fn end_mark(letter: u8) -> str { match letter { '<' => "◄", '>' => "►", 'o' => "○", 'x' => "×", _ => "─" } }
+
+/// Reads a line such as `a["One"] -- "text" --> b --> c`. Returns its blocks.
+priv fn linked_tiles(line: str, mut links: Vec<TileLink>) -> Option<Vec<Tile>> {
+    let bare = bare_line(line)
+    let out: Vec<Tile> = []
+    let at: u64 = 0
+    let label = ""
+    let (back, head) = (end_mark(' '), end_mark(' '))
+    loop {
+        let arrow = next_arrow(bare, at)
+        let end = if arrow is .Some(a) { a.from } else { line.len() }
+        let .Some(names) = tiles_in(line[at..end].trim().clone()) else { return .None }
+        if names.is_empty() { return .None }
+        if !out.is_empty() { links.push(TileLink { from: out[out.len() - 1].id.clone(), to: names[0].id.clone(), label, back, head }) }
+        // There can be more blocks in the line, but there is no line to a space.
+        if (!out.is_empty() && names[0].space) || (arrow is .Some(_) && names[names.len() - 1].space) { return .None }
+        for name in names {
+            let tile = name.clone()
+            tile.linked = !tile.space
+            out.push(tile)
+        }
+        let .Some(first) = arrow else { return .Some(out) }
+        label = ""
+        back = end_mark(first.back)
+        head = end_mark(first.head)
+        at = first.to
+        if first.open {
+            let .Some(second) = closing_arrow(bare, first) else { return .None }
+            label = chart_text(line[first.to..second.from].clone())
+            head = end_mark(second.head)
+            at = second.to
+        } else if line[at..].trim_start().starts_with("|") {
+            let open = line.find_from("|", at) ?? at
+            let close = line.find_from("|", open + 1) ?? line.len()
+            if close == line.len() { return .None }
+            label = chart_text(line[open + 1..close].clone())
+            at = close + 1
+        }
+    }
+}
+
+/// The ids of blocks that have a place of their own, and the texts that blocks have anywhere.
+priv fn list_tiles(group: Tile, mut placed: Vec<str>, mut texts: Vec<(str, str)>) {
+    for t in group.parts {
+        if t.space { continue }
+        if !t.linked { placed.push(t.id.clone()) }
+        if t.group { list_tiles(t, mut placed, mut texts) }
+        if t.label != t.id && !t.label.is_empty() { texts.push((t.id.clone(), t.label.clone())) }
+    }
+}
+
+priv fn tile_text(texts: Vec<(str, str)>, id: str) -> str {
+    for t in texts { if t.0 == id { return t.1.clone() } }
+    id.clone()
+}
+
+/// The blocks without the ones that are already somewhere else, and with their texts. Groups that a line goes to show their id.
+priv fn settled(group: Tile, mut placed: Vec<str>, texts: Vec<(str, str)>, links: Vec<TileLink>, titles: bool) -> Tile {
+    let parts: Vec<Tile> = []
+    for part in group.parts {
+        if part.linked {
+            let known = for id in placed { if id == part.id { break true } } else { false }
+            if known { continue }
+            placed.push(part.id.clone())
+        }
+        if part.group { parts.push(settled(part, mut placed, texts, links, titles)); continue }
+        parts.push(Tile { label: tile_text(texts, part.id), ..part.clone() })
+    }
+    let label = group.label.clone()
+    for l in links { if !group.id.is_empty() && (l.from == group.id || l.to == group.id) { label = tile_text(texts, group.id) } }
+    // Without room for whole titles, they are as long as the blocks below them.
+    let title_room = if titles { batatui.width(label) } else { 0 }
+    Tile { label, title_room, parts, ..group.clone() }
+}
+
+priv fn link_words(l: TileLink, texts: Vec<(str, str)>) -> str {
+    let middle = if l.label.is_empty() { "" } else { " ${l.label} " }
+    "${tile_text(texts, l.from)} ${l.back}$middle─${l.head} ${tile_text(texts, l.to)}"
+}
+
+/// The rows of blocks: for each one, which block starts at which column.
+priv fn tile_rows(group: Tile) -> (u64, Vec<Vec<(u64, u64)>>) {
+    let columns = group.columns
+    if columns == 0 { for t in group.parts { columns += t.span } }
+    columns = batatui.max(columns, 1)
+    let rows: Vec<Vec<(u64, u64)>> = []
+    let row: Vec<(u64, u64)> = []
+    let at: u64 = 0
+    for i in 0..group.parts.len() {
+        let span = batatui.min(group.parts[i].span, columns)
+        if at + span > columns { rows.push(std.mem.replace(mut row, [])); at = 0 }
+        row.push((i, at))
+        at += span
+    }
+    if !row.is_empty() { rows.push(row) }
+    (columns, rows)
+}
+
+/// The columns and rows of cells that a block needs, with its border.
+priv fn tile_size(t: Tile) -> (u64, u64) {
+    if t.space { return (1, 1) }
+    if !t.group { return (batatui.width(t.label) + 4, 3) }
+    let (each, heights) = grid_size(t)
+    let (columns, _) = tile_rows(t)
+    let h: u64 = 0
+    for x in heights { h += x }
+    let title = if t.title_room == 0 { 0 } else { t.title_room + 6 }
+    (batatui.max(title, columns * each + columns - 1 + 4), h + 2)
+}
+
+/// The width of one column of a group, and the height of each of its rows.
+priv fn grid_size(t: Tile) -> (u64, Vec<u64>) {
+    let (columns, rows) = tile_rows(t)
+    let each: u64 = 3
+    let heights: Vec<u64> = []
+    for row in rows {
+        let height: u64 = 1
+        for place in row {
+            let (w, h) = tile_size(t.parts[place.0])
+            let span = batatui.min(t.parts[place.0].span, columns)
+            each = batatui.max(each, (batatui.sub(w, span - 1) + span - 1) / span)
+            height = batatui.max(height, h)
+        }
+        heights.push(height)
+    }
+    (each, heights)
+}
+
+priv fn draw_tile(mut c: Canvas, t: Tile, x: u64, y: u64, w: u64, h: u64, outer: bool) {
+    if t.space { return }
+    if !t.group {
+        let lines: Vec<str> = []
+        for i in 0..h - 2 { lines.push(if i == (h - 3) / 2 { t.label.clone() } else { "" }) }
+        put_frame(mut c, Frame { x, y, w, h, lines, corners: if t.round { "╭╮╰╯" } else { "┌┐└┘" }, ruled: false })
+        return
+    }
+    if !outer {
+        let (a, b) = (Dot { x, y }, Dot { x: x + w - 1, y: y + h - 1 })
+        line_to(mut c, a, Dot { x: b.x, y }, false, .Line)
+        line_to(mut c, Dot { x, y: b.y }, b, false, .Line)
+        line_to(mut c, a, Dot { x, y: b.y }, false, .Line)
+        line_to(mut c, Dot { x: b.x, y }, b, false, .Line)
+        if !t.label.is_empty() && w > 8 { put(mut c, x + 2, y, " ${shorten(t.label, w - 6)} ", .Label) }
+    }
+    let (columns, rows) = tile_rows(t)
+    let (_, heights) = grid_size(t)
+    let each = (w - 4 - (columns - 1)) / columns
+    let top = y + 1
+    for r in 0..rows.len() {
+        for place in rows[r] {
+            let part = t.parts[place.0].clone()
+            let span = batatui.min(part.span, columns)
+            draw_tile(mut c, part, x + 2 + place.1 * (each + 1), top, span * each + span - 1, heights[r], false)
+        }
+        top += heights[r]
+    }
+}
+
+/// Blocks in a grid, and the lines between them in words below it.
+priv fn draw_blocks(t: ChartText, room: u64) -> Option<Canvas> {
+    let i: u64 = 0
+    let found: Vec<TileLink> = []
+    let .Some(read) = read_tiles(t.lines, mut i, mut found, 0) else { return .None }
+    let placed: Vec<str> = []
+    let texts: Vec<(str, str)> = []
+    list_tiles(read, mut placed, mut texts)
+    let again = placed.clone()
+    let all = settled(read, mut placed, texts, found, true)
+    if tile_size(all).0 > room { all = settled(read, mut again, texts, found, false) }
+    let links: Vec<str> = []
+    for l in found { links.push(link_words(l, texts)) }
+    if all.parts.is_empty() { return .None }
+    let (w, h) = tile_size(all)
+    if w > room + 4 || h > MAX_DIAGRAM_ROWS { return .None }
+    let widest = w
+    for l in links { widest = batatui.max(widest, batatui.width(l) + 2) }
+    if widest > room + 4 { return .None }
+    let c = new_canvas(widest, h + links.len() + 1)
+    draw_tile(mut c, all, 0, 0, w, h, true)
+    for k in 0..links.len() { put(mut c, 2, h + k, links[k], .Line) }
+    .Some(c)
+}

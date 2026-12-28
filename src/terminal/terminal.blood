@@ -1,19 +1,25 @@
 namespace bloodletter
 
-const ENTER_SCREEN: str = "\x1b[?25l\x1b[?1049h\x1b[?1002h\x1b[?1006h\x1b[?2004h"
-const LEAVE_SCREEN: str = "\x1b[0m\x1b[?25h\x1b[?1002l\x1b[?1006l\x1b[?2004l\x1b[?1049l"
+const ENTER_SCREEN: str = "\x1b[?25l\x1b[?1049h\x1b[?2004h"
+const MOUSE_ON: str = "\x1b[?1002h\x1b[?1006h"
+const MOUSE_OFF: str = "\x1b[?1002l\x1b[?1006l"
+/// Has the terminal say when it changes between dark and light. Many don't know this, and ignore it.
+const COLOR_NEWS_ON: str = "\x1b[?2031h"
+const LEAVE_SCREEN: str = "\x1b[0m\x1b[?2031l\x1b[?25h\x1b[?1002l\x1b[?1006l\x1b[?2004l\x1b[?1049l"
 /// How long to wait for a key before looking at the window size and the file again.
 const WAIT_MS: i32 = 150
 /// The same while folders are being searched.
 const SHORT_WAIT_MS: i32 = 5
 const CHECK_NS: u64 = 250_000_000
+/// How long the first drawing waits for the terminal to say its color, so that the colors don't jump.
+const COLOR_NS: u64 = 100_000_000
 /// How long the status bar says that the file was updated.
 const UPDATED_NS: u64 = 2_000_000_000
 
 /// Runs the reader until the user quits. This is the only place that touches the terminal and files
 /// while reading: the app handles events and draws, and asks here for the files it wants.
 /// Returns the exit code, which says if another program ended blt.
-pub fn run_reader(mut app: App) -> u8 needs { std.sys.Signals, std.sys.Fs, std.sys.Tty, std.sys.Stdio, std.sys.Clock, std.sys.Process, std.sys.Env, WinConsole, std.os.Libc } fails { std.sys.IoError } {
+pub fn run_reader(mut app: App) -> u8 needs { std.sys.FsSys, std.sys.Signals, std.sys.Fs, std.sys.Tty, std.sys.Stdio, std.sys.Clock, std.sys.Process, std.sys.Env, WinConsole, std.os.Libc } fails { std.sys.IoError } {
     // Without this, `kill` or a closed window would end blt and leave the terminal as it is while reading.
     let signals = std.sys.Signals.open([.Int, .Term, .Hup, .Quit])?
     defer { std.sys.SignalWatcher.close(move signals) ?? () }
@@ -21,8 +27,11 @@ pub fn run_reader(mut app: App) -> u8 needs { std.sys.Signals, std.sys.Fs, std.s
     defer { let _ = std.os.into_raw(move fd) }
     let saved = std.sys.Tty.raw_mode(fd)?
     defer { std.sys.Tty.restore(fd, saved) ?? () }
-    take_keys_and_mouse()
+    let mouse = app.settings.mouse
+    let mode_before = input_mode()
+    take_input(mouse, mode_before)
     std.sys.Stdio.write_out(ENTER_SCREEN)?
+    if mouse { std.sys.Stdio.write_out(MOUSE_ON)? }
     defer { std.sys.Stdio.write_out(LEAVE_SCREEN) ?? () }
     let terminal = batatui.Terminal {}
     let screen = batatui.rect(0, 0, 0, 0)
@@ -30,31 +39,69 @@ pub fn run_reader(mut app: App) -> u8 needs { std.sys.Signals, std.sys.Fs, std.s
     let watch = Watch {}
     let theme_watch = Watch {}
     let choice_watch = Watch {}
+    let settings_watch = Watch {}
     let checked = std.sys.Clock.now()
     let updated = checked
     let redraw = true
+    // Until when the drawing waits.
+    let patient: u64 = 0
     loop {
         if std.sys.Signals.try_recv(signals)? is .Some(s) { return ended_by(s) }
         let window = window_size(fd)?
         if window != screen { screen = window; redraw = true }
         if update_files(mut app) { redraw = true }
         if update_themes(mut app) { redraw = true }
+        if update_places(mut app) { redraw = true }
+        // After the first drawing, so that the text is there at once.
+        if screen.w > 0 && load_pictures(mut app) { redraw = true }
         if update_finder(mut app) { redraw = true }
-        if redraw {
+        if app.settings.mouse != mouse {
+            mouse = app.settings.mouse
+            take_input(mouse, mode_before)
+            std.sys.Stdio.write_out(if mouse { MOUSE_ON } else { MOUSE_OFF })?
+        }
+        if std.mem.replace(mut app.asks_color, false) {
+            std.sys.Stdio.write_out("$COLOR_NEWS_ON$ASK_COLOR")?
+            patient = std.sys.Clock.now() + COLOR_NS
+        }
+        let waits = patient > 0 && std.sys.Clock.now() < patient
+        if redraw && !waits {
             let frame = terminal.frame(screen)
             app.draw(mut frame)
             std.sys.Stdio.write_out(terminal.flush(move frame))?
             redraw = false
         }
-        for event in read_events(mut input, if is_finding(app) || (app.mode != .Finding && is_searching(app)) { SHORT_WAIT_MS } else { WAIT_MS })? {
-            if event is .Key("\x03") || event is .Key("\x04") { return 0 }
+        let events = read_events(mut input, if waits || is_finding(app) || (app.mode != .Finding && is_searching(app)) || !app.pictures_done { SHORT_WAIT_MS } else { WAIT_MS })?
+        // Only the writer has keys with alt. Elsewhere, a key right after escape is one of its own.
+        if app.mode == .Writing { events = join_alt(events) }
+        for event in events {
+            // With unsaved text, the first one only asks.
+            if (event is .Key("\x03") || event is .Key("\x04")) && (!has_draft(app) || app.draft.leaving) { return 0 }
+            if event is .Key("\x1b[?997;1n") || event is .Key("\x1b[?997;2n") { app.asks_color = true; continue }
             match app.handle(event) {
                 .Quit => { return 0 }
                 .Redraw => { redraw = true }
                 .Continue => {}
             }
             if std.mem.replace(mut app.copy, .None) is .Some(text) { std.sys.Stdio.write_out(clipboard_code(text))? }
-            if std.mem.replace(mut app.request, .None) is .Some(r) { answer(mut app, r) }
+            if std.mem.replace(mut app.browse, .None) is .Some(url) { app.notice = open_in_browser(url) }
+            if std.mem.replace(mut app.request, .None) is .Some(r) {
+                if is_remote(r.path) {
+                    // Nothing else is drawn until the page is here.
+                    app.notice = "Getting ${last_part(clean(r.path))}…"
+                    let frame = terminal.frame(screen)
+                    app.draw(mut frame)
+                    std.sys.Stdio.write_out(terminal.flush(move frame))?
+                    app.notice = ""
+                    open_remote(mut app, r.path, r.section)
+                    if r.line > 0 && app.path == r.path { visit_line(mut app, r.line) }
+                } else { answer(mut app, r) }
+                app.new_tab = false
+            }
+            tick_task(mut app)
+            open_draft(mut app)
+            save_draft(mut app)
+            open_settings(mut app)
             if std.mem.replace(mut app.edit, .None) is .Some(edit) {
                 std.sys.Stdio.write_out(LEAVE_SCREEN)?
                 std.sys.Tty.restore(fd, saved)?
@@ -63,8 +110,12 @@ pub fn run_reader(mut app: App) -> u8 needs { std.sys.Signals, std.sys.Fs, std.s
                 while std.sys.Signals.try_recv(signals)? is .Some(s) { if s is .Term || s is .Hup { return ended_by(s) } }
                 let _ = std.sys.Tty.raw_mode(fd)?
                 let _ = std.sys.enable_vt_fd(1)
-                take_keys_and_mouse()
+                take_input(mouse, mode_before)
                 std.sys.Stdio.write_out(ENTER_SCREEN)?
+                if mouse { std.sys.Stdio.write_out(MOUSE_ON)? }
+                if app.notice.is_empty() && stamp_of(settings_file(app.config)) != app.settings_stamp { load_settings(mut app) }
+                // Leaving the screen also stopped the news about the color.
+                app.asks_color = !app.settings.light_theme.is_empty()
                 // The screen is empty now, and the file can be read right away: the editor is done with it.
                 terminal = batatui.Terminal {}
                 app.explorer.stale = true
@@ -73,12 +124,24 @@ pub fn run_reader(mut app: App) -> u8 needs { std.sys.Signals, std.sys.Fs, std.s
                 redraw = true
             }
         }
+        if std.mem.replace(mut app.ask_git, false) && last_part(app.path) == DIFF_NAME {
+            match git_changes(app.diff_args) {
+                .Ok(changes) => { if app.reload(changes.1.clone()) { redraw = true } }
+                .Err(problem) => { app.notice = problem; redraw = true }
+            }
+        }
+        // The theme list shows the themes itself.
+        if app.mode != .Themes && std.mem.replace(mut input.light, .None) is .Some(light) {
+            patient = 0
+            if set_light(mut app, light) { redraw = true }
+        }
         let now = std.sys.Clock.now()
         if now - checked >= CHECK_NS {
             checked = now
             check_files(mut app)
             let reloaded = reload_if_changed(mut app, mut watch)
             if check_chosen_theme(mut app, mut choice_watch) { redraw = true }
+            if check_settings(mut app, mut settings_watch) { redraw = true }
             if check_worn_theme(mut app, mut theme_watch) || reloaded {
                 updated = now
                 redraw = true
@@ -95,21 +158,53 @@ priv fn ended_by(s: std.sys.Signal) -> u8 { 128 + s.number().to_u8() }
 
 /// Opens the file the reader asked for, at the place they chose.
 priv fn answer(mut app: App, r: Request) needs { std.sys.Fs } {
+    if kind_of(r.path) == .Dir {
+        let _ = read_folder(r.path) catch {
+            std.sys.IoError { kind, .. } => { app.notice = "Can't open ${last_part(clean(r.path))}: ${kind.message()}"; return }
+        }
+        show_folder(mut app, r.path)
+        return
+    }
     open_file(mut app, r.path, r.section)
-    if r.place is .Some(p) && app.path == r.path { go_to_place(mut app, p) }
+    if app.path != r.path { return }
+    if r.place is .Some(p) { go_to_place(mut app, p) }
+    if r.line > 0 { visit_line(mut app, r.line) }
+}
+
+/// Opens a page from the web. If that fails, the reader stays where they are too.
+priv fn open_remote(mut app: App, address: str, section: str) needs { std.sys.Env, std.sys.Process } {
+    match fetch(address) {
+        .Page { address: from, text } => { app.open(from, read_document(from, text), section); app.stamp = .None }
+        .Failed(problem) => { app.notice = problem }
+    }
 }
 
 /// Opens a file from a link or the explorer. If that fails, the reader stays where they are and sees why.
 priv fn open_file(mut app: App, path: str, section: str) needs { std.sys.Fs } {
     let stamp = stamp_of(path)
+    // A device or a pipe may never end.
+    if stamp is .Some(_) && kind_of(path) != .File { app.notice = "${last_part(clean(path))} isn't a file"; return }
     let bytes = std.sys.Fs.read(path) catch {
         std.sys.IoError { kind, .. } => {
             app.notice = "Can't open ${last_part(clean(path))}: ${kind.message()}"
             return
         }
     }
-    app.open(path, parse(clean(bytes)), section)
+    if is_binary(bytes) { app.notice = "${last_part(clean(path))} isn't a text file"; return }
+    app.open(path, read_document(path, bytes), section)
     app.stamp = stamp
+}
+
+/// Opens another file from the command line in a tab. Returns what went wrong, or nothing.
+pub fn open_too(mut app: App, path: str) -> str needs { std.sys.Fs } {
+    let count = tab_count(app)
+    let empty = app.path.is_empty()
+    app.new_tab = true
+    open_file(mut app, path, "")
+    app.new_tab = false
+    if tab_count(app) == count && !empty { return app.notice.clone() }
+    if app.path != path { return app.notice.clone() }
+    ""
 }
 
 /// Waits for input, but not longer than `wait` milliseconds. The end of the input counts as Ctrl-D.

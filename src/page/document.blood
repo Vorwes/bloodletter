@@ -8,10 +8,25 @@ pub struct Piece {
     pub italic: bool = false
     pub strike: bool = false
     pub code: bool = false
+    /// Highlighted by the writer.
+    pub mark: bool = false
+    /// The text in the file, if `text` has smaller letters for it.
+    pub typed: str = ""
+    /// A name that links can lead to, from the `id` of an HTML tag.
+    pub anchor: str = ""
+    /// Set for a `</details>` within a line.
+    pub ends_details: bool = false
     /// Text the reader adds itself, such as the frame around an image description.
     pub note: bool = false
     pub link: str = ""
+    /// The address of the picture this describes, and how large it should be in pixels, if the file says so.
+    pub picture: str = ""
+    pub picture_width: u64 = 0
+    pub picture_height: u64 = 0
 }
+
+/// What comes before the description of a picture. A `]` comes after it.
+const PICTURE_FRAME: str = "[image: "
 
 @derive(Eq)
 pub struct Cell { pub pieces: Vec<Piece>, pub align: md.Align }
@@ -22,8 +37,13 @@ pub enum Kind {
     Paragraph
     Code { language: str, source: str }
     /// The first row is the header.
-    Table { rows: Vec<Vec<Cell>> }
+    /// `below` says how many lines each row is below the start of the table in the file.
+    Table { rows: Vec<Vec<Cell>>, below: Vec<u64> }
     Rule
+    /// The title of a `<details>`.
+    Summary
+    /// A part of a diff.
+    Hunk { language: str, lines: Vec<DiffLine> }
 }
 
 @derive(Eq)
@@ -38,7 +58,11 @@ pub struct Block {
     pub gap_prefix: str = ""
 }
 
-pub struct Heading { pub title: str, pub level: u64, pub block: u64 }
+/// A place in the text with a name of its own. `block` can be one after the last.
+pub struct Anchor { pub name: str, pub block: u64 }
+
+/// `name` is the title that links to it are made from.
+pub struct Heading { pub title: str, pub name: str, pub level: u64, pub block: u64 }
 
 /// A Markdown file as a flat list of blocks. Knows nothing about screens or colors.
 /// Text is cleaned again after parsing, because `&#27;` in a file decodes to an escape character.
@@ -48,6 +72,18 @@ pub struct Document {
     /// still counts as the same. For code it is the first line inside.
     pub lines: Vec<u64> = []
     pub headings: Vec<Heading> = []
+    /// The block each footnote starts at, in the order of their numbers.
+    pub notes: Vec<u64> = []
+    pub anchors: Vec<Anchor> = []
+    /// The parts that can be closed, in the order they start.
+    pub folds: Vec<Fold> = []
+    /// The pictures that were read so far.
+    pub pictures: Vec<Picture> = []
+    /// Whether these are changes and not a page, and whether Git wrote them.
+    pub diff: bool = false
+    pub from_git: bool = false
+    /// The blocks with the names of deleted files.
+    pub gone: Vec<u64> = []
 }
 
 /// An open quote or list item around the current block.
@@ -65,12 +101,21 @@ priv struct Builder {
     /// The line of the file at byte `at` of the Markdown.
     line: u64 = 1
     at: u64 = 0
+    /// The numbers of the footnotes, and the last line before them.
+    numbers: Map<str, u64> = Map.new<str, u64>()
+    last_line: u64 = std.u64.MAX
+    details: Vec<Details> = []
 }
 
 pub fn parse(source: str) -> Document {
     let b = Builder { doc: Document {}, containers: [], tight: [], list_starts: false }
-    let body = front_matter(mut b, source)
-    b.line += count_lines(source[0..source.len() - body.len()])
+    let markdown = front_matter(mut b, source)
+    let above = count_lines(source[0..source.len() - markdown.len()])
+    let rest = fence_formulas(markdown)
+    b.line += above
+    let Gathered { text: body, numbers, kept, moved } = gather_notes(rest)
+    b.numbers = move numbers
+    if !moved.is_empty() { b.last_line = above + kept }
     md.parse_events(body, .Gfm) { batch, mut inlines =>
         for i in 0..batch.events.len() {
             let start = batatui.min(batch.sources[i].start, body.len())
@@ -83,41 +128,63 @@ pub fn parse(source: str) -> Document {
                     for _ in 0..count { b.containers.push(Container { quote: true, marker: "", used: false }) }
                 }
                 .EndQuote { count } => { close(mut b, count) }
-                .Item { kind, position, task } => { open_item(mut b, kind, position, task) }
+                .Item { kind, position, task } => {
+                    if b.containers.is_empty() && b.line > b.last_line { b.doc.notes.push(b.doc.blocks.len()) }
+                    open_item(mut b, kind, position, task)
+                }
                 .EndItem => { close(mut b, 1) }
                 .EndList { count, .. } => {
                     close(mut b, count)
                     b.tight.truncate(batatui.sub(b.tight.len(), count))
                 }
                 .Heading { level, text } => {
-                    let pieces = read_inlines(text.slice(batch.text), mut inlines)
-                    b.doc.headings.push(Heading { title: plain_text(pieces), level, block: b.doc.blocks.len() })
-                    add(mut b, .Heading { level }, move pieces)
+                    let pieces = read_inlines(text.slice(batch.text), b.numbers, mut inlines)
+                    add_heading(mut b, level, move pieces)
                 }
                 .Para { text, .. } => {
-                    let pieces = read_inlines(text.slice(batch.text), mut inlines)
-                    if b.containers.len() > 0 && b.containers[b.containers.len() - 1].quote { name_callout(mut pieces) }
-                    add(mut b, .Paragraph, move pieces)
+                    if only_formula(std.text.from_utf8_lossy(text.slice(batch.text))) is .Some(formula) {
+                        add(mut b, .Code { language: "math", source: clean(formula) }, [])
+                        continue
+                    }
+                    let depth = b.containers.len()
+                    let first_in_quote = depth > 0 && b.containers[depth - 1].quote && !b.containers[depth - 1].used
+                    let pieces = if first_in_quote { read_quote(text.slice(batch.text), b.numbers, mut inlines) }
+                        else { read_inlines(text.slice(batch.text), b.numbers, mut inlines) }
+                    // A line with only a comment or a name for links has nothing to show.
+                    let ends: u64 = 0
+                    for p in pieces { if p.ends_details { ends += 1 } }
+                    if plain_text(pieces).trim().is_empty() && (depth == 0 || b.containers[depth - 1].used) { add_anchors(mut b, pieces) }
+                    else { add(mut b, .Paragraph, move pieces) }
+                    for _ in 0..ends { close_details(mut b) }
                 }
                 .Rule => { add(mut b, .Rule, []) }
                 .Code { info, text } => {
                     let words = std.text.split_whitespace(clean(info.slice(batch.text)))
                     let language = if words.len() > 0 { words[0].clone() } else { "" }
-                    add(mut b, .Code { language, source: clean(text.slice(batch.text)) }, [])
+                    let fenced = start < body.len() && (body.byte(start) == '`' || body.byte(start) == '~')
+                    let code = clean(text.slice(batch.text))
+                    add(mut b, .Code { language, source: if fenced { code } else { without_formulas(code) } }, [])
                     // Code between fences starts below the first one.
-                    if start < body.len() && (body.byte(start) == '`' || body.byte(start) == '~') { b.doc.lines[b.doc.lines.len() - 1] += 1 }
+                    if fenced { b.doc.lines[b.doc.lines.len() - 1] += 1 }
                 }
                 .Raw { text } => {
-                    let shown = html_text(clean(text.slice(batch.text)))
-                    if !shown.is_empty() { add(mut b, .Paragraph, [Piece { text: shown }]) }
+                    read_html(mut b, without_formulas(clean(text.slice(batch.text))))
                 }
                 .Table { text, layout } => {
                     let table = text.slice(batch.text)
-                    let rows = read_table(table, batch.columns[layout.start..layout.end], layout.body, mut inlines)
-                    add(mut b, .Table { rows }, [])
+                    let rows = read_table(table, batch.columns[layout.start..layout.end], layout.body, b.numbers, mut inlines)
+                    // The line under the header is one in the file too.
+                    let below: Vec<u64> = []
+                    for r in 0..rows.len() { below.push(if r == 0 { 0 } else { r + 1 }) }
+                    add(mut b, .Table { rows, below }, [])
                 }
             }
         }
+    }
+    while b.details.len() > 0 { close_details(mut b) }
+    finish_folds(mut b.doc)
+    for line in mut b.doc.lines {
+        if line > b.last_line { line = above + moved[batatui.min(line - b.last_line, moved.len()) - 1] }
     }
     move b.doc
 }
@@ -167,7 +234,14 @@ priv fn close(mut b: Builder, count: u64) {
     }
 }
 
+priv fn add_heading(mut b: Builder, level: u64, move pieces: Vec<Piece>) {
+    name_details(mut b, b.details.len())
+    b.doc.headings.push(Heading { title: plain_text(pieces), name: typed_text(pieces), level, block: b.doc.blocks.len() })
+    add(mut b, .Heading { level }, move pieces)
+}
+
 priv fn add(mut b: Builder, move kind: Kind, move pieces: Vec<Piece>) {
+    if !(kind is .Summary) { name_details(mut b, b.details.len()) }
     let first = ""
     let rest = ""
     let gap_prefix = ""
@@ -186,8 +260,15 @@ priv fn add(mut b: Builder, move kind: Kind, move pieces: Vec<Piece>) {
     let outer_list_starts = b.list_starts && b.tight.len() == 1
     let gap = b.doc.blocks.len() > 0 && (!in_tight_list || outer_list_starts)
     b.list_starts = false
+    add_anchors(mut b, pieces)
+    if kind is .Table { rows, .. } { for row in rows { for cell in row { add_anchors(mut b, cell.pieces) } } }
     b.doc.blocks.push(Block { kind, pieces, first, rest, gap, gap_prefix })
     b.doc.lines.push(b.line)
+}
+
+/// Gives the names in the pieces to the block that comes next.
+priv fn add_anchors(mut b: Builder, pieces: Vec<Piece>) {
+    for p in pieces { if !p.anchor.is_empty() { b.doc.anchors.push(Anchor { name: p.anchor.clone(), block: b.doc.blocks.len() }) } }
 }
 
 priv fn count_lines(text: str) -> u64 {
@@ -196,52 +277,92 @@ priv fn count_lines(text: str) -> u64 {
     count
 }
 
-const CALLOUTS: [(str, str); 5] = [
-    ("[!NOTE]", "Note"), ("[!TIP]", "Tip"), ("[!IMPORTANT]", "Important"), ("[!WARNING]", "Warning"), ("[!CAUTION]", "Caution"),
-]
-
-/// Turns GitHub's `[!NOTE]` at the start of a quote into a bold title on its own line.
-priv fn name_callout(mut pieces: Vec<Piece>) {
-    let text = plain_text(pieces)
-    for i in 0..CALLOUTS.len() {
-        let tag = CALLOUTS[i].0
-        if !text.starts_with(tag) { continue }
-        // The parser can split the tag over several pieces. Also drop the line break after it.
-        let left = tag.len()
-        if text.len() > left && text.byte(left) == ' ' { left += 1 }
-        let out: Vec<Piece> = [Piece { text: "${CALLOUTS[i].1}\n", bold: true }]
-        for p in pieces {
-            let cut = batatui.min(left, p.text.len())
-            left -= cut
-            if cut < p.text.len() { out.push(Piece { text: p.text[cut..].clone(), ..p.clone() }) }
-        }
-        pieces = out
-        return
+/// The first paragraph of a quote. One that starts with `[!NOTE]` or another word like this is a callout, and
+/// that turns into a bold title on its own line. GitHub has five of them. Obsidian has more, and lets the
+/// writer add to the title.
+priv fn read_quote(source: [u8], numbers: Map<str, u64>, mut inlines: md.Inlines) -> Vec<Piece> {
+    let text = std.text.from_utf8_lossy(source)
+    let .Some(name) = callout_name(text) else { return read_inlines(source, numbers, mut inlines) }
+    let line_end = text.find("\n") ?? text.len()
+    let start = name.len() + 3
+    // These fold it in Obsidian.
+    if start < line_end && (text.byte(start) == '-' || text.byte(start) == '+') { start += 1 }
+    let title = text[start..line_end].trim().clone()
+    let small = small_letters(name)
+    let initial = small[0..1].clone()
+    let out = [Piece { text: "${std.text.ascii_upper_str(initial)}${small[1..]}", bold: true }]
+    if !title.is_empty() && small_letters(title) != small {
+        out.push(Piece { text: ": ", bold: true })
+        for p in read_inlines(title, numbers, mut inlines) { out.push(Piece { bold: true, ..p.clone() }) }
     }
-}
-
-/// Emphasis can nest, so each kind is counted instead of switched on and off.
-priv struct InlineState { bold: u64 = 0, italic: u64 = 0, strike: u64 = 0, link: str = "" }
-
-priv fn read_inlines(source: [u8], mut inlines: md.Inlines) -> Vec<Piece> {
-    let out: Vec<Piece> = []
-    let state = InlineState {}
-    inlines.parse(source) { event => read_inline(event, mut state, mut out) }
+    if line_end < text.len() {
+        out.push(Piece { text: "\n" })
+        out.append_move(read_inlines(text[line_end + 1..], numbers, mut inlines))
+    }
     out
 }
 
-priv fn read_inline(event: md.Inline, mut state: InlineState, mut out: Vec<Piece>) {
-    let piece = Piece {
-        text: "", bold: state.bold > 0, italic: state.italic > 0, strike: state.strike > 0, link: state.link.clone(),
+/// The word in `[!word]` at the start of a text.
+priv fn callout_name(text: str) -> Option<str> {
+    if !text.starts_with("[!") { return .None }
+    let end = text.find("]") ?? 2
+    for i in 2..end { if !std.text.is_ascii_alnum(text.byte(i)) && text.byte(i) != '-' && text.byte(i) != '_' { return .None } }
+    if end == 2 { return .None }
+    let after: u8 = if end + 1 < text.len() { text.byte(end + 1) } else { ' ' }
+    if is_space(after) || after == '-' || after == '+' { .Some(text[2..end].clone()) } else { .None }
+}
+
+/// Emphasis can nest, so each kind is counted instead of switched on and off.
+priv struct InlineState {
+    bold: u64 = 0
+    italic: u64 = 0
+    strike: u64 = 0
+    code: u64 = 0
+    /// Text above and below the line.
+    above: u64 = 0
+    below: u64 = 0
+    /// Between `==`, and in a `<mark>`.
+    marked: bool = false
+    mark_tag: bool = false
+    link: str = ""
+    /// The picture that is described.
+    picture: str = ""
+}
+
+/// A piece without text that looks as the state says.
+priv fn look_of(state: InlineState) -> Piece {
+    Piece {
+        text: "", bold: state.bold > 0, italic: state.italic > 0, strike: state.strike > 0
+        code: state.code > 0, mark: state.marked || state.mark_tag, link: state.link.clone(), picture: state.picture.clone()
     }
+}
+
+priv fn read_inlines(source: [u8], numbers: Map<str, u64>, mut inlines: md.Inlines) -> Vec<Piece> {
+    let out: Vec<Piece> = []
+    let state = InlineState {}
+    let extras: Vec<Extra> = []
+    let text = mark_extras(std.text.from_utf8_lossy(source), numbers, mut extras)
+    inlines.parse(text) { event => read_inline(event, extras, mut state, mut out) }
+    out
+}
+
+priv fn read_inline(event: md.Inline, extras: Vec<Extra>, mut state: InlineState, mut out: Vec<Piece>) {
+    let piece = look_of(state)
     match event {
-        .Text { text } => { piece.text = clean(text) }
-        .Code { text } => { piece.text = clean(text); piece.code = true }
+        .Text { text } => {
+            let first = out.len()
+            add_text(mut out, mut state, piece, clean(text), extras)
+            if state.above == 0 && state.below == 0 { return }
+            for i in first..out.len() { small_text(mut out[i], state) }
+            return
+        }
+        .Code { text } => { piece.text = without_extras(clean(text), extras); piece.code = true }
         .Html { text } => {
-            if std.text.ascii_lower_str(clean(text)).starts_with("<br") { piece.text = "\n" }
+            let tag = clean(text)
+            inline_tag(tag, mut state, mut piece)
         }
         .Autolink { kind, text, safe } => {
-            piece.text = clean(text)
+            piece.text = without_extras(clean(text), extras)
             let scheme = match kind { .Email => "mailto:", .Www => "http://", _ => "" }
             if safe { piece.link = "$scheme${piece.text}" }
         }
@@ -255,26 +376,41 @@ priv fn read_inline(event: md.Inline, mut state: InlineState, mut out: Vec<Piece
                 .Del => { state.strike = batatui.sub(state.strike, 1) }
             }
         }
-        .Link { dest, safe, .. } => { if safe { state.link = clean(dest) } }
+        .Link { dest, safe, .. } => { if safe { state.link = without_extras(clean(dest), extras) } }
         .EndLink => { state.link = "" }
-        .Image { .. } => { piece.text = "[image: "; piece.note = true }
-        .EndImage => { piece.text = "]"; piece.note = true }
+        .Image { dest, .. } => {
+            state.picture = without_extras(clean(dest), extras)
+            piece.text = PICTURE_FRAME.clone()
+            piece.note = true
+            piece.picture = state.picture.clone()
+        }
+        .EndImage => { piece.text = "]"; piece.note = true; state.picture = "" }
         .Break { kind } => { piece.text = if kind is .Hard { "\n" } else { " " } }
     }
-    if !piece.text.is_empty() { out.push(piece) }
+    if !piece.text.is_empty() || !piece.anchor.is_empty() || piece.ends_details { out.push(piece) }
 }
 
-priv fn read_cell(source: [u8], align: md.Align, mut inlines: md.Inlines) -> Cell {
+priv fn typed_text(pieces: Vec<Piece>) -> str {
+    let out = ""
+    for p in pieces { out.push(if p.typed.is_empty() { p.text.clone() } else { p.typed.clone() }) }
+    out
+}
+
+priv fn count(mut n: u64, up: bool) { n = if up { n + 1 } else { batatui.sub(n, 1) } }
+
+priv fn read_cell(source: [u8], align: md.Align, numbers: Map<str, u64>, mut inlines: md.Inlines) -> Cell {
     let pieces: Vec<Piece> = []
     let state = InlineState {}
-    inlines.parse_cell(source) { event => read_inline(event, mut state, mut pieces) }
+    let extras: Vec<Extra> = []
+    let text = mark_extras(std.text.from_utf8_lossy(source), numbers, mut extras)
+    inlines.parse_cell(text) { event => read_inline(event, extras, mut state, mut pieces) }
     Cell { pieces, align }
 }
 
-priv fn read_table(table: [u8], columns: [md.TableColumn], body: u64, mut inlines: md.Inlines) -> Vec<Vec<Cell>> {
+priv fn read_table(table: [u8], columns: [md.TableColumn], body: u64, numbers: Map<str, u64>, mut inlines: md.Inlines) -> Vec<Vec<Cell>> {
     let rows: Vec<Vec<Cell>> = []
     let header: Vec<Cell> = []
-    for column in columns { header.push(read_cell(column.cell.slice(table), column.align, mut inlines)) }
+    for column in columns { header.push(read_cell(column.cell.slice(table), column.align, numbers, mut inlines)) }
     rows.push(header)
     let spans: Vec<md.Span> = []
     let at = body
@@ -285,7 +421,7 @@ priv fn read_table(table: [u8], columns: [md.TableColumn], body: u64, mut inline
         let row: Vec<Cell> = []
         for i in 0..columns.len() {
             let cell = if i < spans.len() { spans[i].slice(source) } else { source[0..0] }
-            row.push(read_cell(cell, columns[i].align, mut inlines))
+            row.push(read_cell(cell, columns[i].align, numbers, mut inlines))
         }
         rows.push(row)
         at = end + 1
@@ -309,7 +445,7 @@ priv fn text_lines(doc: Document) -> Vec<TextLine> {
     for block in 0..doc.blocks.len() {
         match doc.blocks[block].kind {
             .Rule => {}
-            .Paragraph | .Heading { .. } => { add_line(mut lines, TextLine { block, below: 0, text: plain_text(doc.blocks[block].pieces) }) }
+            .Paragraph | .Heading { .. } | .Summary => { add_line(mut lines, TextLine { block, below: 0, text: plain_text(doc.blocks[block].pieces) }) }
             .Code { source, .. } => {
                 let below: u64 = 0
                 for line in source.split("\n") {
@@ -317,14 +453,17 @@ priv fn text_lines(doc: Document) -> Vec<TextLine> {
                     below += 1
                 }
             }
-            .Table { rows } => {
+            .Hunk { lines: changes, .. } => {
+                for below in 0..changes.len() { add_line(mut lines, TextLine { block, below, text: expand_tabs(changes[below].text) }) }
+            }
+            .Table { rows, below } => {
                 for r in 0..rows.len() {
                     let text = ""
                     for c in 0..rows[r].len() {
                         if c > 0 { text.push(COLUMN_GAP) }
                         text.push(plain_text(rows[r][c].pieces))
                     }
-                    add_line(mut lines, TextLine { block, below: if r == 0 { 0 } else { r + 1 }, text })
+                    add_line(mut lines, TextLine { block, below: below[r], text })
                 }
             }
         }

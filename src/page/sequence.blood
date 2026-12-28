@@ -1,0 +1,218 @@
+namespace bloodletter
+
+// Sequence diagrams: a column for everyone who takes part, and messages between them from top to bottom.
+
+/// The space a note needs next to the line of its owner: a gap, its border and a space on both sides.
+const NOTE_EXTRA: u64 = 6
+
+priv fn draw_sequence(s: mermaid.Sequence, room: u64) -> Option<Canvas> {
+    let count = s.participants.len()
+    if count == 0 { return .None }
+    let places = place_columns(s)
+    let depth = deepest(s)
+    let edge: u64 = places[count - 1] + batatui.width(clean(s.participants[count - 1].label)) / 2 + 3
+    for e in s.events {
+        match e {
+            .Message { from, to, label, .. } => { if from == to { edge = batatui.max(edge, places[from.to_u64()] + widest_line(label) + NOTE_EXTRA + 4) } }
+            .Note { pos, from, to, text } => {
+                let (x, w) = note_place(places, pos, from.to_u64(), to.to_u64(), widest_line(text))
+                edge = batatui.max(edge, x + w + 1)
+            }
+            _ => {}
+        }
+    }
+    let w = edge + depth * 2
+    if s.title is .Some(title) { w = batatui.max(w, batatui.width(one_line(title))) }
+    let blocks: Vec<mermaid.SeqBlockKind> = []
+    for e in s.events {
+        // The text of a frame needs its corners and spaces, and the frames around it.
+        match e {
+            .BlockStart { kind, label, .. } => {
+                w = batatui.max(w, batatui.width("${block_name(kind)} ${one_line(label)}") + blocks.len() * 2 + 6)
+                blocks.push(kind)
+            }
+            .BlockDivider { label } => {
+                let name = divider_name(if blocks.is_empty() { .Alt } else { blocks[blocks.len() - 1] })
+                w = batatui.max(w, batatui.width("$name ${one_line(label)}") + blocks.len() * 2 + 4)
+            }
+            .BlockEnd => { let _ = blocks.pop() catch { std.NotFound { .. } => .Rect } }
+            _ => {}
+        }
+    }
+    if w > room { return .None }
+    let c = new_canvas(w, sequence_rows(s))
+    if c.h > MAX_DIAGRAM_ROWS { return .None }
+    let top: u64 = 0
+    if s.title is .Some(title) { put(mut c, 0, 0, one_line(title), .Label); top = 2 }
+    for x in places { line_to(mut c, Dot { x, y: top + 2 }, Dot { x, y: c.h - 1 }, false, .Line) }
+    for i in 0..count {
+        let label = clean(s.participants[i].label).replace("\n", " ")
+        let wide = batatui.width(label) + 4
+        put_frame(mut c, Frame { x: batatui.sub(places[i], wide / 2), y: top, w: wide, h: 3, lines: [label], corners: if s.participants[i].is_actor { "╭╮╰╯" } else { "┌┐└┘" }, ruled: false })
+    }
+    let y = top + 3
+    let number: u64 = 0
+    // Where the open frames start, and how far in they are. A colored background has no frame.
+    let open: Vec<(mermaid.SeqBlockKind, u64)> = []
+    for e in s.events {
+        match e {
+            .Message { from, to, dotted, head_from, head_to, label, .. } => {
+                number += 1
+                let text = if s.autonumber { "$number. ${clean(label)}" } else { clean(label) }
+                y = draw_message(mut c, places, from.to_u64(), to.to_u64(), dotted, sequence_mark(head_from), sequence_mark(head_to), text, y)
+            }
+            .Note { pos, from, to, text } => {
+                let lines: Vec<str> = []
+                for l in clean(text).split("\n") { lines.push(l.trim().clone()) }
+                let (x, wide) = note_place(places, pos, from.to_u64(), to.to_u64(), widest_line(text))
+                let h = lines.len() + 2
+                put_frame(mut c, Frame { x, y, w: wide, h, lines, corners: "┌┐└┘", ruled: false })
+                y += h
+            }
+            .BlockStart { kind, label, .. } => {
+                open.push((kind, y))
+                if kind != .Rect {
+                    frame_line(mut c, open.len() - 1, y, "${block_name(kind)} ${one_line(label)}")
+                    y += 1
+                }
+            }
+            .BlockDivider { label } => {
+                let kind = if open.is_empty() { mermaid.SeqBlockKind.Alt } else { open[open.len() - 1].0 }
+                frame_line(mut c, batatui.sub(open.len(), 1), y, "${divider_name(kind)} ${one_line(label)}")
+                y += 1
+            }
+            .BlockEnd => {
+                let (kind, start) = open.pop() catch { std.NotFound { .. } => { continue } }
+                if kind == .Rect { continue }
+                let (left, right) = (open.len(), c.w - 1 - open.len())
+                frame_line(mut c, left, y, "")
+                line_to(mut c, Dot { x: left, y: start }, Dot { x: left, y }, false, .Border)
+                line_to(mut c, Dot { x: right, y: start }, Dot { x: right, y }, false, .Border)
+                y += 1
+            }
+            _ => {}
+        }
+    }
+    .Some(c)
+}
+
+/// The column of everyone's line, far enough apart for the text between them.
+priv fn place_columns(s: mermaid.Sequence) -> Vec<u64> {
+    let count = s.participants.len()
+    let places: Vec<u64> = []
+    for i in 0..count {
+        let half = batatui.width(clean(s.participants[i].label)) / 2 + 2
+        let at = if i == 0 { half + deepest(s) * 2 } else { places[i - 1] + batatui.width(clean(s.participants[i - 1].label)) / 2 + half + 3 }
+        for e in s.events {
+            match e {
+                .Message { from, to, label, .. } => {
+                    let (a, b) = (batatui.min(from.to_u64(), to.to_u64()), batatui.max(from.to_u64(), to.to_u64()))
+                    // Room for the number too.
+                    let wide = widest_line(label) + (if s.autonumber { 5 } else { 0 })
+                    if a != b && b == i { at = batatui.max(at, places[a] + wide + 4) }
+                    if a == b && a + 1 == i { at = batatui.max(at, places[a] + wide + NOTE_EXTRA + 2) }
+                }
+                .Note { pos, from, to, text } => {
+                    let (a, b, wide) = (batatui.min(from.to_u64(), to.to_u64()), batatui.max(from.to_u64(), to.to_u64()), widest_line(text))
+                    match pos {
+                        .LeftOf => { if a == i { at = batatui.max(at, (if i == 0 { 0 } else { places[i - 1] }) + wide + NOTE_EXTRA + 1) } }
+                        .RightOf => { if a + 1 == i { at = batatui.max(at, places[a] + wide + NOTE_EXTRA + 1) } }
+                        .Over => { if a == i { at = batatui.max(at, wide / 2 + 3) } }
+                    }
+                    let _ = b
+                }
+                _ => {}
+            }
+        }
+        places.push(at)
+    }
+    places
+}
+
+/// The column where a note starts, and how wide it is.
+priv fn note_place(places: Vec<u64>, pos: mermaid.SeqNotePos, from: u64, to: u64, wide: u64) -> (u64, u64) {
+    let (a, b) = (places[batatui.min(from, to)], places[batatui.max(from, to)])
+    match pos {
+        .LeftOf => (batatui.sub(a, wide + NOTE_EXTRA - 1), wide + 4)
+        .RightOf => (a + 2, wide + 4)
+        .Over => {
+            let w = batatui.max(wide + 4, b - a + 5)
+            (batatui.sub((a + b) / 2, w / 2), w)
+        }
+    }
+}
+
+/// Draws a message with its text above it. Returns the next free row.
+priv fn draw_message(mut c: Canvas, places: Vec<u64>, from: u64, to: u64, dotted: bool, mark_from: str, mark_to: str, text: str, y: u64) -> u64 {
+    let lines: Vec<str> = []
+    for l in text.split("\n") { if !l.trim().is_empty() { lines.push(l.trim().clone()) } }
+    let (a, b) = (places[from], places[to])
+    let row = y
+    if from == to {
+        // Out to the right and back, with the text next to it.
+        let (out, back) = (Dot { x: a + 3, y: row }, Dot { x: a + 3, y: row + batatui.max(1, lines.len()) })
+        line_to(mut c, Dot { x: a, y: out.y }, out, dotted, .Line)
+        line_to(mut c, out, back, dotted, .Line)
+        line_to(mut c, back, Dot { x: a, y: back.y }, dotted, .Line)
+        for i in 0..lines.len() { put(mut c, a + 5, row + i, lines[i], .Label) }
+        if !mark_to.is_empty() { put(mut c, a + 1, back.y, pointed(mark_to, .After), .Line) }
+        return back.y + 1
+    }
+    for l in lines { put_label(mut c, (a + b) / 2, row, l); row += 1 }
+    line_to(mut c, Dot { x: a, y: row }, Dot { x: b, y: row }, dotted, .Line)
+    let right = b > a
+    if !mark_to.is_empty() { put(mut c, if right { b - 1 } else { b + 1 }, row, pointed(mark_to, if right { .Before } else { .After }), .Line) }
+    if !mark_from.is_empty() { put(mut c, if right { a + 1 } else { a - 1 }, row, pointed(mark_from, if right { .After } else { .Before }), .Line) }
+    row + 1
+}
+
+/// A line across the whole diagram with text in it, `depth` frames in.
+priv fn frame_line(mut c: Canvas, depth: u64, y: u64, text: str) {
+    line_to(mut c, Dot { x: depth, y }, Dot { x: c.w - 1 - depth, y }, false, .Border)
+    if !text.trim().is_empty() { put(mut c, depth + 2, y, " ${text.trim()} ", .Label) }
+}
+
+priv fn block_name(kind: mermaid.SeqBlockKind) -> str {
+    match kind { .Loop => "loop", .Alt => "if", .Opt => "maybe", .Par => "together", .Critical => "critical", .Break => "stop", .Rect => "" }
+}
+
+/// What the parts of a block after the first one start with.
+priv fn divider_name(kind: mermaid.SeqBlockKind) -> str {
+    match kind { .Par => "and", .Critical => "option", _ => "else" }
+}
+
+priv fn one_line(text: str) -> str { clean(text).replace("\n", " ").trim().clone() }
+
+priv fn sequence_mark(arrow: mermaid.SeqArrow) -> str {
+    match arrow { .None => "", .Filled | .Open => ">", .Cross => "×" }
+}
+
+priv fn widest_line(text: str) -> u64 {
+    let widest: u64 = 0
+    for l in clean(text).split("\n") { widest = batatui.max(widest, batatui.width(l.trim())) }
+    widest
+}
+
+/// How many frames are inside each other at most.
+priv fn deepest(s: mermaid.Sequence) -> u64 {
+    let (depth, most): (u64, u64) = (0, 0)
+    for e in s.events {
+        if e is .BlockStart { .. } { depth += 1; most = batatui.max(most, depth) }
+        if e is .BlockEnd { depth = batatui.sub(depth, 1) }
+    }
+    most
+}
+
+/// The rows a sequence diagram needs.
+priv fn sequence_rows(s: mermaid.Sequence) -> u64 {
+    let rows: u64 = if s.title is .Some(_) { 6 } else { 4 }
+    for e in s.events {
+        rows += match e {
+            .Message { label, .. } => count_lines(label) + 2
+            .Note { text, .. } => count_lines(text) + 3
+            .BlockStart { .. } | .BlockDivider { .. } | .BlockEnd => 1
+            _ => 0
+        }
+    }
+    rows
+}

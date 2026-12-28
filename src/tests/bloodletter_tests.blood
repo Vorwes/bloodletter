@@ -381,7 +381,7 @@ test "link addresses are sorted into sections, files and the rest" {
     assert target("#set-up") == .Section("set-up")
     assert target("docs/My%20Guide.MD?plain=1#a%2Db") == .File { path: "docs/My Guide.MD", section: "a-b" }
     assert target("https://a.org/x.md") == .Web && target("mailto:a@b.md") == .Web && target("//a.org/x.md") == .Web
-    assert target("LICENSE") == .Other && target("docs/") == .Other && target("a%1b]0;x.md") == .Other
+    assert target("LICENSE") is .File { .. } && target("src/main.rs") is .File { .. } && target("a.png") == .Other && target("docs/") == .Folder("docs/") && target("docs/api") == .Folder("docs/api") && target(".github") == .Folder(".github") && target("..") == .Folder("..") && target("a/b.zip") == .Other && target("a%1b]0;x.md") == .Other
 }
 
 test "paths are relative to the file with the link" {
@@ -403,6 +403,8 @@ test "l and L step through the links blt can open" {
     press(mut app, "l")
     assert picked_url(app) == .Some("a.md")
     assert screen(mut app, 60, 10).plain().contains("→ a.md")
+    press(mut app, "l")
+    assert picked_url(app) == .Some("https://x.org")
     press(mut app, "l")
     assert picked_url(app) == .Some("#two")
     press(mut app, "l")
@@ -440,7 +442,7 @@ test "clicking a link follows it, and other places do nothing" {
     press(mut app, "\x1b[<0;4;1M\x1b[<0;12;1M")
     assert app.request is .None
     press(mut app, "\x1b[<0;16;1M")
-    assert app.request is .None && app.notice == "Web link: https://x.org"
+    assert app.request is .None && app.browse == .Some("https://x.org")
     press(mut app, "\x1b[<0;6;1M")
     assert app.request is .Some(r) && r.path == "b.md"
 }
@@ -1904,5 +1906,1798 @@ test "an update replaces the program, and on Windows moves the running one away"
         assert std.sys.Fs.read_text("/bin/blt")? == "three" && std.sys.Fs.read_text("/bin/blt.old")? == "two"
         replace_program("/bin/blt", std.bytes.of_str("four"), true)?
         assert std.sys.Fs.read_text("/bin/blt")? == "four" && std.sys.Fs.read_text("/bin/blt.old")? == "three"
+    }
+}
+
+test "footnotes get numbers and move to the end" {
+    assert shown("One[^b] two[^a].\n\n[^a]: First *note*\n[^b]: Second\n    line\n\nEnd\n", 40)
+        == "One¹ two².\n\nEnd\n\n────────────────────────────────────────\n\n1. Second line\n2. First note\n"
+    // One that is only one word would be a link in Markdown.
+    assert shown("a[^1]\n\n[^1]: word\n", 10) == "a¹\n\n──────────\n\n1. word\n"
+    // More paragraphs, and a note nothing refers to.
+    assert shown("a[^x]\n\n[^y]: unused\n[^x]: one\n\n    two\n\nb\n", 10) == "a¹\n\nb\n\n──────────\n\n1. one\n\n   two\n\n2. unused\n"
+}
+
+test "text that only looks like a footnote stays as it is" {
+    assert shown("no[^1] note\n", 40) == "no[^1] note\n"
+    assert shown("`[^1]` \\[^1] [^1]\n\n[^1]: x\n", 40).starts_with("[^1] [^1] ¹\n")
+    assert shown("```\n[^1]: code\n[^1]\n```\n", 40) == " [^1]: code\n [^1]\n"
+    assert shown("[a](b[^1]c) [^1]\n\n[^1]: x\n", 40).starts_with("a ¹\n")
+    assert parse("[a](b[^1]c) [^1]\n\n[^1]: x\n").blocks[0].pieces[0].link == "b[^1]c"
+    // The code is open to the end, but the note isn't in it.
+    assert shown("[^1]: x\n\n```\ncode\n", 10) == " code\n\n──────────\n\n1. x\n"
+    // A file can't make up marks of its own.
+    assert shown("[^1]&#xfdd2;7&#xfdd3; &#xfdd2;x\n\n[^1]: x\n", 40).starts_with("¹")
+}
+
+test "footnotes know their lines in the file" {
+    let doc = parse("---\na: b\n---\nText[^1]\n\n[^1]: note\n\n    more\n\nEnd\n")
+    assert doc.lines[1] == 4 && doc.lines[2] == 10
+    assert doc.notes.len() == 1 && doc.lines[doc.notes[0]] == 6 && doc.lines[doc.notes[0] + 1] == 8
+}
+
+test "a footnote's number leads to the note and backspace leads back" {
+    let app = sample_app("Text[^1]\n\n${long_document()}\n\n[^1]: The note\n", 60, 10)
+    press(mut app, "l")
+    assert screen(mut app, 60, 10).plain().contains("1. The note")
+    press(mut app, "\r")
+    assert app.top > 50 && app.notice.starts_with("Note 1")
+    press(mut app, "\x7f")
+    assert app.top == 0
+}
+
+test "highlighted text keeps its other Markdown" {
+    let pieces = parse("a ==b **c**== d").blocks[0].pieces.clone()
+    assert plain_text(pieces) == "a b c d"
+    assert !pieces[0].mark && pieces[1].mark && pieces[2].mark && pieces[2].bold && !pieces[3].mark
+    assert shown("<mark>x</mark> a==b and c==d, a == b == c, `==x==` ==not", 80) == "x a==b and c==d, a == b == c, ==x== ==not\n"
+    assert parse("<http://a.b/?c&==d==>").blocks[0].pieces[0].link == "http://a.b/?c&==d=="
+}
+
+priv fn first_link(source: str) -> str { parse(source).blocks[0].pieces[0].link.clone() }
+
+test "wiki links open the page they name" {
+    assert first_link("[[Other page]]") == "./Other page.md" && shown("[[Other page]]", 40) == "Other page\n"
+    assert first_link("[[dir/a: 100%|the text]]") == "./dir/a: 100%25.md" && shown("[[a|the text]]", 40) == "the text\n"
+    assert first_link("[[Page#My Section]]") == "./Page.md#my-section" && first_link("[[#My Section]]") == "#my-section"
+    assert first_link("![[map.png]]") == "./map.png" && first_link("[[Version 1.2]]") == "./Version 1.2.md"
+    assert target(first_link("[[a: 100%?]]")) == .File { path: "./a: 100%?.md", section: "" }
+    assert shown("[[1, 2], [3]] if [[ -f x ]] [[1]](http://a)", 60) == "[[1, 2], [3]] if [[ -f x ]] [1]\n"
+    assert shown("| a |\n|---|\n| [[b\\|c]] |\n", 40).ends_with("c\n")
+}
+
+test "callouts can have a title and any name" {
+    assert shown("> [!tip]- Read *this*\n> Text\n", 40) == "▌ Tip: Read this\n▌ Text\n"
+    assert shown("> [!Question]\n", 40) == "▌ Question\n"
+    assert shown("> [!note] Note\n> a\n", 40) == "▌ Note\n▌ a\n"
+    assert shown("> a\n>\n> [!NOTE] b\n", 40).ends_with("▌ [!NOTE] b\n")
+    assert shown("> [!a](b)\n", 40) == "▌ !a\n"
+}
+
+test "HTML within a line has its usual look" {
+    let pieces = parse("<b>a</b><kbd>Esc</kbd><a href='x.md'>l</a>").blocks[0].pieces.clone()
+    assert pieces[0].bold && !pieces[1].bold && pieces[1].code && pieces[2].link == "x.md"
+    assert shown("H<sub>2</sub>O x<sup>2n</sup> <sup>Q</sup> <img src=a alt=\"A &amp; b\">", 40) == "H₂O x²ⁿ Q [image: A & b]\n"
+    assert parse("<a href=\"javascript:x\">l</a>").blocks[0].pieces[0].link.is_empty()
+}
+
+test "bold text can end right before a footnote" {
+    let pieces = parse("**Note.**[^1] _word_[^1] **a**==b==\n\n[^1]: x\n").blocks[0].pieces.clone()
+    assert plain_text(pieces) == "Note.¹ word¹ ab" && pieces[0].bold && pieces[3].italic
+}
+
+test "a footnote can start with an empty line" {
+    let doc = parse("a[^1]\n\n[^1]:\n\n    text\n")
+    assert doc.blocks[doc.notes[0]].first == "1. " && plain_text(doc.blocks[doc.notes[0]].pieces) == "text"
+    assert doc.lines[doc.notes[0]] == 5
+}
+
+test "code in a quote or a list ends with it" {
+    for start in ["> ```\n> code\n", "- ```\n  code\n", "text\n\n    ```\n", "1. a\n\n   ```\n   b\n   ```\n", "- ```\n  a\n  ```\n"] {
+        assert parse("$start\nafter[^1]\n\n[^1]: x\n").notes.len() == 1
+        assert shown("$start\nafter[^1]\n\n[^1]: x\n", 40).contains("after¹")
+    }
+}
+
+test "marks and tags that don't come in pairs stay out of the text" {
+    assert shown("<mark>a ==b== c</mark>", 40) == "a b c\n"
+    let pieces = parse("<mark>a ==b== c</mark> d").blocks[0].pieces.clone()
+    assert pieces[2].mark && !pieces[pieces.len() - 1].mark
+    let table = shown("| a | b |\n|---|---|\n| ==x | y== |\n", 40)
+    assert table.contains("x") && table.contains("y") && !table.contains("%")
+    assert shown("[[^1]]\n\n[^1]: n\n", 40).starts_with("[¹]\n")
+    assert first_link("<a download href=\"x.md\">l</a>") == "x.md"
+    assert shown("a <img hidden alt='Logo'>", 40) == "a [image: Logo]\n"
+}
+
+test "links find headings with small letters" {
+    let doc = parse("## H<sub>2</sub>O and x<sup>2</sup>\n")
+    assert doc.headings[0].title == "H₂O and x²" && find_section(doc, "h2o-and-x2") == .Some(0)
+}
+
+test "a list marker in code doesn't end the code" {
+    for code in ["```\n- ```\n```\n", "> ```\n> > ```\n> ```\n", "- > ```\n  > a\n  > ```\n", "  - ```\n    a\n  - b\n"] {
+        assert parse("$code\nafter[^1]\n\n[^1]: x\n").notes.len() == 1
+    }
+}
+
+test "formulas within a line use the letters there are" {
+    assert shown("$$E = mc^2$$, $$\\alpha_{i+1} \\leq \\sqrt{x+1}$$ and $$\\frac{a+b}{2}$$", 80) == "E = mc², αᵢ₊₁ ≤ √(x + 1) and (a + b)/2\n"
+    assert shown("$$`\\sum_{i=0}^n i`$$ $$-x$$ $$f'(x)$$ $$\\mathbb{R}^n$$ $$$$a$$$$ $$x^q$$", 80) == "∑ᵢ₌₀ⁿ i −x f′(x) ℝⁿ a x^q\n"
+    assert shown("$$a_1 * b_1 * c$$ **$$x$$**", 80) == "a₁ * b₁ * c x\n"
+}
+
+test "prices and code are not formulas" {
+    for text in ["$$5 or $$6", "a$$b$$c", "$$HOME/$$USER", "$$ x$$", "$$x $$y", "cost: $$5", "$$\\foo$$", "$$$$", "$$"] {
+        assert shown(text, 80) == "$text\n"
+    }
+    assert shown("`$$x^2$$` \\$$x^2$$", 80) == "$$x^2$$ $$x^2$$\n"
+}
+
+test "formulas on their own are drawn in full" {
+    let text = shown("$$$$\nx = \\frac{a}{b+1}\n$$$$\n", 21)
+    assert text == "            a\n     x = ───────\n          b + 1\n"
+    assert shown("$$$$\\sum_{i=1}^{n} i$$$$", 8) == "   n\n   ∑ i\n  i=1\n"
+    assert shown("- $$$$\n  a\n  $$$$\n\n> $$$$\n> b\n> $$$$\n", 20) == "• a\n\n▌ b\n"
+    assert shown("```math\nx^2\n```\n", 9).trim() == "x²"
+    assert shown("$$$$\na \\\\\nb\n$$$$\n", 9) == "    a\n    b\n"
+}
+
+test "matrices have tall brackets" {
+    let text = shown("$$$$\n\\begin{pmatrix} 1 & 2 \\\\ 3 & 4 \\\\ 5 & 6 \\end{pmatrix}\n$$$$\n", 8)
+    assert text == "⎛ 1  2 ⎞\n⎜ 3  4 ⎟\n⎝ 5  6 ⎠\n"
+}
+
+test "a formula that can't be drawn is shown as it is written" {
+    assert shown("$$$$\n\\foo{\n$$$$\n", 40) == " \\foo{\n"
+    assert shown("$$$$\nabcdefghijkl\n$$$$\n", 10).contains("abcdef")
+    assert shown("$$$$\na\n", 40) == "$$$$ a\n"
+    assert shown("text\n\n    $$$$\n    a\n    $$$$\n", 40) == "text\n\n $$$$\n a\n $$$$\n"
+}
+
+test "text after a formula keeps its line" {
+    let doc = parse("$$$$\n= a\n\n- b\n$$$$\n\nafter\n")
+    assert doc.blocks.len() == 2 && doc.lines == [2, 7] && doc.headings.is_empty()
+}
+
+test "flat fractions and roots can't be read two ways" {
+    assert shown("$$\\frac{1}{2}x$$ $$\\frac{1}{2x}$$ $$\\sqrt{2}x$$ $$\\sqrt{2x}$$ $$\\frac{a}{b}^2$$ $$\\frac{a}{\\text{total}}$$ $$\\frac{a_1}{12}$$", 90) == "1/2 x 1/(2x) √2 x √(2x) (a/b)² a/total a₁/12\n"
+}
+
+test "every tall bracket is drawn" {
+    let text = shown("$$$$\\left\\langle x^q \\right\\rangle$$$$", 20)
+    assert text.contains("⟨") && text.contains("⟩")
+}
+
+test "a formula ends in the list or quote it started in" {
+    assert shown("- $$$$\n  a\n$$$$\n\nlast\n", 40).ends_with("\nlast\n") && !shown("> $$$$\n> a\n$$$$\n\nlast\n", 40).contains("~")
+    assert shown("text\n\n    ~~~~~~\n    $$$$\n    a\n    $$$$\n", 40) == "text\n\n ~~~~~~\n $$$$\n a\n $$$$\n"
+    assert shown("<div>\n$$$$\nx\n$$$$\n</div>\n", 40) == "$$$$ x $$$$\n"
+}
+
+test "a found line of a formula is shown even if it has fewer rows" {
+    let app = sample_app("a\n\na\n\na\n\na\n\na\n\na\n\na\n\na\n\na\n\na\n\na\n\na\n\n\n$$$$\nx\n+\ny\n$$$$\n\n", 40, 8)
+    let block = app.doc.blocks.len() - 1
+    go_to_place(mut app, Place { query: "y", block, below: 2 })
+    assert app.top > 0
+}
+
+test "headings, links and images in HTML look as in Markdown" {
+    let doc = parse("<h1 align=\"center\">\n  <a href=\"https://a.b\"><img src=\"docs/logo.png\"></a><br>\n  My &copy; <i>Page</i>\n</h1>\n<p>One\n  two</p>\n")
+    assert doc.headings.len() == 1 && doc.headings[0].title == "[image: logo.png] My © Page" && doc.headings[0].level == 1
+    assert doc.blocks[0].pieces[0].link == "https://a.b" && doc.blocks[0].pieces[doc.blocks[0].pieces.len() - 1].italic
+    assert plain_text(doc.blocks[1].pieces) == "One two" && doc.lines == [2, 5]
+}
+
+test "lists, quotes, tables and code in HTML" {
+    assert shown("<ul>\n<li>One\n<li>Two\n<ol><li>In</li><li>Second</li></ol></li>\n</ul>\nafter\n", 40) == "• One\n• Two\n  1. In\n  2. Second\n\nafter\n"
+    assert shown("<blockquote>a<p>b</p></blockquote>\n<hr>\n", 8) == "▌ a\n▌\n▌ b\n\n────────\n"
+    assert shown("<table>\n<tr><th>N</th><th align=right>Size</th></tr>\n<tr><td>a</td><td align=right>1</td></tr>\n<tr><td>b</td></tr></table>\n", 40) == "N │ Size\n──┼─────\na │    1\nb │\n"
+    assert shown("<pre><code class=\"language-rust\">let x;\n\nif a &lt; b\n</code></pre>\n", 40) == " let x;\n\n if a < b\n"
+    assert shown("<div>1 < 2, <script>a>b</script><a title=\"x > y\">c</a> &#27;[1m</div>\n", 40) == "1 < 2, c [1m\n"
+}
+
+test "HTML that isn't closed or opened doesn't change what follows" {
+    for text in ["<ul><li>a\n\n", "<blockquote>a\n\n", "</ul></li></table></td>a\n\n", "<table><tr><td>a\n\n", "<h2>a\n\n", "<td>a</td>\n\n", "<li>a\n\n", "<b><i>a\n\n"] {
+        let doc = parse("${text}last\n\n- x\n")
+        assert doc.blocks[doc.blocks.len() - 2].rest.is_empty() && plain_text(doc.blocks[doc.blocks.len() - 2].pieces) == "last"
+        assert doc.lines[doc.lines.len() - 1] == 5
+    }
+}
+
+test "links find names given in HTML" {
+    let doc = parse("<a id=\"top\"></a>\n\none\n\n<!-- x --> <!-- y -->\n\n## <a name=\"Old\"></a>Two\n\n<p id=third>three</p>\n")
+    assert doc.blocks.len() == 3 && doc.headings[0].title == "Two"
+    assert find_anchor(doc, "top") == .Some(0) && find_anchor(doc, "old") == .Some(1) && find_anchor(doc, "third") == .Some(2) && find_anchor(doc, "x") is .None
+    let app = sample_app("[go](#end)\n\n${std.text.repeat("a\n\n", 20)}<a id=end></a>\n", 40, 8)
+    press(mut app, "l")
+    press(mut app, "\r")
+    assert app.top > 0 && app.notice.is_empty()
+    press(mut app, "\x7f")
+    assert app.top == 0
+}
+
+test "F goes forward to where backspace came from, also in other files" {
+    let app = sample_app("[go](#part-20)\n\n${long_document()}", 60, 10)
+    press(mut app, "l\r")
+    let there = app.top
+    press(mut app, "\x7f")
+    assert app.top == 0 && there > 0
+    press(mut app, "F")
+    assert app.top == there
+    app.open("other.md", parse("# Other"), "")
+    press(mut app, "B")
+    assert app.path == "test.md" && app.top == there
+    press(mut app, "F")
+    assert app.path == "other.md" && app.doc.headings[0].title == "Other"
+    press(mut app, "F")
+    assert app.notice == "Nothing to go forward to"
+    press(mut app, "BB")
+    assert app.path == "test.md" && app.top == 0
+    // A new jump leaves nothing to go forward to.
+    press(mut app, "l\rF")
+    assert app.notice == "Nothing to go forward to"
+}
+
+test "a colon goes to a line of the file or a part of the page" {
+    let app = sample_app(long_document(), 60, 10)
+    press(mut app, ":41")
+    assert screen(mut app, 60, 10).plain().contains(":41")
+    press(mut app, "\r")
+    assert app.doc.lines[app.page.rows[app.top].block] == 41 && app.mode == .Reading
+    press(mut app, ":100%\r")
+    assert app.top == max_top(app)
+    press(mut app, "\x7f")
+    assert app.doc.lines[app.page.rows[app.top].block] == 41
+    press(mut app, ":x%1\x7f\x7f")
+    assert app.mode == .Reading && app.doc.lines[app.page.rows[app.top].block] == 41
+    press(mut app, ":999999999\r")
+    assert app.top == max_top(app)
+    press(mut app, ":0\r")
+    assert app.top == 0
+    let empty = sample_app("", 60, 10)
+    press(mut empty, ":3\r")
+    assert empty.top == 0
+}
+
+test "a line in the middle of code or a long paragraph is found" {
+    let app = sample_app("\n\n```\n${std.text.repeat("code\n", 30)}```\n\n${std.text.repeat("word ", 200)}\n\n${std.text.repeat("x\n\n", 20)}", 40, 8)
+    press(mut app, ":20\r")
+    assert app.doc.lines[0] + app.page.rows[app.top].below == 20
+    press(mut app, ":36\r")
+    assert app.top == app.page.starts[1]
+}
+
+test "c copies the chosen link" {
+    let app = sample_app("[web](//x.org/a)", 60, 10)
+    press(mut app, "c")
+    assert app.copy is .None && app.notice.starts_with("Choose a link")
+    press(mut app, "lc")
+    assert app.copy == .Some("//x.org/a")
+    press(mut app, "\r")
+    assert app.browse == .Some("https://x.org/a")
+}
+
+test "only web addresses are handed to a browser" {
+    for url in ["https://a.b", "HTTP://a.b", "mailto:a@b.c"] { assert is_web_address(url) }
+    for url in ["file:///etc/passwd", "javascript:x", "-x", "ssh://a", "", "https:a"] { assert !is_web_address(url) }
+}
+
+test "tables in HTML keep everything in them" {
+    assert shown("<table>\n<tr><td>a</td></tr>\n\n<tr><td>b</td></tr>\n</table>\nafter\n", 40).contains("b\n")
+    let text = shown("<table><caption>Systems</caption><tr><td>Run</td><td><pre>make\n  all</pre></td></tr></table>\n", 40)
+    assert text == "Systems\n\nRun │ make\n    │   all\n────┼──────\n"
+    let inner = shown("<table><tr><td>a<table><tr><td>b</td></tr></table></td><td>c</td></tr><tr><td>d</td></tr></table>\n", 40)
+    assert inner.starts_with("a │ c\nb │\n") && inner.contains("d")
+}
+
+test "rows of a table in HTML know their line, and names in tables can be linked to" {
+    let doc = parse("one\n\n<table id=t>\n<thead>\n<tr><th id=\"h\">N</th></tr>\n</thead>\n\n</table>\n\n| a |\n|---|\n| <a id=x></a>b |\n")
+    assert doc.lines == [1, 3, 10] && doc.blocks[1].kind is .Table { below, .. } && below == [2]
+    assert find_anchor(doc, "t") == .Some(1) && find_anchor(doc, "h") == .Some(1) && find_anchor(doc, "x") == .Some(2)
+}
+
+test "names for links are read again when the file changes" {
+    let app = sample_app("one\n\ntwo\n", 40, 8)
+    assert !app.reload(parse("one\n\n<a id=x></a>\n\ntwo\n"))
+    assert find_anchor(app.doc, "x") == .Some(1)
+}
+
+test "z folds the section around the reader and opens it again" {
+    let app = sample_app("# T\n\nintro\n\n## A\n\none\n\n### A1\n\ntwo\n\n## B\n\nthree\n\n${std.text.repeat("x\n\n", 20)}", 40, 12)
+    press(mut app, "]z")
+    let text = app.page.to_text()
+    assert text.contains("A ⋯") && !text.contains("one") && !text.contains("two") && text.contains("three")
+    assert app.page.rows[app.top].text == "A ⋯"
+    // The next heading is the next one on the page.
+    press(mut app, "]")
+    assert app.doc.headings[section(app) ?? 9].title == "B"
+    press(mut app, "[z")
+    assert app.page.to_text().contains("two") && app.page.folds.is_empty()
+}
+
+test "Z folds every section, and headings from the contents open what they are in" {
+    let app = sample_app("# T\n\nintro\n\n## A\n\none\n\n### A1\n\ntwo\n\n## B\n\nthree\n", 40, 12)
+    press(mut app, "Z")
+    let text = app.page.to_text()
+    assert text.contains("intro") && text.contains("A ⋯") && text.contains("B ⋯") && !text.contains("one") && !text.contains("A1")
+    go_to_heading(mut app, 2)
+    assert app.page.to_text().contains("A1 ⋯") && !app.page.to_text().contains("two")
+    open_heading(mut app, 2)
+    assert app.page.to_text().contains("two") && !app.page.to_text().contains("three")
+    press(mut app, "ZZ")
+    assert !app.page.to_text().contains("three")
+    press(mut app, "Z")
+    assert app.page.to_text().contains("three") && app.page.to_text().contains("two")
+}
+
+const DETAILS: str = "first\n\n<details>\n<summary>More <i>text</i></summary>\n\nhidden **one**\n\n## Deep\n\nhidden two\n\n</details>\n\nlast\n\n<details open>\n\nshown\n\n</details>\n"
+
+test "details are closed as on GitHub, and Enter opens them" {
+    assert shown(DETAILS, 40).contains("▾ More text\n\nhidden one")
+    let app = sample_app(DETAILS, 40, 12)
+    let text = app.page.to_text()
+    assert text == "first\n\n▸ More text\n\nlast\n\n▾ Details\n\nshown\n"
+    press(mut app, "l\r")
+    assert app.page.to_text().contains("▾ More text\n\nhidden one") && app.notice.is_empty()
+    press(mut app, "\r")
+    assert app.page.to_text() == text
+    press(mut app, "\x1b[<0;6;3M")
+    assert app.page.to_text().contains("hidden one")
+}
+
+test "searching finds text in closed parts and keeps it open" {
+    let app = sample_app(DETAILS, 40, 12)
+    press(mut app, "/two")
+    assert app.matches.hits.len() == 1
+    press(mut app, "\x1b")
+    assert !app.page.to_text().contains("hidden")
+    press(mut app, "/two\r\x1b")
+    assert app.page.to_text().contains("hidden two") && app.query.is_empty()
+}
+
+test "links, lines and going back open closed parts" {
+    let app = sample_app("[go](#deep)\n\n$DETAILS", 40, 12)
+    press(mut app, "l\r")
+    assert app.page.to_text().contains("hidden two")
+    app = sample_app(DETAILS, 40, 12)
+    press(mut app, ":10\r")
+    assert app.page.to_text().contains("hidden two")
+}
+
+test "folds stay as they are when the file changes or the window does" {
+    let app = sample_app("# T\n\n## A\n\none\n\n## B\n\ntwo\n", 40, 12)
+    press(mut app, "]z")
+    assert !app.page.to_text().contains("one")
+    assert app.reload(parse("# T\n\nnew\n\n## A\n\none\n\n## B\n\ntwo\n"))
+    assert !app.page.to_text().contains("one") && app.page.to_text().contains("two") && app.page.to_text().contains("new")
+    let _ = screen(mut app, 30, 12)
+    assert app.page.width < 30 && !app.page.to_text().contains("one")
+}
+
+test "footnotes don't fold with the last section, and nothing breaks without sections" {
+    let app = sample_app("## A\n\none[^1]\n\n[^1]: note\n", 40, 12)
+    press(mut app, "]z")
+    assert !app.page.to_text().contains("one") && app.page.to_text().contains("note")
+    let empty = sample_app("", 40, 12)
+    press(mut empty, "zZ")
+    assert !empty.notice.is_empty()
+    for text in ["</details>\n\na", "<details>\n\na", "<details><summary>a", "<details><details>a</details></details>", "<details>\n</details>", "- <details>\n  <summary>a</summary>\n\n  b\n  </details>\n- c"] {
+        let app = sample_app(text, 40, 12)
+        press(mut app, "l\rl\rzZ")
+        assert !app.page.to_text().contains("details>")
+    }
+}
+
+test "a line of the file isn't taken for a footnote written above it" {
+    let app = sample_app("a[^1]\n\n[^1]: note\n\n${std.text.repeat("x\n\n", 30)}", 40, 8)
+    press(mut app, ":21\r")
+    assert app.doc.lines[app.page.rows[app.top].block] == 21
+}
+
+test "the help scrolls in a short window" {
+    let app = sample_app("a", 80, 12)
+    press(mut app, "?")
+    assert !screen(mut app, 80, 12).plain().contains("quit")
+    for _ in 0..30u64 { press(mut app, "j") }
+    assert app.mode == .Help && screen(mut app, 80, 12).plain().contains("quit")
+    press(mut app, "x")
+    assert app.mode == .Reading
+}
+
+test "arguments can come in any order" {
+    let read = read_options(["-w", "60", "a.md", "--color", "-p"])
+    assert read is .Some(o) && o.path == .Some("a.md") && o.width == .Some(60) && o.print && o.color
+    assert read_options([]) is .Some(none) && none.path is .None && none.width is .None && !none.print
+    assert read_options(["--width=90", "-"]) is .Some(piped) && piped.path == .Some("-") && piped.width == .Some(90)
+    assert read_options(["--", "-p"]) is .Some(named) && named.path == .Some("-p") && !named.print
+    let wrongs: Vec<Vec<str>> = [["-x"], ["a", "-x"], ["-w"], ["-w", "x"], ["-w", "3"], ["--width="], ["--"]]
+    for wrong in wrongs { assert read_options(wrong) is .None }
+}
+
+test "files with code are one block of it" {
+    let doc = read_document("src/main.rs", "# no heading\nlet x = 1;\n")
+    assert doc.headings.is_empty() && doc.blocks.len() == 1 && doc.blocks[0].kind is .Code { language, .. } && language == "rs"
+    assert layout(doc, 40, Theme {}).to_text() == " # no heading\n let x = 1;\n"
+    assert read_document("empty.py", "\n").blocks.is_empty()
+    assert read_document("LICENSE", "# A").headings.len() == 1 && read_document("a.md", "# A").headings.len() == 1 && read_document("a.txt", "# A").headings.len() == 1
+    assert code_language("Makefile") == "sh" && code_language("a.GO") == "go" && code_language(".gitignore").is_empty()
+    assert is_binary([0x89, 0x50, 0]) && !is_binary("text")
+}
+
+test "code in a file goes to the line that was asked for" {
+    let app = App.new("a.go", read_document("a.go", std.text.repeat("x := 1\n", 60)))
+    let _ = screen(mut app, 40, 10)
+    press(mut app, ":30\r")
+    assert app.page.rows[app.top].below == 29
+}
+
+test "languages without their own colors still have some" {
+    let page = layout(parse("```go\nx := \"text\" // note\n```\n"), 40, Theme {})
+    let colored = for s in page.rows[0].line.spans { if s.content.contains("text") { break s.style.fg == Theme {}.string } } else { false }
+    assert colored
+}
+
+test "printing with colors keeps the text and its width" {
+    let page = layout(parse("# T\n\na **b**\n\n```\nx\n```\n"), 12, Theme {})
+    let printed = page.to_ansi()
+    assert printed.contains("\x1b[") && printed.ends_with("\x1b[0m\n")
+    let plain = ""
+    let inside = false
+    for c in printed.chars() {
+        if c == 0x1b { inside = true } else if inside { if c == 'm' { inside = false } } else { std.text.push_scalar(mut plain, c) }
+    }
+    assert plain == " T \n\na b\n\n x          \n"
+}
+
+test "details end where they end, whatever is in them" {
+    let app = sample_app("<details><summary>x</summary>\n\nSome text</details>\n\nafter\n", 40, 12)
+    assert app.page.to_text() == "▸ x\n\nafter\n"
+    app = sample_app("<details>\n\n## H\n\nin\n\n</details>\n\nafter\n", 40, 12)
+    assert app.page.to_text() == "▸ Details\n\nafter\n"
+    press(mut app, "l\r")
+    assert app.page.to_text().contains("in\n") && app.page.to_text().contains("after") && app.page.folds.is_empty()
+    app = sample_app("## A\n\none\n\n<details><summary>x</summary>\n\n## Deep\n\nin\n\n</details>\n\ntwo\n\n## B\n", 40, 12)
+    press(mut app, "z")
+    assert app.page.to_text().starts_with("A ⋯") && !app.page.to_text().contains("in") && !app.page.to_text().contains("two") && app.page.to_text().contains("B")
+}
+
+test "a heading as the title of details is still a heading" {
+    let app = sample_app("<details><summary><h2>The Title</h2></summary>\n\nin\n\n</details>\n\n[go](#the-title)\n", 40, 12)
+    assert app.doc.headings.len() == 1 && app.doc.headings[0].title == "The Title" && app.page.to_text().starts_with("▸ The Title")
+    let _ = follow(mut app, "#the-title")
+    assert app.page.to_text().contains("in\n")
+}
+
+test "going up skips headings in closed parts" {
+    let app = sample_app("<details><summary>x</summary>\n\n## Deep\n\nin\n\n</details>\n\n${std.text.repeat("a\n\n", 12)}## B\n\n${std.text.repeat("b\n\n", 20)}", 40, 8)
+    press(mut app, "][")
+    assert app.top == 0 && !app.page.to_text().contains("Deep")
+}
+
+test "a part that a search opened can be closed at once" {
+    let app = sample_app(DETAILS, 40, 12)
+    press(mut app, "/hidden\r")
+    press(mut app, "gl\r")
+    assert !app.page.to_text().contains("hidden") && picked_url(app) is .Some(_)
+    press(mut app, "\r")
+    assert app.page.to_text().contains("hidden")
+    press(mut app, "c")
+    assert app.copy is .None
+}
+
+test "a line in details without a title opens them" {
+    let app = sample_app("a\n\n<details>\n\nin\n\n</details>\n", 40, 12)
+    press(mut app, ":5\r")
+    assert app.page.to_text().contains("in")
+}
+
+test "projects and files on GitHub and GitLab are read from where their text is" {
+    assert file_addresses("https://github.com/a/b")[0] == "https://raw.githubusercontent.com/a/b/HEAD/README.md" && file_addresses("https://github.com/a/b/").len() == 5
+    assert file_addresses("https://github.com/a/b.git#x")[0] == "https://raw.githubusercontent.com/a/b/HEAD/README.md"
+    assert file_addresses("https://github.com/a/b/blob/main/docs/x.md?plain=1#y") == ["https://raw.githubusercontent.com/a/b/main/docs/x.md"]
+    assert file_addresses("https://github.com/a/b/tree/main/docs")[0] == "https://raw.githubusercontent.com/a/b/main/docs/README.md"
+    assert file_addresses("https://gitlab.com/a/b/-/blob/main/x.md") == ["https://gitlab.com/a/b/-/raw/main/x.md"]
+    assert file_addresses("https://github.com/a/b/issues/1") == ["https://github.com/a/b/issues/1"]
+    assert file_addresses("https://x.org/a/b/c.md?v=1#s") == ["https://x.org/a/b/c.md?v=1"]
+}
+
+test "addresses can be typed in short" {
+    assert typed_address("github.com/a/b") == .Some("https://github.com/a/b") && typed_address("HTTPS://x.org/A.md") == .Some("https://x.org/A.md")
+    assert typed_address("docs/a.md") is .None && typed_address("github.com") is .None && typed_address("ftp://x") is .None
+    assert target_section("https://x.org/a.md#my%20part") == "my part" && target_section("https://x.org/a.md").is_empty()
+}
+
+test "links in a page from the web lead to the web" {
+    let raw = "https://raw.githubusercontent.com/a/b/main/docs/x.md"
+    assert resolve(raw, "y.md") == "https://raw.githubusercontent.com/a/b/main/docs/y.md"
+    assert resolve(raw, "../z z?.md") == "https://raw.githubusercontent.com/a/b/main/z%20z%3F.md"
+    assert resolve(raw, "/LICENSE") == "https://raw.githubusercontent.com/a/b/main/LICENSE"
+    assert resolve("https://x.org/a/b.md?v=/1", "/c.md") == "https://x.org/c.md" && resolve("https://x.org/a/b.md", "./c.md") == "https://x.org/a/c.md"
+    assert resolve("https://x.org", "../../c.md") == "https://x.org/c.md" && resolve("https://x.org/a.md", "ü.md") == "https://x.org/%C3%BC.md"
+    let app = App.new(raw, parse("[a](y.md#s) [b](#t)\n\n# T"))
+    let _ = screen(mut app, 40, 10)
+    press(mut app, "l\r")
+    assert app.request is .Some(r) && r.path == "https://raw.githubusercontent.com/a/b/main/docs/y.md" && r.section == "s"
+    press(mut app, "E")
+    assert app.edit is .None && app.notice.contains("from the web")
+}
+
+test "the files and the search stay in the folder while reading from the web" {
+    let app = App.new("https://x.org/a.md", parse("a"))
+    app.explorer.root = "/home/me"
+    let _ = screen(mut app, 80, 10)
+    press(mut app, "e")
+    assert app.explorer.root == "/home/me"
+}
+
+test "GitLab projects can be in groups in groups" {
+    assert file_addresses("https://gitlab.com/g/s/p/-/blob/main/x.md") == ["https://gitlab.com/g/s/p/-/raw/main/x.md"]
+    assert file_addresses("https://gitlab.com/g/s/p")[0] == "https://gitlab.com/g/s/p/-/raw/HEAD/README.md"
+    assert file_addresses("https://gitlab.com/a/b/blob/main/x.md") == ["https://gitlab.com/a/b/-/raw/main/x.md"]
+    assert file_addresses("https://gitlab.com/a/b/-/issues/1") == ["https://gitlab.com/a/b/-/issues/1"]
+}
+
+test "links from the top of a project skip its version" {
+    assert resolve("https://raw.githubusercontent.com/a/b/refs/heads/main/docs/x.md", "/LICENSE.md") == "https://raw.githubusercontent.com/a/b/refs/heads/main/LICENSE.md"
+    assert resolve("https://gitlab.com/g/s/p/-/raw/HEAD/docs/x.md", "/LICENSE.md") == "https://gitlab.com/g/s/p/-/raw/HEAD/LICENSE.md"
+    assert resolve("https://gitlab.com/g/s/p/-/raw/HEAD/docs/x.md", "y.md") == "https://gitlab.com/g/s/p/-/raw/HEAD/docs/y.md"
+}
+
+test "what comes after a question mark stays in links on the web" {
+    let app = App.new("https://x.org/a.md", parse("[a](guide.md?version=2#s)"))
+    let _ = screen(mut app, 40, 10)
+    press(mut app, "l\r")
+    assert app.request is .Some(r) && r.path == "https://x.org/guide.md?version=2" && r.section == "s"
+    let doc = read_document("https://x.org/main.py?v=1", "# not a heading\n")
+    assert doc.headings.is_empty() && doc.blocks.len() == 1
+}
+
+test "wiki links to files with code keep their name" {
+    assert target(first_link("[[main.c]]")) == .File { path: "./main.c", section: "" } && target(first_link("[[App.swift]]")) == .File { path: "./App.swift", section: "" }
+    assert target(first_link("[[Version 1.2]]")) == .File { path: "./Version 1.2.md", section: "" }
+}
+
+test "places are kept as lines, newest first" {
+    let places = read_places("bookmark\t12\tSet up\t/a b.md\nrecent\t3\t\t/c.md\noops\nrecent\tx\t\t/d.md\nother\t1\t\t/e.md\nrecent\t1\t\t\n")
+    assert places == [Known { path: "/a b.md", line: 12, title: "Set up", bookmark: true }, Known { path: "/c.md", line: 3 }]
+    assert read_places(write_places(places)) == places
+    places = change_places(places, PlaceChange { place: Known { path: "/x.md", line: 1 } })
+    places = change_places(places, PlaceChange { place: Known { path: "/c.md", line: 9 } })
+    assert places.len() == 3 && places[0].line == 9 && places[1].path == "/x.md"
+    places = change_places(places, PlaceChange { place: Known { path: "/a b.md", line: 12, bookmark: true }, remove: true })
+    assert places.len() == 2 && !places[0].bookmark
+    for i in 0..150u64 { places = change_places(places, PlaceChange { place: Known { path: "/$i.md", line: 1 } }) }
+    assert places.len() == MAX_RECENT && places[0].path == "/149.md"
+}
+
+priv fn placed(mut app: App, keys: str) needs { std.sys.Fs } {
+    for event in batatui.decode_events(keys) { let _ = app.handle(event); let _ = update_places(mut app) }
+}
+
+test "bookmarks and recent files are listed, opened and removed" {
+    provide { std.sys.MemFs } {
+        let app = App.new("/w/a.md", parse(long_document()))
+        app.config = "/c"
+        let _ = screen(mut app, 100, 12)
+        placed(mut app, "]]m")
+        assert app.notice.contains("Bookmark set") && app.places == [Known { path: "/w/a.md", line: 9, title: "Part 3", bookmark: true }]
+        app.open("/w/b.md", parse("# Other"), "")
+        assert !update_places(mut app)
+        let other = App.new("/w/c.md", parse(long_document()))
+        other.config = "/c"
+        placed(mut other, "m")
+        placed(mut app, "r")
+        assert app.places.len() == 3
+        let list = screen(mut app, 100, 12).plain()
+        assert list.contains("★ c.md  Part 1") && list.contains("★ a.md  Part 3") && list.contains("/w") && list.contains("d remove")
+        placed(mut app, "j\r")
+        assert app.mode == .Reading && app.request is .Some(r) && r.path == "/w/a.md" && r.line == 9
+        placed(mut app, "rd")
+        assert listed_places(app)[0].path == "/w/a.md" && read_places(clean(std.sys.Fs.read("/c/places")?)).len() == 2
+        placed(mut app, "\x1b")
+        assert app.mode == .Reading
+    }
+}
+
+test "a file opens again where the reader left it" {
+    let app = App.new("/w/a.md", parse(long_document()))
+    app.places = [Known { path: "/w/a.md", line: 41, title: "Part 11", bookmark: false }]
+    return_to_place(mut app)
+    let _ = screen(mut app, 60, 12)
+    assert app.top > 0 && app.page.rows[app.top].text.contains("Part 11") && app.notice.contains("Back where you left")
+    press(mut app, "m")
+    assert app.places.len() == 1 && app.notice.contains("no home folder")
+    let pipe = App.new("/w/(pipe)", parse(long_document()))
+    leave_page(mut pipe)
+    let web = App.new("https://x.org/a.md?key=1", parse(long_document()))
+    leave_page(mut web)
+    assert pipe.place_changes.is_empty() && web.place_changes.is_empty()
+}
+
+test "a bookmark in this file is a jump that can be undone" {
+    let app = App.new("/w/a.md", parse(long_document()))
+    app.config = "/c"
+    let _ = screen(mut app, 60, 12)
+    press(mut app, "]]]mgr\r")
+    assert app.mode == .Reading && app.request is .None && app.page.rows[app.top].text.contains("Part 4")
+    press(mut app, "B")
+    assert app.top == 0
+    press(mut app, "]]]m")
+    assert app.notice == "Bookmark removed" && app.places.is_empty()
+}
+
+test "settings are read, and mistakes are reported with their line" {
+    assert read_settings(SETTINGS_TEXT) == Settings {}
+    assert read_settings("width = 72 # narrow\ncontents=true\n\nline_numbers = true\nmouse = false\npictures = false\nremember = false") == Settings { width: 72, contents: true, line_numbers: true, mouse: false, pictures: false, remember: false }
+    assert read_settings("\nwidth = 3").problem == "Settings, line 2: width needs a number from 8 to 1000"
+    assert read_settings("mouse = no\nwidth = 90") == Settings { width: 90, problem: "Settings, line 1: mouse needs true or false" }
+    assert read_settings("colour = 1").problem.contains("no setting called colour") && read_settings("mouse").problem.contains("true or false")
+}
+
+test "the settings file is made once, and used when it changes" {
+    provide { std.sys.MemFs } {
+        let app = sample_app("```\nx\n```", 140, 10)
+        app.config = "/c"
+        load_settings(mut app)
+        press(mut app, ",")
+        open_settings(mut app)
+        assert app.edit is .Some(e) && e.path == "/c/settings.toml" && clean(std.sys.Fs.read("/c/settings.toml")?) == SETTINGS_TEXT
+        std.sys.write_text("/c/settings.toml", "width = 60\nline_numbers = true\n")?
+        press(mut app, ",")
+        open_settings(mut app)
+        load_settings(mut app)
+        let _ = screen(mut app, 140, 10)
+        assert app.page.width == 60 && app.page.to_text().contains("1 x")
+        press(mut app, "#")
+        load_settings(mut app)
+        let _ = screen(mut app, 140, 10)
+        assert !app.page.to_text().contains("1 x")
+        app.fixed_width = true
+        app.max_width = 40
+        load_settings(mut app)
+        assert app.max_width == 40
+    }
+}
+
+test "lines of code have numbers, but not in the search or in a narrow window" {
+    let source = "```\n${std.text.repeat("ab\n", 11)}${std.text.repeat("c", 40)}\n```"
+    let page = layout_folded(parse(source), 30, Theme {}, [], CodeLook { numbers: true })
+    assert page.rows[0].text == "ab" && page.to_text().starts_with("  1 ab\n") && page.to_text().contains(" 12 ccc") && page.to_text().contains("\n   ↪ccc")
+    assert layout_folded(parse(source), 16, Theme {}, [], CodeLook { numbers: true }).to_text().starts_with(" ab\n")
+    for r in page.rows { assert batatui.width(r.text) + r.indent <= 30 }
+}
+
+test "without remembering, only bookmarks are kept" {
+    let app = App.new("/w/a.md", parse(long_document()))
+    app.config = "/c"
+    app.settings.remember = false
+    app.places = [Known { path: "/w/a.md", line: 41 }]
+    return_to_place(mut app)
+    leave_page(mut app)
+    assert app.top == 0 && app.place_changes.is_empty()
+    press(mut app, "m")
+    assert app.place_changes.len() == 1
+}
+
+test "headings that can't reach the top have bookmarks of their own" {
+    let app = App.new("/w/a.md", parse("# A\n\n## B\n\n## C\n"))
+    app.config = "/c"
+    let _ = screen(mut app, 60, 20)
+    press(mut app, "]m]m")
+    assert app.places.len() == 2 && app.places[0].line == 5 && app.places[0].title == "C" && app.places[1].line == 3
+    press(mut app, "grj\rm")
+    assert app.notice == "Bookmark removed" && app.places == [Known { path: "/w/a.md", line: 5, title: "C", bookmark: true }]
+}
+
+test "the Windows console sends the mouse only if blt uses it" {
+    let edit = std.sys.WIN_ENABLE_QUICK_EDIT_MODE
+    let keys = std.sys.WIN_ENABLE_EXTENDED_FLAGS | std.sys.WIN_ENABLE_VIRTUAL_TERMINAL_INPUT
+    assert reading_mode(edit, true, edit) == (keys | WIN_MOUSE_INPUT)
+    assert reading_mode(keys | WIN_MOUSE_INPUT, false, edit) == (keys | edit) && reading_mode(0, false, 0) == keys
+}
+
+test "the list and the notices follow the settings" {
+    let app = App.new("/w/a.md", parse(long_document()))
+    app.places = [Known { path: "/w/a.md", line: 41 }, Known { path: "/w/b.md", line: 1 }, Known { path: "/w/c.md", line: 1, bookmark: true }]
+    assert listed_places(app).len() == 2
+    use_settings(mut app, Settings { problem: "Settings, line 1: oops" })
+    return_to_place(mut app)
+    assert app.top > 0 && app.notice == "Settings, line 1: oops"
+    app.settings.remember = false
+    assert listed_places(app) == [Known { path: "/w/c.md", line: 1, bookmark: true }]
+}
+
+/// A picture with a red upper half and a blue lower half.
+priv fn flag(w: u64, h: u64) -> image.Image {
+    let pixels: Vec<u8> = []
+    for y in 0..h { for _ in 0..w { pixels.push(if y < h / 2 { 255 } else { 0 }); pixels.push(0); pixels.push(if y < h / 2 { 0 } else { 255 }); pixels.push(255) } }
+    image.Image { w: w.to_u32(), h: h.to_u32(), pixels }
+}
+
+test "a paragraph with only pictures draws them" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/w/my art")?
+        std.sys.Fs.write("/w/my art/flag.png", image.png_encode(flag(160, 80))?)?
+        let app = App.new("/w/a.md", parse("before\n\n![A flag](my%20art/flag.png)\n\n![](gone.png) ![b](https://x.org/b.png)\n\ntext ![A flag](my%20art/flag.png)\n\nafter\n"))
+        let _ = screen(mut app, 60, 20)
+        assert app.page.to_text().contains("[image: A flag]\n\n[image: ] [image: b]")
+        let loads: u64 = 0
+        while load_pictures(mut app) { loads += 1 }
+        assert loads == 2 && app.pictures_done
+        // 160 pixels are 20 columns, and a cell is twice as high as it is wide.
+        let row = std.text.repeat("▀", 20)
+        assert app.page.to_text() == "before\n\n$row\n$row\n$row\n$row\n$row\nA flag\n\n[image: ] [image: b]\n\ntext [image: A flag]\n\nafter\n"
+        assert app.page.rows[2].line.spans[1].style.fg == .Rgb(255, 0, 0) && app.page.rows[6].line.spans[1].style.bg == .Rgb(0, 0, 255)
+        assert app.page.rows[2].text.is_empty() && !load_pictures(mut app)
+        // It is still there after an edit, and read again only when its file changes.
+        assert app.reload(parse("before!\n\n![A flag](my%20art/flag.png)\n")) && app.page.to_text().contains(row)
+        assert !load_pictures(mut app)
+        use_settings(mut app, Settings { pictures: false })
+        assert !load_pictures(mut app) && app.page.to_text().contains("[image: A flag]")
+    }
+}
+
+test "pictures keep their shape and stay in their place" {
+    assert fit_picture(400, 200, 100, 60) == (100, 50) && fit_picture(100, 400, 100, 60) == (15, 60) && fit_picture(5, 5000, 100, 60) == (1, 60) && fit_picture(3, 2, 100, 60) == (3, 2)
+    assert picture_path("/w/a.md", "../b.png?raw=true") == "/b.png" && picture_path("/w/a.md", "https://x.org/b.png").is_empty() && picture_path("/w/a.md", "DATA:image/png;base64,x").is_empty() && picture_path("/w/a.md", "//x.org/b.png").is_empty()
+    let picture = Picture { source: "f.png", image: flag(80, 40), w: 640, h: 320 }
+    let doc = parse("- one\n\n  <a href=\"x.md\"><img src=\"f.png\" width=\"80\" alt=\"Flag\"></a>\n")
+    doc.pictures = [picture]
+    let page = layout(doc, 30, Theme {})
+    assert page.to_text() == "• one\n\n  ▀▀▀▀▀▀▀▀▀▀\n  ▀▀▀▀▀▀▀▀▀▀\n  ▀▀▀▀▀▀▀▀▀▀\n  Flag\n"
+    assert page_links(page).len() == 1 && page_links(page)[0].url == "x.md"
+}
+
+test "files that are no pictures keep the description" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/w")?
+        std.sys.write_text("/w/bad.png", "nope")?
+        std.sys.Fs.write("/w/badge.png", image.png_encode(flag(90, 20))?)?
+        std.sys.write_text("/w/words.svg", "<svg xmlns='http://www.w3.org/2000/svg' width='80' height='80'><text x='1' y='9'>hi</text></svg>")?
+        std.sys.write_text("/w/box.svg", "<svg xmlns='http://www.w3.org/2000/svg' width='80' height='80'><rect width='80' height='80' fill='#00ff00'/></svg>")?
+        let app = App.new("/w/a.md", parse("![a](bad.png)\n\n![b](badge.png)\n\n![c](words.svg)\n\n![d](box.svg)\n"))
+        while load_pictures(mut app) {}
+        assert app.page.to_text().starts_with("[image: a]\n\n[image: b]\n\n[image: c]\n\n▀▀▀▀▀▀▀▀▀▀\n") && app.page.rows[6].line.spans[1].style.fg == .Rgb(0, 255, 0)
+        let web = App.new("https://x.org/a.md", parse("![d](/w/box.svg)\n"))
+        assert !load_pictures(mut web) && web.pictures_done
+    }
+}
+
+test "photos are turned as the camera was held" {
+    // A JPEG header with the tag for the orientation, in both byte orders.
+    let big: Vec<u8> = [0xff, 0xd8, 0xff, 0xe1, 0, 30, 'E', 'x', 'i', 'f', 0, 0, 'M', 'M', 0, 42, 0, 0, 0, 8, 0, 1, 1, 0x12, 0, 3, 0, 0, 0, 1, 0, 6, 0, 0]
+    let little: Vec<u8> = [0xff, 0xd8, 0xff, 0xe0, 0, 4, 1, 1, 0xff, 0xe1, 0, 30, 'E', 'x', 'i', 'f', 0, 0, 'I', 'I', 42, 0, 8, 0, 0, 0, 1, 0, 0x12, 1, 3, 0, 1, 0, 0, 0, 8, 0, 0, 0]
+    assert orientation(big) == 6 && orientation(little) == 8 && orientation([1, 2, 3, 4]) == 1 && orientation([0xff, 0xd8, 0xff, 0xe1, 0, 30, 'E', 'x']) == 1
+    // Red above blue. After a quarter turn to the right, red is on the right.
+    let photo = turned(flag(4, 2), 6)
+    assert photo.w == 2 && photo.h == 4 && pixel(photo, 0, 0) == .Rgb(0, 0, 255) && pixel(photo, 1, 3) == .Rgb(255, 0, 0)
+    assert pixel(turned(flag(4, 2), 8), 0, 0) == .Rgb(255, 0, 0) && pixel(turned(flag(4, 2), 3), 0, 0) == .Rgb(0, 0, 255) && turned(flag(4, 2), 1).pixels == flag(4, 2).pixels
+}
+
+test "small pictures and icons keep the description" {
+    let picture = Picture { source: "f.png", image: flag(80, 40), w: 640, h: 320 }
+    for tag in ["<img src='f.png' alt='x' width='16'>", "<img src='f.png' alt='x' height='20'>"] {
+        let doc = parse("$tag\n")
+        doc.pictures = [picture.clone()]
+        assert layout(doc, 60, Theme {}).to_text() == "[image: x]\n"
+    }
+    let doc = parse("<img src='f.png' alt='x' height='40'>\n")
+    doc.pictures = [picture]
+    assert layout(doc, 60, Theme {}).to_text().starts_with("▀▀▀▀▀▀▀▀▀▀\n▀")
+    assert picture_path("/w/a.md", "logo.png#gh-dark-mode-only") == "/w/logo.png"
+}
+
+test "pictures stay off when going back" {
+    let app = App.new("/w/a.md", parse("![x](f.png)\n"))
+    app.doc.pictures = [Picture { source: "f.png", image: flag(80, 40), w: 640, h: 320 }]
+    app.open("/w/b.md", parse("b"), "")
+    use_settings(mut app, Settings { pictures: false })
+    press(mut app, "B")
+    assert app.path == "/w/a.md" && app.page.to_text() == "[image: x]\n"
+}
+
+priv fn mermaid_page(source: str, width: u64) -> str { shown("```mermaid\n$source\n```", width) }
+
+test "flowcharts are drawn with boxes and arrows" {
+    let page = mermaid_page("flowchart TD\nA[Start] --> B{Is it?}\nB -->|Yes| C(Fine)", 40)
+    let lines: Vec<str> = []
+    for l in page.split("\n") { if !l.trim().is_empty() { lines.push(l.trim().clone()) } }
+    assert lines[0] == "┌───────┐" && lines[1] == "│ Start │" && page.contains("▼") && page.contains("╱────────╲") && page.contains("Yes") && page.contains("│ Fine │") && page.contains("╰──────╯")
+    let group = mermaid_page("graph LR\nsubgraph one [Group one]\nA --> B\nend\nB -.-> C", 60)
+    assert group.contains("┌─ Group one ─") && group.contains("►│ B │") && group.contains("┄") && group.contains("►│ C │")
+}
+
+test "state and class diagrams have their own marks" {
+    let states = mermaid_page("stateDiagram-v2\n[*] --> Idle\nIdle --> [*]: stop", 40)
+    assert states.contains("●") && states.contains("◉") && states.contains("stop") && states.contains("│ Idle │")
+    let classes = mermaid_page("classDiagram\nAnimal <|-- Dog\nAnimal : +eat() void\nDog *-- Tail", 50)
+    assert classes.contains("△") && classes.contains("◆") && classes.contains("│ +eat() void │") && classes.contains("├─────────────┤")
+}
+
+test "sequence diagrams have a line for everyone" {
+    assert mermaid_page("sequenceDiagram\nAlice->>Bob: Hello\nBob-->>Alice: Hi", 24) == "
+   ┌───────┐ ┌─────┐
+   │ Alice │ │ Bob │
+   └───────┘ └─────┘
+       │ Hello  │
+       ├───────►┤
+       │  Hi    │
+       ├◄┄┄┄┄┄┄┄┤
+       │        │
+"[1..]
+    let all = mermaid_page("sequenceDiagram\nautonumber\nactor A\nloop Often\nA->>B: one\nB->>B: two\nend\nalt yes\nB-xA: no\nelse\nNote over A,B: hm<br>ok\nend", 60)
+    assert all.contains("─ loop Often ─") && all.contains("1. one") && all.contains("2. two") && all.contains("─ else ─") && all.contains("×") && all.contains("hm") && all.contains("ok")
+}
+
+test "pie charts are bars" {
+    assert mermaid_page("pie showData title Pets\n\"Dogs\" : 3\n\"Cats\" : 1", 30).contains("Dogs  ████") && mermaid_page("pie\n\"Dogs\" : 3\n\"Cats\" : 1", 30).contains("25%")
+}
+
+test "diagrams that can't be drawn show their source" {
+    for source in ["flowchart TD\nA[", "gantt\ntitle x", "sequenceDiagram\nA->>B: ${std.text.repeat("x", 60)}", ""] {
+        assert mermaid_page(source, 40).replace("↪", "").replace("\n", "").contains(source.split("\n")[0])
+    }
+}
+
+test "long text in a diagram wraps in its box" {
+    let page = mermaid_page("graph LR\nA[${std.text.repeat("long ", 20)}] --> B", 40)
+    assert page.contains("│ long long long long long │") && page.contains("│ B │")
+}
+
+test "diagrams stay within the page, whatever is in them" {
+    let sources: Vec<str> = [
+        "graph TD\nA[漢字の箱] --> B[\"#27;[31mred\"]\nA --> A\nB --> C & D & E\nC --> A\nE -.-> D"
+        "graph BT\nA --o B\nB --x C\nC <--> A"
+        "graph RL\nsubgraph s\nA\nend\ns --> B\nB --> s"
+        "sequenceDiagram\nparticipant 漢 as 漢字\nNote left of 漢: left\nNote right of 漢: right\n漢->>漢: self\nrect rgb(1,2,3)\nopt x\n漢->>B: \nend\nend"
+        "stateDiagram-v2\nstate f <<fork>>\n[*] --> f\nf --> A\nf --> B\nstate A {\n[*] --> x\n}"
+    ]
+    for source in sources {
+        for width in [30u64, 60, 100] {
+            for line in mermaid_page(source, width).split("\n") { assert batatui.width(line) <= width && !line.contains("\x1b") && !line.contains("\0") }
+        }
+    }
+    assert mermaid_page("graph TD\nA --> B", 40).contains("▼") && shown("- one\n\n  ```mermaid\n  graph TD\n  A --> B\n  ```", 40).contains("\n  ┌───┐\n")
+}
+
+priv fn typed(events: Vec<batatui.Event>) -> str {
+    let out = ""
+    for e in events { if e is .Key(k) { out.push(k) } else { out.push("?") } }
+    out
+}
+
+test "the terminal says its color between the keys" {
+    let input = Input.new()
+    assert typed(input.add(std.bytes.of_str("j\x1b]11;rgb:ffff/fafa/f0f0\x1b\\k"), 0)) == "jk" && input.light is .Some(true)
+    // In two parts, and then without its end.
+    assert input.add(std.bytes.of_str("\x1b]1"), 0).is_empty() && typed(input.add(std.bytes.of_str("1;rgb:00/0/1010\x07q"), 0)) == "q" && input.light is .Some(false)
+    assert input.add(std.bytes.of_str("\x1b]11;rgb:ff"), 0).is_empty() && input.wait(CODE_NS * 2).is_empty() && !input.is_waiting()
+    assert typed(input.add(std.bytes.of_str("\x1b]11;rgb:ff\x03"), 0)) == "\x03"
+    // A paste stays as it is.
+    let _ = input.add(std.bytes.of_str("\x1b[200~\x1b]11;rgb:ff/ff/ff\x07\x1b[201~"), 0)
+    assert input.light is .Some(false)
+    assert is_light("rgba:f/f/f/f") is .Some(true) && is_light("rgb:12/34") is .None && is_light("rgb:zz/00/00") is .None && is_light("?") is .None && is_light("rgb://") is .None
+}
+
+test "a light terminal gets its own theme" {
+    provide { std.sys.MemFs } {
+        let app = sample_app("# A", 40, 10)
+        app.config = "/c"
+        start_theme(mut app)
+        assert app.wearing.name == "blood"
+        use_settings(mut app, read_settings("light_theme = \"bone\""))
+        assert app.asks_color && app.settings.light_theme == "bone"
+        assert set_light(mut app, true) && app.wearing.name == "bone" && !set_light(mut app, true)
+        // A choice counts right away, and says what happens next time.
+        press(mut app, "T")
+        let _ = update_themes(mut app)
+        press(mut app, "G\r")
+        let _ = update_themes(mut app)
+        assert app.wearing.name == "iron" && app.notice.contains("still start with bone")
+        assert set_light(mut app, false) && app.wearing.name == "iron"
+    }
+    assert read_settings("light_theme = a b").problem.contains("name of a theme") && read_settings("light_theme = \"\"") == Settings {}
+}
+
+test "diagrams keep their titles and the names of their parts" {
+    let flow = mermaid_page("---\ntitle: Login flow\n---\nflowchart TD\nA --> B", 40)
+    assert flow.contains("Login flow") && flow.contains("│ A │")
+    let steps = mermaid_page("sequenceDiagram\ntitle: A title that is long\npar one\nA->>B: x\nand two and quite a bit more than that\nB->>A: y\nend\ncritical a\nA->>B: z\noption b\nB->>A: w\nend", 60)
+    assert steps.contains("A title that is long") && steps.contains("─ and two and quite a bit more than that ─") && steps.contains("─ option b ─") && steps.contains("─ critical a ─")
+    // Too narrow for the text of the frame.
+    assert mermaid_page("sequenceDiagram\nloop Every minute until the server answers\nA->>B: x\nend", 30).contains("sequenceDiagram")
+}
+
+test "states that split and join have marks" {
+    let choice = mermaid_page("stateDiagram-v2\nstate pending <<choice>>\nA --> pending\npending --> B: yes\npending --> C: no", 60)
+    assert choice.contains("◇") && !choice.contains("◉") && !choice.contains("●")
+    assert mermaid_page("stateDiagram-v2\ndirection LR\nstate f <<fork>>\nA --> f\nf --> B\nf --> C", 80).contains("┃")
+    assert mermaid_page("stateDiagram-v2\nstate f <<fork>>\nA --> f\nf --> B\nf --> C", 80).contains("━━━")
+}
+
+test "a place in a diagram is about the same line of its source" {
+    let page = layout(parse("```mermaid\ngraph TD\nA --> B\nB --> C\nC --> D\n```\n"), 40, Theme {})
+    let last: u64 = 0
+    for r in page.rows { assert r.below >= last && r.below < 4; last = r.below }
+    assert last == 3
+}
+
+test "every option can be completed" {
+    for shell in ["bash", "zsh", "fish"] {
+        let script = completions(shell) ?? ""
+        for line in USAGE.split("\n") {
+            let at = line.find("--") ?? line.len()
+            if !line.starts_with("  ") || at == line.len() { continue }
+            let end = line.find_from(" ", at) ?? line.len()
+            // fish has them without the dashes.
+            assert script.contains(if shell == "fish" { "-l ${line[at + 2..end]} " } else { line[at..end].clone() })
+        }
+    }
+    assert completions("tcsh") is .None
+}
+
+test "the names of themes have each one once" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/c/themes") ?? ()
+        for name in ["bone", "ash"] { std.sys.write_text("/c/themes/$name.toml", "text = \"#ffffff\"") ?? () }
+        assert theme_names("/c") == ["ash", "blood", "bone", "bruise", "iron"] && theme_names("") == ["blood", "bone", "bruise", "iron"]
+    }
+}
+
+test "settings wait while the reader chooses a theme" {
+    provide { std.sys.MemFs } {
+        let app = sample_app("# A", 40, 10)
+        app.config = "/c"
+        start_theme(mut app)
+        app.light = true
+        std.sys.Fs.make_dir_all("/c") ?? ()
+        press(mut app, "T")
+        let _ = update_themes(mut app)
+        std.sys.write_text("/c/settings.toml", "light_theme = bone") ?? ()
+        let watch = Watch {}
+        for _ in 0..3u64 { assert !check_settings(mut app, mut watch) }
+        press(mut app, "q")
+        for _ in 0..3u64 { let _ = check_settings(mut app, mut watch) }
+        assert app.wearing.name == "bone"
+    }
+}
+
+test "links to folders open the explorer" {
+    let app = sample_app("# A\n\n[a](docs/api/) and [b](..)\n\n## B\n", 100, 10)
+    app.path = "/w/a.md"
+    app.explorer.root = "/w"
+    press(mut app, "l\r")
+    assert app.request is .Some(r) && r.path == "/w/docs/api"
+    show_folder(mut app, "/w/docs/api")
+    assert app.files && app.mode == .Files && app.explorer.root == "/w/docs/api"
+    show_folder(mut app, "/other")
+    assert app.explorer.root == "/other"
+    close_files(mut app)
+    assert app.explorer.root == "/w" && app.mode == .Reading
+    // The contents take the place of the files.
+    show_folder(mut app, "/other")
+    toggle_contents(mut app)
+    assert !app.files && app.explorer.root == "/w"
+    // There is no list of files on the web.
+    let web = sample_app("[a](docs/)", 100, 10)
+    web.path = "https://example.com/a.md"
+    press(mut web, "l\r")
+    assert web.request is .None && web.notice.contains("from the web")
+}
+
+priv fn task_app(source: str) -> App needs { std.sys.Fs } {
+    std.sys.Fs.make_dir_all("/w") ?? ()
+    std.sys.write_text("/w/a.md", source) ?? ()
+    let app = sample_app(source, 60, 12)
+    app.path = "/w/a.md"
+    app
+}
+
+priv fn text_of(path: str) -> str needs { std.sys.Fs } {
+    let bytes: Vec<u8> = std.sys.Fs.read(path) catch { std.sys.IoError { .. } => [] }
+    std.text.from_utf8_lossy(bytes)
+}
+
+test "enter checks a task in the file and clears it again" {
+    provide { std.sys.MemFs } {
+        let source = "# Tasks\r\n\r\n- [ ] one [link](b.md)\r\n- plain\r\n  > 1. [X] two\r\n\r\n[ ] no task\r\n"
+        let app = task_app(source)
+        press(mut app, "l\r")
+        tick_task(mut app)
+        assert text_of("/w/a.md") == source.replace("[ ] one", "[x] one") && app.notice == "Checked" && app.page.to_text().contains("☑ one") && !app.updated
+        press(mut app, "\r")
+        tick_task(mut app)
+        assert text_of("/w/a.md") == source && app.page.to_text().contains("☐ one")
+        // The link, and then the box in the quote.
+        press(mut app, "ll\r")
+        tick_task(mut app)
+        assert text_of("/w/a.md") == source.replace("[X]", "[ ]")
+    }
+}
+
+test "a file that changed in the meantime isn't written" {
+    provide { std.sys.MemFs } {
+        let app = task_app("- [ ] one\n- [ ] two\n")
+        std.sys.write_text("/w/a.md", "- [ ] new\n- [ ] one\n- [ ] two\n") ?? ()
+        press(mut app, "l\r")
+        tick_task(mut app)
+        assert text_of("/w/a.md") == "- [ ] new\n- [ ] one\n- [ ] two\n" && app.notice.contains("has changed")
+        // Lines that only moved are found again.
+        std.sys.write_text("/w/a.md", "\n\n- [ ] one\n- [ ] two\n") ?? ()
+        press(mut app, "\r")
+        tick_task(mut app)
+        assert text_of("/w/a.md") == "\n\n- [x] one\n- [ ] two\n"
+        let _ = std.sys.Fs.remove("/w/a.md") ?? ()
+        press(mut app, "\r")
+        tick_task(mut app)
+        assert app.notice.contains("Can't change the file") && !(std.sys.Fs.exists("/w/a.md") ?? true)
+    }
+}
+
+test "only boxes of tasks can be checked" {
+    // A link in the text can't pass for a box.
+    let app = sample_app("[a](\x01task:0) and [b](&#1;task:0) and [c](%01task:0)\n\n- [ ] x", 60, 10)
+    for link in page_links(app.page) { assert find_task(link.url) is .None || link.spots[0].row == 2 }
+    let web = sample_app("- [ ] x", 60, 10)
+    web.path = "https://example.com/a.md"
+    press(mut web, "l\r")
+    assert web.tick is .None && web.notice.contains("from the web")
+    press(mut web, "c")
+    assert web.copy is .None
+}
+
+test "boxes are found after a byte order mark, in footnotes and in details" {
+    provide { std.sys.MemFs } {
+        for source in ["\u{feff}- [ ] one\n", "Text[^1].\n\n[^1]: - [ ] one\n", "<details>\n\n- [ ] one\n- two\n\n</details>\n", "- a\n\n  <details>\n\n  > - [ ] one\n\n  </details>\n"] {
+            let app = task_app(source)
+            press(mut app, "Z")
+            for f in mut app.doc.folds { f.closed = false }
+            update_folds(mut app)
+            let found = false
+            for link in page_links(app.page) { if find_task(link.url) is .Some(block) { found = true; app.tick = .Some(block) } }
+            tick_task(mut app)
+            assert found && text_of("/w/a.md") == source.replace("[ ]", "[x]")
+        }
+    }
+}
+
+test "a made-up title of details has no list marker" {
+    assert shown("<details open>\n\n- [ ] one\n- two\n\n</details>\n", 40).contains("▾ Details\n") && shown("<details open>\n\n- [ ] one\n- two\n\n</details>\n", 40).contains("☐ one\n• two")
+    assert shown("- a\n\n  <details open>\n\n  - b\n\n  </details>\n", 40).contains("  ▾ Details\n")
+}
+
+test "a diff from a pipe is shown in color" {
+    let doc = read_document("/w/(pipe)", std.bytes.of_str(SAMPLE_DIFF))
+    let green = sign_style(Theme {}, .Added).bg
+    assert green is .Rgb(r, g, b) && layout(doc, 60, Theme {}).to_ansi().contains("48;2;$r;$g;${b}m")
+    assert is_diff("commit 0123456789\n\n    x\n\ndiff --combined a.md\n") && is_diff("diff --cc a.md\n") && is_diff("--- a\n+++ b\n@@ -1 +1 @@\n") && !is_diff("---\ntitle: x\n---\n") && !is_diff("commit to it\n")
+    assert read_document("/w/a.patch", std.bytes.of_str(SAMPLE_DIFF)).diff && !read_document("/w/a.md", std.bytes.of_str(SAMPLE_DIFF)).diff && !read_document("/w/a.diff", std.bytes.of_str("nothing\n")).diff
+}
+
+test "wide code can stay whole and move sideways" {
+    let source = "# Wide\n\n```\nabcdefghijklmnopqrstuvwxyz0123456789漢字ABCDEFGHIJ\nshort\n```\n\n```\nsmall block\n```\n"
+    let app = sample_app(source, 34, 16)
+    assert screen(mut app, 34, 16).plain().contains("↪")
+    press(mut app, "\x1b[C")
+    assert app.shift == 0 && app.notice.contains("Press w")
+    press(mut app, "w")
+    let start = screen(mut app, 34, 16).plain()
+    assert !start.contains("↪") && start.contains(" abcdefghijklmnopqrstuvwxyz01›") && start.contains("short")
+    press(mut app, "\x1b[C")
+    let moved = screen(mut app, 34, 16).plain()
+    // Everything in the block moves, and a block that fits stays.
+    assert moved.contains("‹ijklmnopqrstuvwxyz0123456789›") && !moved.contains("short") && moved.contains("small block")
+    press(mut app, "\x1b[C\x1b[C\x1b[C\x1b[C")
+    let end = screen(mut app, 34, 16).plain()
+    assert end.contains("ABCDEFGHIJ") && !end.contains("›") && app.shift == 22
+    press(mut app, "\x1b[D")
+    assert app.shift == 14
+    press(mut app, "w")
+    assert app.shift == 0 && screen(mut app, 34, 16).plain().contains("↪")
+}
+
+test "a match in wide code comes into view" {
+    let app = sample_app("```\n${std.text.repeat("x", 80)}needle${std.text.repeat("y", 40)}\n```\n", 44, 10)
+    press(mut app, "w")
+    let _ = screen(mut app, 44, 10)
+    press(mut app, "/needle\r")
+    assert screen(mut app, 44, 10).plain().contains("xneedley")
+    let (x, cols) = seen_part(app, app.page.rows[0], app.matches.spans[0])
+    assert cols == 6 && x < 40
+    app.shift = 83
+    assert seen_part(app, app.page.rows[0], app.matches.spans[0]).1 == 3
+    app.shift = 0
+    assert seen_part(app, app.page.rows[0], app.matches.spans[0]).1 == 0
+}
+
+test "the same line of code stays on top when the wrapping changes" {
+    let source = "```\n"
+    for i in 1..60u64 { source.push("line $i ${std.text.repeat("long ", 20)}\n") }
+    source.push("```\n")
+    let app = sample_app(source, 40, 10)
+    press(mut app, "w")
+    let _ = screen(mut app, 40, 10)
+    app.top = 30
+    press(mut app, "w")
+    assert screen(mut app, 40, 10).plain().trim().starts_with("line 31 ")
+    press(mut app, "w")
+    assert screen(mut app, 40, 10).plain().trim().starts_with("line 31 ") && app.top == 30
+}
+
+test "code stays whole with the setting" {
+    let app = sample_app("a", 40, 10)
+    use_settings(mut app, read_settings("wrap_code = false"))
+    assert app.whole && app.settings.problem.is_empty()
+}
+
+test "going back finds the same line after the wrapping changed" {
+    let source = "```\n"
+    for i in 1..60u64 { source.push("line $i ${std.text.repeat("long ", 20)}\n") }
+    source.push("```\n")
+    let app = sample_app(source, 40, 10)
+    app.path = "/w/a.md"
+    let _ = screen(mut app, 40, 10)
+    visit_line(mut app, 12)
+    let line = below_at(app.page, app.top)
+    app.open("/w/b.md", parse("b"), "")
+    press(mut app, "w")
+    let _ = screen(mut app, 40, 10)
+    press(mut app, "B")
+    assert line > 5 && below_at(app.page, app.top) == line
+    let _ = screen(mut app, 40, 10)
+    assert below_at(app.page, app.top) == line
+}
+
+const SAMPLE_DIFF: str = "diff --git a/src/a.rs b/src/a.rs\nindex 1..2 100644\n--- a/src/a.rs\n+++ b/src/a.rs\n@@ -9,4 +9,5 @@ fn main() {\n one\n--- two\n+++ 2\n+more\n three\n four\ndiff --git a/old name.md b/new.md\nsimilarity index 90%\nrename from old name.md\nrename to new.md\ndiff --git a/x.png b/x.png\nnew file mode 100644\nBinary files /dev/null and b/x.png differ\ndiff --git a/gone.txt b/gone.txt\ndeleted file mode 100644\n--- a/gone.txt\n+++ /dev/null\n@@ -1 +0,0 @@\n-bye\n\\ No newline at end of file\n"
+
+test "a diff has a section for each file" {
+    assert is_diff(SAMPLE_DIFF)
+    let doc = read_document("/w/(pipe)", std.bytes.of_str(SAMPLE_DIFF))
+    let names: Vec<str> = []
+    for h in doc.headings { names.push(h.name.clone()) }
+    assert names == ["src/a.rs", "new.md", "x.png", "gone.txt"]
+    let text = layout(doc, 60, Theme {}).to_text()
+    assert text.starts_with("4 files changed, +2 −2\n") && text.contains("src/a.rs  +2 −1\n") && text.contains("new.md  was old name.md\n") && text.contains("x.png  new file, not text\n") && text.contains("gone.txt  deleted  +0 −1\n")
+    // The removed line `-- two` isn't the start of a file.
+    assert text.contains("⋯ fn main() {\n") && text.contains("\n 9  9   one\n10    - -- two\n   10 + ++ 2\n   11 + more\n11 12   three\n12 13   four\n") && text.contains("1   - bye\n")
+    assert target(doc.blocks[1].pieces[0].link) == .File { path: "src/a.rs", section: "" } && doc.blocks[doc.headings[3].block].pieces[0].link.is_empty()
+}
+
+test "both versions of a change fit next to each other" {
+    let doc = read_document("/w/(pipe)", std.bytes.of_str(SAMPLE_DIFF))
+    let page = layout_folded(doc, 81, Theme {}, [], CodeLook { split: true })
+    let text = page.to_text()
+    let half = "10 - -- two${std.text.repeat(" ", 40 - 11)}│10 + ++ 2\n"
+    assert text.contains(half) && text.contains("${std.text.repeat(" ", 40)}│11 + more\n")
+    // Too narrow for that.
+    assert !layout_folded(doc, 40, Theme {}, [], CodeLook { split: true }).to_text().contains("│")
+    // A match is found in its column, and the numbers aren't text.
+    let found = search(page, "more")
+    assert found.spans.len() == 1 && found.spans[0].x == 46 && search(page, "11").hits.is_empty()
+    for split in [false, true] {
+        for whole in [false, true] {
+            for width in [12u64, 30, 60, 90] {
+                let p = layout_folded(doc, width, Theme {}, [], CodeLook { split, whole })
+                if !whole { for line in p.to_text().split("\n") { assert batatui.width(line) <= batatui.max(width, 12) } }
+            }
+        }
+    }
+}
+
+test "commits, merges and other diffs are read" {
+    let log = "commit 0123456789abcdef\nAuthor: A\n\n    Fix it\n\n${SAMPLE_DIFF}\ncommit abcdef0123456789\nAuthor: B\n\n    Empty\n"
+    let doc = read_diff(log)
+    assert doc.headings[0].name == "0123456 Fix it" && doc.headings[0].level == 1 && doc.headings[5].name == "abcdef0 Empty" && doc.headings.len() == 6
+    let merge = read_diff("diff --cc a.md\nindex 1,2..3\n--- a/a.md\n+++ b/a.md\n@@@ -1,2 -1,2 +1,3 @@@\n  same\n- old\n -mine\n++both\n+ theirs\n")
+    assert merge.headings.len() == 1 && layout(merge, 60, Theme {}).to_text().contains("+2 −2")
+    let plain = read_diff("diff -u old/a b/a\n--- old/a\t2026-01-01\n+++ new/a\t2026-01-02\n@@ -1 +1 @@\n-x\n+y\n")
+    assert plain.headings.len() == 1 && plain.headings[0].name == "new/a"
+    assert file_name("\"b/\\303\\244 \\\"x.md\"", true) == "ä \"x.md"
+    // Broken ones don't stop the reader.
+    for bad in ["diff --git", "diff --git a/x b/x\n@@", "--- a\n+++ b\n@@ -99999999999999999999 +1 @@\n漢\n+字", "diff --git a/x b/x\n--- a/x\n+++ b/x\n@@ -1,9 +1,9 @@\n a"] {
+        let _ = layout(read_diff(bad), 40, Theme {})
+    }
+}
+
+test "the changes from git can be edited where the reader is" {
+    let app = sample_app("x", 90, 20)
+    app.open("/repo/(changes)", read_document("/repo/(changes)", std.bytes.of_str(SAMPLE_DIFF)), "")
+    let _ = screen(mut app, 90, 20)
+    press(mut app, "v")
+    assert app.split && screen(mut app, 90, 20).plain().contains("│10 + ++ 2")
+    press(mut app, "v]E")
+    assert app.edit is .Some(e) && e.path == "/repo/src/a.rs" && e.line == 9 && app.ask_git
+    press(mut app, "y")
+    assert app.copy is .Some(c) && c == " one\n--- two\n+++ 2\n+more\n three\n four"
+    let page = sample_app("x", 90, 20)
+    press(mut page, "v")
+    assert !page.split
+}
+
+test "a match in a diff is found where its line wraps" {
+    let source = "diff --git a/x.md b/x.md\n--- a/x.md\n+++ b/x.md\n@@ -1 +1 @@\n-the configuration of everything here is old\n+a new line with the configuration for it\n"
+    let doc = read_diff(source)
+    let page = layout_folded(doc, 61, Theme {}, [], CodeLook { split: true })
+    let found = search(page, "everything here is")
+    assert found.hits.len() == 1 && found.spans.len() == 2 && search(page, "with the configuration").hits.len() == 1 && search(page, "configuration").hits.len() == 2
+    for s in search(page, "for it").spans { assert s.x > 30 }
+}
+
+test "the editor opens at the change that was picked" {
+    let source = "diff --git a/a.md b/a.md\n--- a/a.md\n+++ b/a.md\n@@ -5,2 +4,0 @@ x\n-one\n-two\ndiff --git a/b.md b/b.md\n--- a/b.md\n+++ b/b.md\n@@ -1 +1 @@\n-old\n+found\ndiff --git a/c.md b/c.md\ndeleted file mode 100644\n--- a/c.md\n+++ /dev/null\n@@ -1 +0,0 @@\n-bye\n"
+    let app = sample_app("x", 60, 40)
+    app.open("/r/(changes)", read_document("/r/(changes)", std.bytes.of_str(source)), "")
+    let _ = screen(mut app, 60, 40)
+    press(mut app, "E")
+    assert app.edit is .Some(e) && e.path == "/r/a.md" && e.line == 4
+    app.edit = .None
+    press(mut app, "/found\rE")
+    assert app.edit is .Some(e) && e.path == "/r/b.md" && e.line == 1
+    app.edit = .None
+    press(mut app, "\x1b]]]E")
+    assert app.edit is .None && app.notice == "This file is deleted"
+}
+
+priv fn changes_text(text: str) -> str { layout(read_document("/r/(changes)", std.bytes.of_str(text)), 60, Theme {}).to_text() }
+
+test "everything that git diff prints can be read" {
+    assert changes_text("").trim() == "There are no changes"
+    assert changes_text(" a.md | 2 +-\n b.md | 1 +\n").contains("a.md | 2 +-\n  b.md | 1 +")
+    let both = changes_text("* Unmerged path x\n${SAMPLE_DIFF}")
+    assert both.contains("4 files changed") && both.contains("* Unmerged path x")
+    assert read_document("/w/(pipe)", std.bytes.of_str("\x1b[1mdiff --git a/x.md b/x.md\x1b[m\n\x1b[1mnew file mode 100644\x1b[m\n")).headings.len() == 1
+    let huge = read_diff("--- a\n+++ b\n@@ -18446744073709551615 +18446744073709551615 @@\n-a\n+b\n")
+    assert layout(huge, 80, Theme {}).to_text().contains("1000000000")
+}
+
+const CHART_SAMPLES: [str; 19] = [
+    "erDiagram\n    CUSTOMER ||--o{ ORDER : places\n    CUSTOMER {\n        string name PK \"the name\"\n        string custNumber\n    }\n    ORDER ||--|{ LINE-ITEM : contains\n    ORDER {\n        int orderNumber\n    }\n"
+    "requirementDiagram\n    requirement test_req {\n        id: 1\n        text: the test text.\n        risk: high\n    }\n    element test_entity {\n        type: simulation\n    }\n    test_entity - satisfies -> test_req\n"
+    "gantt\n    title A Gantt Diagram\n    dateFormat YYYY-MM-DD\n    excludes weekends\n    section Section\n        A task          :a1, 2014-01-01, 30d\n        Another task    :after a1, 20d\n    section Another\n        Task in Another :done, crit, 2014-01-12, 12d\n        another task    :active, 24d\n        Ship it         :milestone, m1, after a1, 0d\n"
+    "mindmap\n  root((mindmap))\n    Origins\n      Long history\n      ::icon(fa fa-book)\n      Popularisation\n        British popular psychology author Tony Buzan\n    Research\n      On effectiveness<br/>and features\n    Tools\n      Pen and paper\n      Mermaid\n"
+    "timeline\n    title History of Social Media\n    section Early\n    2002 : LinkedIn\n    2004 : Facebook : Google\n    section Later\n    2005 : YouTube\n         : Another\n    2006 : Twitter\n"
+    "journey\n    title My working day\n    section Go to work\n      Make tea: 5: Me\n      Go upstairs: 3: Me\n      Do work: 1: Me, Cat\n    section Go home\n      Sit down: 5: Me\n"
+    "gitGraph\n    commit id: \"start\"\n    commit\n    branch develop\n    checkout develop\n    commit id: \"feature\" tag: \"v0.1\"\n    branch fix\n    commit type: HIGHLIGHT\n    checkout main\n    commit\n    merge develop tag: \"v1.0\"\n    commit type: REVERSE\n    merge fix\n"
+    "xychart-beta\n    title \"Sales Revenue\"\n    x-axis [jan, feb, mar, apr]\n    y-axis \"Revenue (in $$)\" 4000 --> 11000\n    bar [5000, 6000, 7500, 8200]\n    line [5000, 6000, 7500, 8200]\n"
+    "kanban\n  Todo\n    [Create Documentation]\n    docs[Create Blog about the new diagram]\n  id7[In progress]\n    id6[Create renderer]@{ assigned: 'knsv' }\n"
+    "quadrantChart\n    title Reach and engagement of campaigns\n    x-axis Low Reach --> High Reach\n    y-axis Low Engagement --> High Engagement\n    quadrant-1 We should expand\n    quadrant-2 Need to promote\n    quadrant-3 Re-evaluate\n    quadrant-4 May be improved\n    Campaign A: [0.3, 0.6]\n    Campaign B: [0.45, 0.23]\n"
+    "sankey-beta\n\nAgricultural 'waste',Bio-conversion,124.729\nBio-conversion,Liquid,0.597\nBio-conversion,Losses,26.862\n"
+    "xychart-beta\n    title \"Sales Revenue\"\n    x-axis [jan, feb, mar, apr, may, jun]\n    y-axis \"Revenue\" 0 --> 11000\n    bar [5000, 6000, 7500, 8200, 9500, 10500]\n    line [4000, 7000, 7000, 9200, 8500, 11000]\n"
+    "xychart\n    x-axis \"Year\" 2010 --> 2020\n    line [-5, 3.5, 2, 8]\n"
+    "C4Context\n    title System Context diagram for Internet Banking System\n    Enterprise_Boundary(b0, \"BankBoundary0\") {\n        Person(customerA, \"Banking Customer A\", \"A customer of the bank, with personal bank accounts.\")\n        System(SystemAA, \"Internet Banking System\", \"Allows customers to view information about their bank accounts.\")\n        SystemDb_Ext(SystemE, \"Mainframe Banking System\", \"Stores all of the core banking information\")\n    }\n    BiRel(customerA, SystemAA, \"Uses\")\n    Rel(SystemAA, SystemE, \"Reads\", \"SQL\")\n    UpdateLayoutConfig($$c4ShapeInRow=\"3\", $$c4BoundaryInRow=\"1\")\n"
+    "architecture-beta\n    group api(cloud)[API]\n\n    service db(database)[Database] in api\n    service disk1(disk)[Storage] in api\n    service server(server)[Server] in api\n    service web(internet)[Web]\n\n    db:L -- R:server\n    disk1:T --> B:server\n    web:R --> L:server{group}\n"
+    "block-beta\ncolumns 3\n  a[\"Frontend\"]:3\n  block:group1:2\n    columns 2\n    h i j k\n  end\n  g\n  space:2 db[(\"Database\")]\n  a --> db\n  g -- \"reads\" --> db\n  style a fill:#969\n"
+    "packet-beta\ntitle TCP Packet\n0-15: \"Source Port\"\n16-31: \"Destination Port\"\n32-63: \"Sequence Number\"\n64-95: \"Acknowledgment Number\"\n96-99: \"Data Offset\"\n100-105: \"Reserved\"\n106: \"URG\"\n107: \"ACK\"\n108-111: \"Flags\"\n112-127: \"Window\"\n+48: \"Options\"\n"
+    "---\ntitle: \"Grades\"\n---\nradar-beta\n  axis m[\"Math\"], s[\"Science\"], e[\"English\"]\n  curve a[\"Alice\"]{85, 90, 80}\n  curve b[\"Bob\"]{m: 70, e: 85, s: 75}\n  max 100\n  min 0\n"
+    "treemap-beta\n\"Section 1\"\n    \"Leaf 1.1\": 12\n    \"Section 1.2\":::class1\n      \"Leaf (a): x\": 12\n\"Section 2\"\n    \"Leaf 2.1\": 20\n"
+]
+
+test "every kind of chart is drawn, and broken ones never stop the reader" {
+    for sample in CHART_SAMPLES {
+        assert draw_chart(sample, 90) is .Some(_)
+        for room in [0u64, 1, 9, 26, 33, 50, 90, 300] {
+            let _ = draw_chart(sample, room)
+            if room > 20 { for line in mermaid_page(sample, room).split("\n") { assert batatui.width(line) <= room } }
+        }
+        let cut: u64 = 1
+        while cut < sample.len() {
+            if sample.is_char_boundary(cut) {
+                let _ = draw_chart(sample[0..cut], 90)
+                let _ = draw_chart("${sample[0..cut]}漢:\"[\n${sample[cut..]}", 60)
+            }
+            cut += 7
+        }
+    }
+}
+
+test "dates turn into days and back" {
+    assert read_date("1970-01-01", "YYYY-MM-DD") == .Some(0) && read_date("2024-02-29 12:30", "YYYY-MM-DD HH:mm") == .Some(days_of(2024, 2, 29) * 1440 + 750)
+    for day in [0i64, 59, 60, 365, 11016, 19782, 20000, 50000] {
+        let (y, m, d) = date_of(day)
+        assert days_of(y, m, d) == day
+    }
+    assert date_text(days_of(2024, 12, 31) * 1440, true) == "2024-12-31"
+    assert read_date("2024-13-01", "YYYY-MM-DD") is .None && read_date("x", "YYYY年") is .None && read_date("2024年", "YYYY年") is .Some(_)
+    // 2026-01-02 is a Friday, so two days of work end on Monday evening.
+    let friday = days_of(2026, 1, 2) * 1440
+    assert without_free(friday, friday + 2 * 1440, FreeDays { names: ["weekends"] }) == friday + 4 * 1440
+    let new_year = FreeDays { names: ["01-01-2026", "friday"], kept: ["09-01-2026"], format: "DD-MM-YYYY" }
+    assert is_free(days_of(2026, 1, 1), new_year) && is_free(days_of(2026, 1, 2), new_year) && !is_free(days_of(2026, 1, 9), new_year)
+    let friday_off = FreeDays { names: ["weekends"], from_friday: true }
+    assert is_free(days_of(2026, 1, 2), friday_off) && !is_free(days_of(2026, 1, 4), friday_off)
+}
+
+test "a plan has a bar for each task" {
+    let page = mermaid_page("gantt\ndateFormat YYYY-MM-DD\nsection A\nOne :done, a, 2026-01-01, 10d\nTwo :after a, 10d\nEnd :milestone, 0d", 60)
+    assert page.contains("2026-01-01") && page.contains("2026-01-21") && page.contains("◆")
+    let rows = page.split("\n")
+    let one = rows[batatui.min(3, rows.len() - 1)].clone()
+    assert page.contains("One  ▒▒▒") && page.contains("Two  ") && page.contains("A\n")
+    // Something that can't be read shows as it is.
+    assert mermaid_page("gantt\nOne :sometime", 60).contains("One :sometime") && !one.is_empty()
+}
+
+test "trees, commits and bars show what the source says" {
+    let tree = mermaid_page("mindmap\n  root((Plan))\n    A[First]\n      B\n    C(Second (x))", 60)
+    assert tree.contains("Plan\n") && tree.contains("├─ First\n") && tree.contains("│  └─ B\n") && tree.contains("└─ Second (x)\n")
+    let graph = mermaid_page("gitGraph\ncommit id: \"a\"\nbranch dev\ncommit id: \"b\"\ncheckout main\nmerge dev", 60)
+    assert graph.contains("main: a") && graph.contains("dev: b") && graph.contains("merge dev") && graph.contains("├─┐") && graph.contains("●─┘")
+    let bars = mermaid_page("xychart-beta\nx-axis [a, \"b c\"]\nbar [10, 5]", 60)
+    assert bars.contains("a    ██") && bars.contains("█ 10") && bars.contains("b c  ██") && bars.contains("█ 5")
+    let boxes = mermaid_page("erDiagram\nA ||--o{ B : has\nA {\nstring name PK \"note\"\n}", 60)
+    assert boxes.contains("│ string name PK │") && boxes.contains("0..*") && boxes.contains("has") && !boxes.contains("note")
+    assert mermaid_page("---\ntitle: Year\n---\ntimeline\n2026 : one : two\n     : three", 60).contains("● 2026  one")
+}
+
+test "charts can be written in other ways too" {
+    let words = mermaid_page("erDiagram\naccDescr {\n  Shows all: orders\n}\nCAR 1 to zero or more DRIVER : allows\nCAR only one optionally to 1+ PART : has", 60)
+    assert words.contains("│ CAR │") && words.contains("│ DRIVER │") && words.contains("0..*") && words.contains("1..*") && !words.contains("orders") && !words.contains("only one")
+    assert mermaid_page("erDiagram\nCAR is near DRIVER", 60).contains("CAR is near DRIVER\n") && !mermaid_page("erDiagram\nCAR is near DRIVER", 60).contains("┌")
+    let tree = mermaid_page("mindmap\n  root\n    title page\n    [Call foo()]\n    list (old)", 60)
+    assert tree.contains("├─ title page\n") && tree.contains("├─ Call foo()\n") && tree.contains("└─ old")
+    let years = mermaid_page("timeline\n2002: LinkedIn at 10:30\n2004: Facebook: Google", 60)
+    assert years.contains("● 2002  LinkedIn at 10:30") && years.contains("● 2004  Facebook\n") && years.contains("  Google")
+    let bars = mermaid_page("xychart-beta\nx-axis \"Year\" 2010 --> 2012\ny-axis Sales 0 --> 10\nbar [5, 6, 7]", 60)
+    assert bars.contains("Sales\n") && bars.contains("2010  █") && bars.contains("2011  █") && bars.contains("2012  █") && bars.contains("Year\n")
+    assert axis_parts("Low 0.5 --> 2") == ("Low", "0.5 --> 2") && axis_parts("[a, b]") == ("", "[a, b]") && axis_parts("\"") == ("", "") && short_number(0.0 - 2.5, 0.5) == "-2.5" && short_number(0.025, 0.025) == "0.025" && short_number(2010.0, 1.0) == "2010" && short_number(0.1, 0.025) == "0.1"
+    let arrows = mermaid_page("xychart-beta\naccDescr: Orders by {id} per day\nx-axis [\"A --> B\", \"C\"]\nbar [5, 6]", 60)
+    assert arrows.contains("A --> B  █") && arrows.contains("C        █")
+    let plan = mermaid_page("gantt\ndateFormat YYYY-MM-DD\ninclusiveEndDates\nOne : 2026-01-01, 2026-01-09", 60)
+    assert plan.contains("2026-01-10")
+}
+
+/// Three tabs: a.md, b.md and c.md, with the last one on screen.
+priv fn tabbed_app() -> App {
+    let long = "# Top\n\nword\n\n"
+    for i in 0..40u64 { long.push("line $i\n\n") }
+    let app = sample_app(long, 60, 12)
+    app.path = "/w/a.md"
+    for name in ["/w/b.md", "/w/c.md"] {
+        app.new_tab = true
+        app.open(name, parse("# Page ${last_part(name)}\n\n[a](a.md) [d](d.md) [here](#deep)\n\n## Deep\n"), "")
+    }
+    let _ = screen(mut app, 60, 12)
+    app
+}
+
+test "pages open in tabs, and each keeps its place" {
+    let app = tabbed_app()
+    assert tab_count(app) == 3 && app.path == "/w/c.md" && app.history.is_empty() && app.notice.starts_with("Tab 3")
+    let row = screen(mut app, 60, 12).plain().split("\n")
+    assert row[0].starts_with(" 1 a.md   2 b.md   3 c.md") && app.height == 9
+    press(mut app, "1")
+    assert app.path == "/w/a.md" && app.tabs_left.is_empty() && app.tabs_right.len() == 2
+    app.top = 20
+    press(mut app, "2")
+    assert app.path == "/w/b.md" && tab_path(app, 0) == "/w/a.md" && tab_path(app, 2) == "/w/c.md"
+    press(mut app, "<")
+    assert app.path == "/w/a.md" && app.top == 20
+    press(mut app, "<")
+    assert app.path == "/w/c.md" && app.tabs_left.len() == 2
+    press(mut app, ">")
+    assert app.path == "/w/a.md" && app.top == 20 && tab_path(app, 1) == "/w/b.md"
+    press(mut app, "3")
+    assert app.path == "/w/c.md" && tab_path(app, 0) == "/w/a.md" && tab_path(app, 1) == "/w/b.md"
+    press(mut app, "9")
+    assert app.path == "/w/c.md" && app.notice == "There are 3 tabs"
+}
+
+test "tabs close, and the last one stays" {
+    let app = tabbed_app()
+    press(mut app, "2x")
+    assert app.path == "/w/a.md" && tab_count(app) == 2 && tab_path(app, 1) == "/w/c.md"
+    press(mut app, "x")
+    assert app.path == "/w/c.md" && tab_count(app) == 1
+    app.path = "/w/a.md"
+    press(mut app, "x")
+    assert app.path == "/w/a.md" && app.notice.contains("only tab")
+    let _ = screen(mut app, 60, 12)
+    assert !app.tab_row && app.height == 10
+}
+
+test "links open in a new tab, or in the one that has the page" {
+    let app = tabbed_app()
+    press(mut app, "lO")
+    // The first link leads to a.md, which is open.
+    assert app.path == "/w/a.md" && app.request is .None && !app.new_tab && tab_count(app) == 3
+    press(mut app, "3llO")
+    assert app.request is .Some(r) && r.path == "/w/d.md" && app.new_tab
+    app.request = .None
+    app.new_tab = false
+    // This page once more, and a section of it.
+    press(mut app, "\x1b")
+    press(mut app, "O")
+    assert tab_count(app) == 4 && app.path == "/w/c.md" && app.tabs_left.len() == 3
+    press(mut app, "lllO")
+    assert tab_count(app) == 5 && section(app) is .Some(i) && app.doc.headings[i].name == "Deep"
+    press(mut app, "B")
+    assert app.path == "/w/c.md" && app.tabs_left.len() == 4
+}
+
+test "a search and the way back belong to their tab" {
+    let app = tabbed_app()
+    press(mut app, "1/line 3\r")
+    let hits = app.matches.hits.len()
+    app.open("/w/e.md", parse("e"), "")
+    press(mut app, "3")
+    assert app.query.is_empty() && app.history.is_empty()
+    press(mut app, "1")
+    assert app.path == "/w/e.md" && app.history.len() == 1 && hits == 11
+    press(mut app, "B/line 3\r32")
+    assert app.path == "/w/b.md" && app.query.is_empty()
+    press(mut app, "1")
+    assert app.query == "line 3" && app.matches.hits.len() == 11
+}
+
+test "a click on the row of tabs changes tabs, and other clicks are a row lower" {
+    let app = tabbed_app()
+    let _ = app.handle(.Mouse { button: 0, x: 12, y: 0, released: false })
+    assert app.path == "/w/b.md"
+    let _ = screen(mut app, 60, 12)
+    let _ = app.handle(.Mouse { button: 1, x: 2, y: 0, released: false })
+    assert tab_count(app) == 2 && app.path == "/w/b.md" && tab_path(app, 1) == "/w/c.md"
+    let _ = screen(mut app, 60, 12)
+    let spot = page_links(app.page)[1].spots[0]
+    let left = page_left(app, batatui.rect(0, 0, 60, 1))
+    let _ = app.handle(.Mouse { button: 0, x: left + spot.x, y: spot.row + 1, released: false })
+    assert app.request is .Some(r) && r.path == "/w/d.md"
+}
+
+test "names of tabs say the folder if they have to, and the row fits any window" {
+    let app = tabbed_app()
+    app.new_tab = true
+    app.open("/w/docs/a.md", parse("x"), "")
+    let first = screen(mut app, 80, 12).plain().split("\n")
+    assert first[0].contains(" 1 w/a.md ") && first[0].contains(" 4 docs/a.md ")
+    for w in [1u64, 5, 12, 20, 33] {
+        for h in [1u64, 5, 7, 8, 12] {
+            let _ = screen(mut app, w, h)
+            let spots = tab_spots(app, w)
+            let shown = for s in spots { if s.tab == 3 { break true } } else { false }
+            assert shown
+        }
+    }
+    // The current one can be anywhere.
+    press(mut app, "1")
+    let _ = screen(mut app, 20, 12)
+    assert tab_spots(app, 20)[0].tab == 0
+}
+
+test "the tree and the bookmarks open files in tabs" {
+    assert read_options(["a.md", "b.md", "c.md"]) is .Some(o) && o.path == .Some("a.md") && o.more == ["b.md", "c.md"]
+    assert read_options(["--", "-a", "-b"]) is .Some(names) && names.path == .Some("-a") && names.more == ["-b"]
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/w")?
+        std.sys.write_text("/w/b.md", "# B")?
+        let app = sample_app("x", 60, 12)
+        app.path = "/w/a.md"
+        assert open_too(mut app, "/w/b.md") == "" && app.path == "/w/b.md" && tab_count(app) == 2
+        assert open_too(mut app, "/w/none.md").contains("none.md") && tab_count(app) == 2 && !app.new_tab
+    }
+}
+
+/// A page with a file behind it, with its source open for writing.
+priv fn writing_app(source: str, w: u64, h: u64) -> App needs { std.sys.Fs } {
+    std.sys.Fs.make_dir_all("/w") ?? ()
+    std.sys.Fs.write("/w/a.md", std.bytes.of_str(source)) ?? ()
+    let app = sample_app(source, w, h)
+    app.path = "/w/a.md"
+    app.config = "/config"
+    press(mut app, "i")
+    open_draft(mut app)
+    let _ = screen(mut app, w, h)
+    app
+}
+
+priv fn draft_text(app: App) -> str { std.text.from_utf8_lossy(draft_bytes(app.draft)) }
+
+test "text written in the page is saved, and the page shows it" {
+    provide { std.sys.MemFs } {
+        let app = writing_app("# One\n\ntwo\n", 60, 12)
+        assert app.mode == .Writing && !has_draft(app) && screen(mut app, 60, 12).plain().contains("# One")
+        press(mut app, "\x1b[B\x1b[B\x1b[F three\r\rmore?\x7f")
+        assert draft_text(app) == "# One\n\ntwo three\n\nmore\n" && has_draft(app)
+        assert std.sys.Fs.read_text("/w/a.md")? == "# One\n\ntwo\n"
+        press(mut app, "\x13")
+        save_draft(mut app)
+        assert std.sys.Fs.read_text("/w/a.md")? == "# One\n\ntwo three\n\nmore\n" && !has_draft(app) && app.notice == "Saved" && app.mode == .Writing
+        press(mut app, "\x1b")
+        assert app.mode == .Reading && screen(mut app, 60, 12).plain().contains("two three")
+    }
+}
+
+test "leaving with changes asks first" {
+    provide { std.sys.MemFs } {
+        let app = writing_app("one\n", 60, 12)
+        press(mut app, "x")
+        press(mut app, "\x1b")
+        assert app.draft.leaving && screen(mut app, 60, 12).plain().contains("Save the changes?")
+        press(mut app, "q")
+        assert app.mode == .Writing
+        press(mut app, "\x1b")
+        assert !app.draft.leaving && app.mode == .Writing
+        press(mut app, "\x03")
+        press(mut app, "y")
+        save_draft(mut app)
+        assert app.mode == .Reading && std.sys.Fs.read_text("/w/a.md")? == "xone\n"
+        press(mut app, "i")
+        open_draft(mut app)
+        press(mut app, "z")
+        press(mut app, "\x1b")
+        press(mut app, "n")
+        save_draft(mut app)
+        assert app.mode == .Reading && std.sys.Fs.read_text("/w/a.md")? == "xone\n"
+    }
+}
+
+test "a file that another program changed is only written over if the reader says so" {
+    provide { std.sys.MemFs } {
+        let app = writing_app("one\n", 60, 12)
+        press(mut app, "a")
+        std.sys.write_text("/w/a.md", "other\n")?
+        press(mut app, "\x13")
+        save_draft(mut app)
+        assert app.notice.contains("Another program") && std.sys.Fs.read_text("/w/a.md")? == "other\n" && has_draft(app)
+        press(mut app, "\x13")
+        save_draft(mut app)
+        assert std.sys.Fs.read_text("/w/a.md")? == "aone\n" && !has_draft(app)
+        // Shorter than before, so the rest of the old text has to go.
+        press(mut app, "\x0b\x13")
+        save_draft(mut app)
+        assert std.sys.Fs.read_text("/w/a.md")? == ""
+        press(mut app, "lost")
+        assert keep_draft(app, "") == .In("/config/unsaved-a.md") && std.sys.Fs.read_text("/config/unsaved-a.md")? == "lost"
+        // What was kept before stays, and there is a second folder to try.
+        press(mut app, "!")
+        assert keep_draft(app, "") == .In("/config/unsaved-2-a.md") && std.sys.Fs.read_text("/config/unsaved-a.md")? == "lost"
+        app.config = "/w/a.md"
+        assert keep_draft(app, "/tmp") == .In("/tmp/unsaved-a.md") && keep_draft(app, "") == .Lost
+        app.config = ""
+        assert keep_draft(app, "") == .Lost
+    }
+}
+
+test "the ends of lines and odd bytes stay as they were" {
+    for source in ["a\r\nb\r\n", "\u{feff}# x\n", "a\r\nb\nc", "", "no end", "tab\there\n\n\n"] {
+        let .Some(d) = new_draft("/w/a.md", std.bytes.of_str(source), 1) else { assert false; return }
+        assert draft_bytes(d) == std.bytes.of_str(source) && !is_changed(d)
+    }
+    assert new_draft("/w/a.md", [0x61, 0xff, 0x0a], 1) is .None
+    let .Some(d) = new_draft("/w/a.md", std.bytes.of_str("a\r\nb\r\n"), 2) else { assert false; return }
+    insert_text(mut d, "x\ny", false)
+    assert draft_bytes(d) == std.bytes.of_str("a\r\nx\r\nyb\r\n")
+}
+
+test "undo and redo go through every change" {
+    provide { std.sys.MemFs } {
+        let app = writing_app("one two\nthree\n", 60, 12)
+        press(mut app, "ab")
+        press(mut app, "\x1b[1;5C\x17")
+        press(mut app, "\r")
+        press(mut app, "\x0b\x0b")
+        press(mut app, "\x15")
+        let after = draft_text(app)
+        assert after == "\n two\nthree\n"
+        for _ in 0..5u64 { press(mut app, "\x1a") }
+        assert draft_text(app) == "abone two\nthree\n"
+        press(mut app, "\x1a")
+        assert draft_text(app) == "one two\nthree\n" && !has_draft(app)
+        press(mut app, "\x1a")
+        assert app.notice == "Nothing to undo"
+        for _ in 0..6u64 { press(mut app, "\x19") }
+        assert draft_text(app) == after && app.notice.is_empty()
+    }
+}
+
+test "lists and quotes go on in the next line" {
+    let cases: Vec<(str, str)> = [("- a", "- a\n- "), ("  * a", "  * a\n  * "), ("9. a", "9. a\n10. "), ("- [x] a", "- [x] a\n- [ ] "), ("> a", "> a\n> "), ("> - a", "> - a\n> - "), ("a", "a\n"), ("- ", ""), ("> ", ""), ("**b**", "**b**\n"), ("-a", "-a\n")]
+    for c in cases {
+        let .Some(d) = new_draft("/w/a.md", std.bytes.of_str(c.0), 1) else { assert false; return }
+        d.caret = Caret { at: c.0.len() }
+        break_line(mut d)
+        assert std.text.from_utf8_lossy(draft_bytes(d)) == c.1
+    }
+    let .Some(code) = new_draft("/w/a.py", std.bytes.of_str("    - a"), 1) else { assert false; return }
+    code.caret = Caret { at: 7 }
+    break_line(mut code)
+    assert code.lines == ["    - a", "    "]
+}
+
+test "long lines wrap, and the caret moves through their rows" {
+    assert rows_of("one two three", 8) == [(0, 8), (8, 13)] && rows_of("abcdefghij", 4) == [(0, 4), (4, 8), (8, 10)] && rows_of("", 4) == [(0, 0)]
+    provide { std.sys.MemFs } {
+        // The page is 26 columns wide, and one is for the caret.
+        let app = writing_app("aaaa bbbb cccc dddd eeee ffff gggg\nshort\n\n漢字 x\n", 30, 12)
+        assert app.draft.cols == 25
+        press(mut app, "\x1b[C\x1b[C")
+        press(mut app, "\x1b[B")
+        assert app.draft.caret == Caret { line: 0, at: 27 }
+        press(mut app, "\x1b[B")
+        assert app.draft.caret == Caret { line: 1, at: 2 }
+        press(mut app, "\x1b[B\x1b[B")
+        assert app.draft.caret == Caret { line: 3, at: 3 }
+        press(mut app, "\x1b[A\x1b[A\x1b[A\x1b[A")
+        assert app.draft.caret == Caret { line: 0, at: 2 }
+        // A click, and one below the end of the text.
+        let _ = app.handle(.Mouse { button: 0, x: 4, y: 2, released: false })
+        assert app.draft.caret == Caret { line: 1, at: 2 }
+        let _ = app.handle(.Mouse { button: 0, x: 4, y: 9, released: false })
+        assert app.draft.caret.line == 4
+        assert app.handle(.Paste("p\r\nq\rr")) == .Redraw && draft_text(app).ends_with("漢字 x\np\nq\nr")
+    }
+}
+
+test "the caret is always on screen" {
+    provide { std.sys.MemFs } {
+        let source = ""
+        for i in 0..80u64 { source.push("line $i ${std.text.repeat("word ", i % 30)}\n") }
+        let app = writing_app(source, 40, 10)
+        for key in ["\x1b[6~", "\x1b[6~", "\x1b[6~", "\x1b[1;5F", "\x1b[5~", "\x1b[A", "\x1b[1;5H", "\x1b[1;5F", "\r", "\x1b[1;5H", "\x0b"] {
+            press(mut app, key)
+            for size in [(40u64, 10u64), (12, 5), (1, 2), (90, 30)] {
+                let (w, h) = size
+                let frame = batatui.Terminal {}.frame(batatui.rect(0, 0, w, h))
+                app.draw(mut frame)
+                assert frame.cursor is .Some(at) && at.0 < w && at.1 < h
+            }
+        }
+        assert draft_text(app).starts_with("line 1 word")
+        // No room for any text at all.
+        let _ = screen(mut app, 1, 1)
+    }
+}
+
+test "links and places of this file open in a tab too, and open files only once" {
+    let source = "# Top\n\n[x](a.md#deep)\n\n"
+    for i in 0..30u64 { source.push("line $i\n\n") }
+    source.push("## Deep\n\nend\n")
+    let app = sample_app(source, 60, 12)
+    app.path = "/w/a.md"
+    press(mut app, "lO")
+    assert tab_count(app) == 2 && app.tabs_left[0].block == 0 && section(app) is .Some(i) && app.doc.headings[i].name == "Deep"
+    app.places = [Known { path: "/w/a.md", line: 25, bookmark: true }, Known { path: "/w/b.md", line: 3 }]
+    press(mut app, "rO")
+    assert tab_count(app) == 3 && line_here(app) == 25
+    app.new_tab = true
+    app.open("/w/b.md", parse("# B\n\nx\n\ny\n"), "")
+    press(mut app, "1")
+    press(mut app, "rjO")
+    assert tab_count(app) == 4 && app.path == "/w/b.md" && app.request is .None && app.top == 0
+}
+
+test "only the change the reader knows about is written over" {
+    provide { std.sys.MemFs } {
+        let app = writing_app("one\n", 60, 12)
+        press(mut app, "a")
+        for text in ["other\n", "third\n"] {
+            std.sys.write_text("/w/a.md", text)?
+            press(mut app, "\x13")
+            save_draft(mut app)
+            assert app.notice.contains("Another program") && std.sys.Fs.read_text("/w/a.md")? == text
+        }
+        press(mut app, "\x13")
+        save_draft(mut app)
+        assert std.sys.Fs.read_text("/w/a.md")? == "aone\n"
+    }
+}
+
+test "cutting at the end keeps the order of the lines" {
+    let .Some(d) = new_draft("/w/a.md", std.bytes.of_str("a\nb\nc"), 2) else { assert false; return }
+    for i in 0..4u64 { cut_line(mut d, i > 0) }
+    assert draft_bytes(d) == std.bytes.of_str("a\n") && d.held == ["b", "c"]
+    put_back(mut d)
+    assert draft_bytes(d) == std.bytes.of_str("a\nb\nc\n")
+}
+
+test "a click after the text got shorter" {
+    provide { std.sys.MemFs } {
+        let app = writing_app("one\n", 60, 12)
+        let _ = app.handle(.Paste(std.text.repeat("x\n", 200)))
+        let _ = screen(mut app, 60, 12)
+        press(mut app, "\x1a")
+        assert app.handle(.Mouse { button: 0, x: 4, y: 3, released: false }) == .Redraw && draft_text(app) == "one\n"
+    }
+}
+
+test "keys with alt" {
+    provide { std.sys.MemFs } {
+        let app = writing_app("one two\n", 60, 12)
+        press(mut app, "x")
+        for event in join_alt([.Key("\x1b"), .Key("n"), .Key("\x1b"), .Key("f"), .Key("\x1b"), .Key("\x7f")]) { let _ = app.handle(event) }
+        assert app.mode == .Writing && !app.draft.leaving && draft_text(app) == " two\n"
+        // Escape alone stays what it is.
+        assert join_alt([.Key("\x1b"), .Key("\x1b[A"), .Key("a")]).len() == 3
+    }
+}
+
+test "lines in a chart are lines" {
+    let page = mermaid_page("xychart-beta\nx-axis [a, b]\nline [0, 10]", 60)
+    assert page.contains("┌──●") && page.contains("●─┘") && page.contains("10 │") && page.contains(" a    b")
+    // Columns go below nothing too.
+    let mixed = mermaid_page("xychart-beta\nbar [-5, 5]", 60)
+    assert mixed.contains("████") && mixed.contains("-5 │") && !mermaid_page("xychart-beta\nbar [5, 6]", 60).contains("│")
+}
+
+test "diagrams of systems" {
+    let context = mermaid_page("C4Container\nPerson(a, \"Reader\", \"Reads\")\nSystem_Boundary(b, \"Shop\") {\nContainerDb(c, \"Store\", \"SQLite\", \"Keeps orders\")\n}\nRel(a, c, \"Uses\", \"HTTPS\")\nUpdateRelStyle(a, c, $$offsetX=\"5\")", 60)
+    assert context.contains("[person]") && context.contains("[container database: SQLite]") && context.contains("Uses [HTTPS]") && context.contains("─ Shop ─") && context.contains("Keeps orders")
+    let parts = mermaid_page("architecture-beta\ngroup g(cloud)[Cloud]\nservice a(server)[App] in g\nservice b(database)[Data] in g\njunction j\na:R --> L:b\nb:R -- L:j", 60)
+    assert parts.contains("─ Cloud ─") && parts.contains("│ App │") && parts.contains("►│ Data │") && parts.contains("│ + │")
+    // What can't be read isn't drawn half.
+    for source in ["C4Context\nPerson(a", "C4Context\nBoundary(a, \"x\") {\nPerson(b, \"y\")", "architecture-beta\nservice a(x)[A] in nowhere", "architecture-beta\nservice a(x)[A]\na:R -- L:b"] {
+        assert draw_chart(source, 60) is .None
+    }
+}
+
+test "blocks in a grid" {
+    let page = mermaid_page("block-beta\ncolumns 2\na[\"Wide\"]:2\nb(\"Round\") c\na-- \"to\" -->c\nb --> c", 60)
+    assert page.contains("Wide") && page.contains("╭") && page.contains("Wide ─ to ─► c") && page.contains("Round ──► c")
+    assert draw_chart("block-beta\nblock\na", 60) is .None && draw_chart("block-beta\nend", 60) is .None && draw_chart("block-beta\na:0", 60) is .None
+}
+
+test "packets, radars and areas" {
+    let packet = mermaid_page("packet-beta\n0-7: \"Type\"\n8-39: \"Long\"", 80)
+    assert packet.contains("│     Type      │") && packet.contains("Long") && packet.contains(" 31")
+    assert draw_chart("packet-beta\n0-7: \"a\"\n9-10: \"b\"", 80) is .None && draw_chart("packet-beta\n0-99999: \"a\"", 80) is .None
+    let radar = mermaid_page("radar-beta\naxis a[\"One\"], b\ncurve x{b: 1, a: 2}", 60)
+    assert radar.contains("One  ███") && radar.contains(" 2\n") && radar.contains("b    ███")
+    assert mermaid_page("treemap-beta\n\"All\"\n    \"Part: one\": 5", 60).contains("└─ Part: one (5)")
+}
+
+test "a diagram that is wider than the page moves sideways" {
+    let source = "```mermaid\nsequenceDiagram\nAlice->>Bob: ${std.text.repeat("long ", 12)}end\nBob->>Carol: ok\n```\n"
+    let app = sample_app(source, 50, 16)
+    let first = screen(mut app, 50, 16).plain()
+    assert first.contains("│ Alice │") && !first.contains("Carol") && !first.contains("sequenceDiagram")
+    for _ in 0..20u64 { press(mut app, "\x1b[C") }
+    let last = screen(mut app, 50, 16).plain()
+    assert last.contains("│ Carol │") && !last.contains("Alice") && app.shift > 0
+    for _ in 0..20u64 { press(mut app, "\x1b[D") }
+    assert screen(mut app, 50, 16).plain() == first
+    // Code still wraps, and a printed page can't move.
+    assert shown(source, 50).contains("sequenceDiagram")
+}
+
+test "lines between blocks, however they are written" {
+    let page = mermaid_page("block-beta\ncolumns 2\nb(\"Round one\") c\na[\"Start here\"]-->b\nb-- \"to -- it\" -->c\nc<-->a\nb --- c --> |yes| a\nb -. dots .-> c", 60)
+    for line in ["Start here ──► Round one", "Round one ─ to -- it ─► c", "c ◄─► Start here", "Round one ─── c", "c ─ yes ─► Start here", "Round one ─ dots ─► c"] { let found = page.contains(line); assert found }
+    assert page.contains("│ Start here") && page.split("┌").len() + page.split("╭").len() == 5
+    let group = mermaid_page("block-beta\nblock:g\na:::big\nend\nd>\"A flag\"]\ng --> d", 60)
+    assert group.contains("─ g ─") && group.contains("│ A flag │") && group.contains("g ──► A flag") && !group.contains("big")
+    for source in ["block-beta\na --", "block-beta\na -->", "block-beta\n--> b", "block-beta\na -->|x b", "block-beta\na>b"] { let drawn = draw_chart(source, 60) is .Some(_); assert !drawn }
+}
+
+test "details of systems, plots and areas" {
+    let steps = mermaid_page("C4Dynamic\nPerson(a, \"A\")\nSystem(b, \"B\", $$descr=\"Takes orders\", $$tags=\"v1\")\nRel(a, b, \"Sends\", $$techn=\"HTTPS\")\nRel(b, a, \"Answers\")", 70)
+    assert steps.contains("1: Sends [HTTPS]") && steps.contains("2: Answers") && steps.contains("Takes orders") && !steps.contains("v1")
+    assert mermaid_page("architecture-beta\nservice a(server)[Sign in page]", 60).contains("│ Sign in page │")
+    assert !mermaid_page("treemap-beta\n\"All\"\n    \"Part\": 5\nclassDef big fill:#f96;", 60).contains("big")
+    assert draw_chart("xychart-beta\nline [1, 1e20]", 60) is .None
+    assert mermaid_page("xychart-beta\nx-axis \"Months of the financial year\" [a, b]\nline [0, 10]", 60).contains("Months of the financial year")
+    // Every list of columns has its own place.
+    let many = mermaid_page("xychart-beta\nx-axis [a, b]\nbar [1, 9]\nbar [2, 8]\nbar [3, 7]\nbar [4, 6]\nbar [5, 5]\nbar [6, 4]\nline [1, 2]", 60)
+    assert many.contains("└──────────────\n") && draw_chart("xychart-beta\nbar [1, 9]\nbar [2, 8]\nbar [3, 7]\nbar [4, 6]\nline [1, 2]", 12) is .None
+}
+
+test "more ways to write blocks and their lines" {
+    let page = mermaid_page("block-beta\ncolumns 4\na space b --> c\na o--o b\nb x--x c\na -- wait... --> c\nd>\"See [1] first\"]", 90)
+    for line in ["b ──► c", "a ○─○ b", "b ×─× c", "a ─ wait... ─► c", "│ See [1] first │"] { let found = page.contains(line); assert found }
+    assert page.split("┌").len() == 5
+    let group = mermaid_page("block-beta\nblock:g[\"My group\"]\na\nend\nd\ng --> d", 60)
+    assert group.contains("─ My group ─") && group.contains("My group ──► d") && group.split("┌").len() == 4
+    assert mermaid_page("xychart-beta\nline [28e12, 31e12]", 60).contains("31000000000000 │")
+}
+
+test "odd lines between blocks" {
+    let cases: Vec<(str, str)> = [
+        ("a -. text -.-> b", "a ─ text ─► b"), ("a --> x--> b", "x ──► b"), ("a -- text ==> b", "a ─ text ─► b")
+        ("a b c\na b --> c", "b ──► c"), ("block:g:200\na\nend", "│ a "), ("block:g[\"T\"]:200\na\nend\ng --> d", "T ──► d"), ("block:\na\nend", "│ a ")
+        ("block:g[\"A fairly long description of this group of services\"]\na\nend", "┌─ A … ─┐")
+    ]
+    for c in cases {
+        let page = mermaid_page("block-beta\ncolumns 3\n${c.0}", 40)
+        let found = page.contains(c.1) && page.split("│ a ").len() == 2
+        assert found
     }
 }

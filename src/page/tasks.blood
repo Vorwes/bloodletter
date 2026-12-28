@@ -1,0 +1,114 @@
+namespace bloodletter
+
+// Checking off tasks: the only place where blt writes to the reader's own files. It changes a single letter.
+
+/// The links on the boxes start with this. The first character is never in a document, so no other link
+/// can look like one.
+const TASK_LINK: str = "\x01task:"
+
+const FILE_CHANGED: str = "The file has changed. Try again in a moment"
+
+/// Whether a block starts with a box, and if so, whether that is checked.
+priv fn box_of(block: Block) -> Option<bool> {
+    if block.kind is .Summary { return .None }
+    let markers = block.first.trim_end()
+    if markers.ends_with("☑") { return .Some(true) }
+    if markers.ends_with("☐") { return .Some(false) }
+    .None
+}
+
+/// The block whose box a link is on.
+priv fn find_task(url: str) -> Option<u64> {
+    if !url.starts_with(TASK_LINK) { return .None }
+    let n = std.num.parse_u64(url[TASK_LINK.len()..]) catch { std.Malformed { .. } | std.Overflow { .. } => { return .None } }
+    .Some(n)
+}
+
+/// Asks `tick_task` to check a box or to clear it.
+priv fn ask_to_tick(mut app: App, block: u64) {
+    if has_no_file(app.path) { app.notice = "This came through a pipe, so there is no file to change"; return }
+    if is_remote(app.path) { app.notice = "This is from the web, so there is no file to change"; return }
+    app.tick = .Some(block)
+}
+
+/// Changes a box in the file if the reader asked for it.
+pub fn tick_task(mut app: App) needs { std.sys.Fs } {
+    let .Some(block) = std.mem.replace(mut app.tick, .None) else { return }
+    try {
+        let fd = std.sys.Fs.open(app.path, .ReadWrite)?
+        defer { std.sys.Fs.close(move fd) ?? () }
+        let bytes = read_all(fd)?
+        let .Some(change) = plan_tick(app, bytes, block) else {
+            app.notice = if read_document(app.path, bytes).blocks == app.doc.blocks { "Can't find this box in the file" } else { FILE_CHANGED }
+            return
+        }
+        let TickPlan { at, letter, doc } = move change
+        // Another program can have saved the file since, or put a new one in its place.
+        let now = std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(app.path))?
+        if read_all(fd)? != bytes || now.file_id() != std.sys.Fs.stat_fd(fd)?.file_id() { app.notice = FILE_CHANGED; return }
+        let _ = std.sys.Fs.write_at(fd, at, [letter])?
+        // The box stays chosen, so that pressing enter again takes it back.
+        let picked = app.picked is .Some(_)
+        let _ = app.reload(move doc)
+        app.updated = false
+        app.notice = if letter == 'x' { "Checked" } else { "Not checked any more" }
+        if picked { for link in page_links(app.page) { if find_task(link.url) == .Some(block) { app.picked = .Some(link.clone()) } } }
+    } catch {
+        std.sys.IoError { kind, .. } => { app.notice = "Can't change the file: ${kind.message()}" }
+    }
+}
+
+priv fn read_all(fd: std.os.Fd) -> Vec<u8> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let bytes = std.bytes.Bytes.new()
+    // One more than its size, to notice when it grows.
+    let _ = std.sys.Fs.read_at(fd, 0, std.sys.Fs.size(fd)? + 1, mut bytes)?
+    bytes.into_vec()
+}
+
+/// The letter to write, where, and the document after that.
+priv struct TickPlan { at: u64, letter: u8, doc: Document }
+
+/// Finds the box of a block in the file. Returns nothing unless changing it changes this box on the page and
+/// nothing else, so a file that isn't the one on screen any more stays as it is.
+priv fn plan_tick(app: App, bytes: Vec<u8>, block: u64) -> Option<TickPlan> {
+    if block >= app.doc.blocks.len() { return .None }
+    let .Some(checked) = box_of(app.doc.blocks[block]) else { return .None }
+    // Empty lines above it can have come or gone since.
+    let now = read_document(app.path, bytes)
+    if now.blocks != app.doc.blocks { return .None }
+    let .Some(at) = find_box(bytes, now.lines[block]) else { return .None }
+    let next = bytes.clone()
+    let letter: u8 = if checked { ' ' } else { 'x' }
+    next[at] = letter
+    let doc = read_document(app.path, next)
+    let change = compare(app.doc, doc)
+    if change.from != block || change.old_end != block + 1 || change.new_end != block + 1 { return .None }
+    if box_of(doc.blocks[block]) != .Some(!checked) || doc.blocks[block].pieces != app.doc.blocks[block].pieces { return .None }
+    .Some(TickPlan { at, letter, doc })
+}
+
+/// Where the letter between `[` and `]` is, on a line that starts with a box after list markers and quotes.
+priv fn find_box(bytes: Vec<u8>, line: u64) -> Option<u64> {
+    let at: u64 = 0
+    for _ in 1..line {
+        while at < bytes.len() && bytes[at] != '\n' { at += 1 }
+        at += 1
+    }
+    // Some programs on Windows start a file with three bytes that say how it is written.
+    if line == 1 && bytes.len() > 3 && bytes[0] == 0xef && bytes[1] == 0xbb && bytes[2] == 0xbf { at = 3 }
+    while at + 2 < bytes.len() {
+        let c = bytes[at]
+        if c == '[' && bytes[at + 1] == '^' {
+            // The name of a footnote.
+            while at < bytes.len() && bytes[at] != ']' && bytes[at] != '\n' { at += 1 }
+            if at + 1 >= bytes.len() || bytes[at + 1] != ':' { return .None }
+            at += 2
+            continue
+        }
+        if c == '[' { return if bytes[at + 2] == ']' { .Some(at + 1) } else { .None } }
+        let marker = c == ' ' || c == '\t' || c == '>' || c == '-' || c == '*' || c == '+' || c == '.' || c == ')' || (c >= '0' && c <= '9')
+        if !marker { return .None }
+        at += 1
+    }
+    .None
+}

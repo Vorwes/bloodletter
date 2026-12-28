@@ -5,13 +5,19 @@ pub fn App.draw(mut app: App, mut frame: batatui.Frame) {
     if area.empty() { return }
     fit(mut app, area)
     frame.buffer.paint(area, app.theme.page_style())
-    let body = batatui.rect(area.x, area.y, area.w, batatui.sub(area.h, bar_rows(area.h)))
+    let tabs = if app.tab_row { 1 } else { 0 }
+    let body = batatui.rect(area.x, area.y + tabs, area.w, batatui.sub(area.h, bar_rows(area.h) + tabs))
+    if app.tab_row { draw_tabs(app, batatui.rect(area.x, area.y, area.w, 1), mut frame.buffer) }
     if app.mode == .Finding {
         draw_finder(mut app, body, mut frame)
         return draw_status(app, area, mut frame)
     }
     let side = side_width(app)
-    if app.path.is_empty() { draw_welcome(app.theme, beside(body, side), mut frame.buffer) } else { draw_page(app, beside(body, side), mut frame.buffer) }
+    if app.mode == .Writing {
+        let whole = beside(body, side)
+        draw_writer(mut app, batatui.rect(page_left(app, whole), whole.y, batatui.min(app.page.width, whole.w), whole.h), mut frame)
+    }
+    else if app.path.is_empty() { draw_welcome(app.theme, beside(body, side), mut frame.buffer) } else { draw_page(app, beside(body, side), mut frame.buffer) }
     draw_status(app, beside(area, side), mut frame)
     let left = batatui.rect(body.x, body.y, side, body.h)
     if files_whole(app) { draw_files(mut app, body, false, mut frame) }
@@ -20,7 +26,8 @@ pub fn App.draw(mut app: App, mut frame: batatui.Frame) {
     match app.mode {
         .Outline => draw_outline(mut app, body, mut frame.buffer)
         .Themes => draw_themes(mut app, body, mut frame.buffer)
-        .Help => draw_help(app.theme, body, mut frame.buffer)
+        .Places => draw_places(mut app, body, mut frame.buffer)
+        .Help => draw_help(app, body, mut frame.buffer)
         _ => {}
     }
 }
@@ -36,7 +43,8 @@ priv fn draw_page(app: App, body: batatui.Rect, mut b: batatui.Buffer) {
         let r = app.top + y
         if r >= app.page.rows.len() { break }
         let line = batatui.rect(left, body.y + y, app.page.width, 1).intersection(body)
-        draw_row(app.theme, app.page.rows[r], line, mut b)
+        if app.page.rows[r].wide > code_room(app.page, app.page.rows[r]) { draw_wide_row(app, app.page.rows[r], line, mut b) }
+        else { draw_row(app.theme, app.page.rows[r], line, mut b) }
         if app.page.rows[r].panel is .Some(edge) && app.copied == .Some(app.page.rows[r].block) && edge < line.w {
             let _ = b.write(batatui.rect(line.x + edge, line.y, 1, 1), "▌", app.theme.code_style().patch(app.theme.marker_style()))
         }
@@ -44,7 +52,8 @@ priv fn draw_page(app: App, body: batatui.Rect, mut b: batatui.Buffer) {
     for m in app.matches.spans {
         if m.row < app.top || m.row >= app.top + body.h { continue }
         let style = if m.hit == app.current { app.theme.current_match_style() } else { app.theme.match_style() }
-        b.paint(batatui.rect(left + m.x, body.y + m.row - app.top, m.cols, 1), style)
+        let (x, cols) = seen_part(app, app.page.rows[m.row], m)
+        if cols > 0 { b.paint(batatui.rect(left + x, body.y + m.row - app.top, cols, 1), style) }
     }
     if app.picked is .Some(link) {
         for s in link.spots {
@@ -59,6 +68,50 @@ priv fn draw_page(app: App, body: batatui.Rect, mut b: batatui.Buffer) {
         let state = batatui.ScrollbarState { length: max_top(app) + 1, position: app.top, viewport: body.h }
         bar.render(body, mut b, state)
     }
+}
+
+/// Where a match is on screen, as its first column and how many there are. In wide code, a part of it or all of it
+/// can be out of sight.
+priv fn seen_part(app: App, row: Row, m: MatchSpan) -> (u64, u64) {
+    let room = code_room(app.page, row)
+    if row.wide <= room || m.x < row.indent { return (m.x, m.cols) }
+    let shift = shift_of(app, row)
+    let from = batatui.max(m.x - row.indent, shift)
+    let to = batatui.min(m.x - row.indent + m.cols, shift + room)
+    (row.indent + batatui.sub(from, shift), batatui.sub(to, from))
+}
+
+/// Draws the part of a line of wide code that is in sight, with marks where it goes on.
+priv fn draw_wide_row(app: App, row: Row, area: batatui.Rect, mut b: batatui.Buffer) {
+    let edge = row.panel ?? 0
+    b.paint(batatui.rect(area.x + edge, area.y, batatui.sub(area.w, edge), 1), app.theme.code_style())
+    let (shift, room) = (shift_of(app, row), code_room(app.page, row))
+    let col: u64 = 0
+    let more = false
+    for i in 0..row.line.spans.len() {
+        let span = row.line.spans[i].clone()
+        // The markers of lists and the margin stay where they are.
+        if i < 2 {
+            let x = if i == 0 { 0 } else { edge }
+            let _ = b.write(batatui.rect(area.x + x, area.y, batatui.sub(area.w, x), 1), span.content, span.style)
+            continue
+        }
+        let at: u64 = 0
+        while at < span.content.len() && !more {
+            let cluster = std.text.cluster_at(span.content, at)
+            if col + cluster.width > shift + room { more = true; break }
+            let x = row.indent + batatui.sub(col, shift)
+            if cluster.width > 0 && col >= shift && x + cluster.width <= area.w {
+                let _ = b.write(batatui.rect(area.x + x, area.y, cluster.width, 1), span.content[at..cluster.end], app.theme.code_style().patch(span.style))
+            }
+            col += cluster.width
+            at = cluster.end
+        }
+        if more { break }
+    }
+    let mark = app.theme.code_style().patch(app.theme.marker_style())
+    if shift > 0 && col > 0 && row.indent > 0 && row.indent <= area.w { let _ = b.write(batatui.rect(area.x + row.indent - 1, area.y, 1, 1), "‹", mark) }
+    if more && row.indent + room < area.w { let _ = b.write(batatui.rect(area.x + row.indent + room, area.y, 1, 1), "›", mark) }
 }
 
 priv fn draw_row(theme: Theme, row: Row, area: batatui.Rect, mut b: batatui.Buffer) {
@@ -91,6 +144,7 @@ priv fn draw_status(app: App, area: batatui.Rect, mut frame: batatui.Frame) {
         let note = if app.notice.is_empty() { finder_status(app) } else { app.notice.clone() }
         return draw_bar(whole, batatui.rich([batatui.span(note, app.theme.count_style())]), hint, mut frame.buffer)
     }
+    if app.mode == .Writing { return draw_writer_status(app, bar, mut frame.buffer) }
     if app.mode == .Searching {
         let used = frame.buffer.write(bar, "/", app.theme.marker_style())
         used += frame.buffer.write(batatui.rect(bar.x + used, bar.y, batatui.sub(bar.w, used), 1), app.query, app.theme.page_style())
@@ -98,10 +152,17 @@ priv fn draw_status(app: App, area: batatui.Rect, mut frame: batatui.Frame) {
         if !app.query.is_empty() { frame.buffer.label(bar, match_count(app), .Right, app.theme.count_style()) }
         return
     }
+    if app.mode == .Jumping {
+        let used = frame.buffer.write(bar, ":", app.theme.marker_style())
+        used += frame.buffer.write(batatui.rect(bar.x + used, bar.y, batatui.sub(bar.w, used), 1), app.line, app.theme.page_style())
+        frame.cursor = .Some((batatui.min(bar.x + used, batatui.sub(bar.right(), 1)), bar.y))
+        frame.buffer.label(bar, "line, or 50%", .Right, app.theme.muted_style())
+        return
+    }
     let right = batatui.Line { alignment: .Some(.Right) }
     if !app.query.is_empty() { right.spans.push(batatui.span("${app.query}  ${match_count(app)}   ", app.theme.count_style())) }
     if app.path.is_empty() {
-        right.spans.push(batatui.span(if app.mode == .Filtering { "↵ open  esc back" } else if app.mode == .Themes { "↵ keep  esc back" } else { "/ filter  ? help  q quit" }, app.theme.muted_style()))
+        right.spans.push(batatui.span(if app.mode == .Filtering { "↵ open  esc back" } else if app.mode == .Themes { "↵ keep  esc back" } else if app.mode == .Places { "↵ open  d remove  esc back" } else { "/ filter  ? help  q quit" }, app.theme.muted_style()))
         let left = batatui.span("No file open", app.theme.muted_style())
         if app.mode == .Filtering && is_searching(app) { left = batatui.span("Searching…", app.theme.muted_style()) }
         if !app.notice.is_empty() { left = batatui.span(app.notice, app.theme.count_style()) }
@@ -111,7 +172,7 @@ priv fn draw_status(app: App, area: batatui.Rect, mut frame: batatui.Frame) {
     let bottom = max_top(app)
     let percent = if bottom == 0 { 100 } else { app.top * 100 / bottom }
     // The search takes the place of the hint, so the file name still fits in a narrow window.
-    let hint = if app.mode == .Contents { "   ↵ read  esc back" } else if app.mode == .Files { "   / filter  esc back" } else if app.mode == .Filtering { "   ↵ open  esc back" } else if app.mode == .Themes { "   ↵ keep  esc back" } else if picked_url(app) is .Some(_) { "   ↵ open" } else if app.query.is_empty() { "   ? help" } else { "" }
+    let hint = if app.mode == .Contents { "   ↵ read  esc back" } else if app.mode == .Files { "   / filter  esc back" } else if app.mode == .Filtering { "   ↵ open  esc back" } else if app.mode == .Themes { "   ↵ keep  esc back" } else if app.mode == .Places { "   ↵ open  d remove  esc back" } else if picked_url(app) is .Some(_) { "   ↵ open" } else if app.query.is_empty() { "   ? help" } else { "" }
     // The note stands in for the hint, so nothing else in the bar has to move or hide.
     if app.updated {
         right.spans.push(batatui.span("$percent%", app.theme.muted_style()))
@@ -119,7 +180,7 @@ priv fn draw_status(app: App, area: batatui.Rect, mut frame: batatui.Frame) {
     } else { right.spans.push(batatui.span("$percent%$hint", app.theme.muted_style())) }
     let left = batatui.rich([batatui.span(last_part(app.name), app.theme.page_style())])
     if section(app) is .Some(i) { left.spans.push(batatui.span("  ${app.doc.headings[i].title}", app.theme.muted_style())) }
-    if picked_url(app) is .Some(url) { left = batatui.rich([batatui.span("→ $url", app.theme.page_style())]) }
+    if picked_url(app) is .Some(url) { left = batatui.rich([batatui.span(describe_link(app.doc, url), app.theme.page_style())]) }
     if app.mode == .Filtering && is_searching(app) { left = batatui.rich([batatui.span("Searching…", app.theme.muted_style())]) }
     if !app.notice.is_empty() { left = batatui.rich([batatui.span(app.notice, app.theme.count_style())]) }
     draw_bar(bar, left, right, mut frame.buffer)
@@ -172,33 +233,52 @@ priv fn draw_outline(mut app: App, body: batatui.Rect, mut b: batatui.Buffer) {
     }
 }
 
-const HELP: [(str, str); 20] = [
+const HELP: [(str, str); 33] = [
     ("j k  ↓ ↑", "scroll a line"),
     ("space b d u", "scroll a page, or half a page"),
     ("g G", "go to the start or the end"),
+    (":", "go to a line, or to a part as 50%"),
     ("[ ]", "previous or next heading"),
+    ("z Z", "fold the section, or all of them"),
     ("t", "show or hide the contents"),
     ("e", "show or hide the files"),
+    ("i", "write in the page"),
     ("E", "edit the file in your editor"),
     ("tab", "move to the sidebar and back"),
     ("o", "pick a heading from a list"),
     ("l L", "next or previous link"),
-    ("enter", "open the link"),
-    ("backspace", "go back"),
+    ("enter", "open the link, or check the box"),
+    ("c", "copy the link"),
+    ("B F", "go back or forward"),
+    ("O", "open the link, or this page, in a tab"),
+    ("< > x", "previous or next tab, or close it"),
+    ("m", "set or remove a bookmark here"),
+    ("r", "list bookmarks and recent files"),
     ("/", "search, or filter the files"),
     ("n N", "next or previous match"),
     ("s", "search the text of all files"),
     ("esc", "clear the search"),
     ("y", "copy the code on screen"),
+    ("#", "number the lines of code"),
+    ("w", "wrap lines of code, or not"),
+    ("← →", "move wide code and diagrams"),
+    ("v", "changes side by side, or not"),
     ("T", "choose a theme, or make one"),
+    (",", "change the settings"),
     ("mouse", "scroll, or click links and contents"),
     ("q", "quit"),
 ]
 
-priv fn draw_help(theme: Theme, body: batatui.Rect, mut b: batatui.Buffer) {
-    let inner = draw_box(theme, " Keys ", body.centered(50, HELP.len() + 2), mut b)
-    for i in 0..batatui.min(HELP.len(), inner.h) {
-        let line = inner.row(i)
+/// How many keys the help shows at once.
+priv fn help_rows(height: u64) -> u64 { batatui.min(HELP.len(), batatui.sub(height, 2)) }
+
+priv fn draw_help(app: App, body: batatui.Rect, mut b: batatui.Buffer) {
+    let theme = app.theme
+    let rows = help_rows(body.h)
+    let inner = draw_box(theme, if rows < HELP.len() { " Keys: j for more " } else { " Keys " }, body.centered(50, rows + 2), mut b)
+    for y in 0..batatui.min(rows, inner.h) {
+        let i = batatui.min(app.help_top, HELP.len() - rows) + y
+        let line = inner.row(y)
         let _ = b.write(batatui.rect(line.x + 1, line.y, batatui.sub(line.w, 1), 1), HELP[i].0, theme.marker_style())
         let _ = b.write(batatui.rect(line.x + 13, line.y, batatui.sub(line.w, 13), 1), HELP[i].1, theme.page_style())
     }

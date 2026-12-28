@@ -1,7 +1,7 @@
 namespace bloodletter
 
 const VERSION: str = "0.4.0"
-const USAGE: str = "Usage: blt [FILE.md | FOLDER | -]\n\nRead a Markdown file in the terminal. Press ? inside for the keys.\nWithout a file, starts in the file explorer, or reads what comes through a pipe.\nWhen the output is a pipe, prints the page as plain text.\n\n  update                    Update blt to the latest version\n  --use-theme NAME          Switch to a color theme\n  --new-theme NAME [FROM]   Create a theme to change, as a copy of another one\n  --check-theme NAME        Find mistakes and hard to read colors in a theme\n  -h, --help                Show this help\n  -V, --version             Show the version\n"
+const USAGE: str = "Usage: blt [OPTIONS] [FILE... | FOLDER | ADDRESS | -]\n\nRead a Markdown file in the terminal. Press ? inside for the keys.\nMore files open in tabs.\nWithout a file, starts in the file explorer, or reads what comes through a pipe.\nAn address is a page on the web, or a project such as github.com/owner/name.\nWhen the output is a pipe, prints the page as plain text.\n\n  -w, --width COLUMNS       The widest the page gets. 100 if not set, and 80 when printing\n  -p, --print               Print the page instead of opening it\n  --color                   Print with colors into a pipe too, such as to less -R\n  --diff [WHAT]             Show changes from Git, such as --staged or main..next\n\n  update                    Update blt to the latest version\n  --use-theme NAME          Switch to a color theme\n  --new-theme NAME [FROM]   Create a theme to change, as a copy of another one\n  --check-theme NAME        Find mistakes and hard to read colors in a theme\n  --list-themes             List the color themes\n  --completions SHELL       Print what bash, zsh or fish needs to complete the options\n  -h, --help                Show this help\n  -V, --version             Show the version\n"
 const PIPE_WIDTH: u64 = 80
 /// What the status bar calls text from a pipe.
 const PIPE_NAME: str = "(pipe)"
@@ -28,24 +28,82 @@ priv fn run(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Tty, std.sys.Stdio
         if uses { return use_theme(config, args[1])? }
         return new_theme(config, args[1], if args.len() == 3 { args[2] } else { "" })?
     }
-    if args.len() > 1 { return wrong_usage() }
-    let given = if args.is_empty() { "." } else { own_path(args[0]) }
-    match given {
-        "-h" | "--help" => { std.sys.Stdio.write_out(USAGE)?; return 0 }
-        "-V" | "--version" => { std.sys.Stdio.write_out("blt $VERSION\n")?; return 0 }
-        _ => {}
+    if args.len() == 1 {
+        match args[0] {
+            "-h" | "--help" => { std.sys.Stdio.write_out(USAGE)?; return 0 }
+            "--list-themes" => {
+                let list = ""
+                for name in theme_names(config) { if is_theme_name(name) { list.push("$name\n") } }
+                std.sys.Stdio.write_out_or_broken_pipe(list)?
+                return 0
+            }
+            "-V" | "--version" => { std.sys.Stdio.write_out("blt $VERSION\n")?; return 0 }
+            _ => {}
+        }
     }
-    let printing = !std.sys.Stdio.is_tty(1)
-    let piped = !std.sys.Stdio.is_tty(0)
-    let from_pipe = piped && (args.is_empty() || given == "-")
-    if (printing && args.is_empty() || given == "-") && !piped { return wrong_usage() }
+    if args.len() == 2 && args[0] == "--completions" {
+        let .Some(script) = completions(args[1]) else {
+            std.sys.Stdio.eprintln("blt: there are completions for bash, zsh and fish")
+            return 2
+        }
+        std.sys.Stdio.write_out_or_broken_pipe(script)?
+        return 0
+    }
+    // Everything after `--diff` is for Git.
+    let own: Vec<str> = []
+    let git: Vec<str> = []
+    let for_git = false
+    for a in args {
+        if for_git { git.push(a.clone()) }
+        else if a == "--diff" && (own.is_empty() || own[own.len() - 1] != "--") { for_git = true }
+        else { own.push(a.clone()) }
+    }
+    let .Some(options) = read_options(own) else { return wrong_usage() }
+    if for_git && options.path is .Some(_) { return wrong_usage() }
+    if !options.more.is_empty() && (options.print || !std.sys.Stdio.is_tty(1)) {
+        std.sys.Stdio.eprintln("blt: prints one file at a time")
+        return 2
+    }
+    let given = own_path(options.path ?? ".")
+    let printing = options.print || !std.sys.Stdio.is_tty(1)
+    let keyboard = std.sys.Stdio.is_tty(0)
+    let piped = !for_git && !keyboard
+    let from_pipe = piped && (options.path is .None || given == "-")
+    if (printing && options.path is .None || given == "-") && !piped && !for_git { return wrong_usage() }
+    let address: Option<str> = if from_pipe { .None } else { find_address(options.path ?? "") }
     let app = App.new("", parse(""))
     app.home = own_path(std.sys.home_dir() ?? "")
     app.config = config
+    if options.width is .Some(width) { app.max_width = width; app.fixed_width = true }
+    load_settings(mut app)
+    app.contents = app.settings.contents
     start_theme(mut app)
     // Links in piped text start from the current folder, as if a file with this name were there.
-    let path = full_path(if from_pipe { PIPE_NAME } else { given })?
-    if !from_pipe && !printing && kind_of(given) == .Dir {
+    let path = if address is .Some(_) { "" } else { full_path(if from_pipe { PIPE_NAME } else { given })? }
+    if for_git {
+        app.diff_args = git
+        match git_changes(app.diff_args) {
+            .Err(problem) => { std.sys.Stdio.eprintln("blt: $problem"); return 1 }
+            .Ok(changes) => {
+                let (root, doc) = changes
+                if doc.diff && doc.headings.is_empty() { std.sys.Stdio.eprintln("blt: there are no changes"); return 0 }
+                if printing { return print_page(doc, options, app.theme)? }
+                app.explorer.root = root.clone()
+                app.open(path_from(root, DIFF_NAME), move doc, "")
+            }
+        }
+    } else if address is .Some(url) {
+        if !printing { std.sys.Stdio.eprintln("Getting ${clean(url)}") }
+        match fetch(url) {
+            .Failed(problem) => { std.sys.Stdio.eprintln("blt: ${clean(url)}: $problem"); return 1 }
+            .Page { address: from, text } => {
+                let doc = read_document(from, text)
+                if printing { return print_page(doc, options, app.theme)? }
+                app.explorer.root = full_path(".") ?? ""
+                app.open(from, move doc, target_section(url))
+            }
+        }
+    } else if !from_pipe && !printing && kind_of(given) == .Dir {
         // Fails here if the folder can't be read, before the screen changes.
         let _ = read_folder(given)?
         app.explorer.root = path
@@ -59,16 +117,22 @@ priv fn run(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Tty, std.sys.Stdio
             std.sys.Stdio.eprintln("blt: nothing came through the pipe")
             return 1
         }
-        let doc = parse(clean(bytes))
-        if printing {
-            std.sys.Stdio.write_out_or_broken_pipe(layout(doc, PIPE_WIDTH, Theme {}).to_text())?
-            return 0
+        if is_binary(bytes) {
+            std.sys.Stdio.eprintln("blt: ${clean(given)} isn't a text file")
+            return 1
         }
+        let doc = read_document(path, bytes)
+        if printing { return print_page(doc, options, app.theme)? }
         app.explorer.root = full_path(".") ?? ""
+        // Git writes the names of files from the top of the project.
+        if from_pipe && doc.from_git {
+            let top = project_folder()
+            if !top.is_empty() { path = path_from(base_folder(doc, [top, full_path(".") ?? ""]), PIPE_NAME) }
+        }
         app.open(path, move doc, "")
         app.stamp = stamp
     }
-    if piped && !use_keyboard() {
+    if !keyboard && !use_keyboard() {
         std.sys.Stdio.eprintln("blt: can't find the keyboard")
         return 1
     }
@@ -77,7 +141,82 @@ priv fn run(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Tty, std.sys.Stdio
         return 1
     }
     app.has_guide = write_guide(app.config)
-    run_reader(mut app)?
+    app.list_places = true
+    let _ = update_places(mut app)
+    // An address can say which section to show.
+    if address is .None || target_section(address ?? "").is_empty() { return_to_place(mut app) }
+    let notice = app.notice.clone()
+    for other in options.more {
+        let problem = open_too(mut app, full_path(own_path(other))?)
+        if !problem.is_empty() { std.sys.Stdio.eprintln("blt: $problem"); return 1 }
+        return_to_place(mut app)
+    }
+    if !options.more.is_empty() { go_to_tab(mut app, 0); app.notice = notice }
+    let code = run_reader(mut app) catch {
+        // The terminal can be gone, and the text has to outlive it.
+        std.sys.IoError { kind, path } => { say_kept(app); fail std.sys.IoError { kind, path } }
+    }
+    leave_page(mut app)
+    let _ = update_places(mut app)
+    say_kept(app)
+    code
+}
+
+/// Keeps text that wasn't saved, and says where it is.
+priv fn say_kept(app: App) needs { std.sys.Fs, std.sys.Env, std.sys.Stdio } {
+    match keep_draft(app, std.sys.temp_dir()) {
+        .Nothing => {}
+        .In(path) => std.sys.Stdio.eprintln("blt: your changes weren't saved. They are in $path")
+        .Lost => std.sys.Stdio.eprintln("blt: your changes weren't saved, and there was no place to keep them")
+    }
+}
+
+/// The address of a page on the web. A file or folder here with the same name comes first.
+priv fn find_address(typed: str) -> Option<str> needs { std.sys.Fs } {
+    let address = typed_address(typed)
+    if address is .Some(_) && !typed.contains("://") && kind_of(own_path(typed)) != .Other { return .None }
+    address
+}
+
+priv fn print_page(doc: Document, options: Options, theme: Theme) -> u8 needs { std.sys.Stdio, std.sys.Env, std.os.Libc } fails { std.sys.IoError } {
+    let page = layout(doc, options.width ?? PIPE_WIDTH, theme)
+    let colored = options.color || (std.sys.Stdio.is_tty(1) && std.sys.Env.var_non_empty("NO_COLOR") is .None && std.sys.enable_vt_fd(1))
+    std.sys.Stdio.write_out_or_broken_pipe(if colored { page.to_ansi() } else { page.to_text() })?
+    0
+}
+
+/// What the reader typed after `blt`.
+priv struct Options { path: Option<str> = .None, more: Vec<str> = [], width: Option<u64> = .None, print: bool = false, color: bool = false }
+
+/// Returns nothing if there is something in the arguments that blt doesn't know.
+priv fn read_options(args: Vec<str>) -> Option<Options> {
+    let options = Options {}
+    let only_names = false
+    let i: u64 = 0
+    while i < args.len() {
+        let arg = args[i].clone()
+        i += 1
+        if only_names { add_name(mut options, arg); continue }
+        if arg == "-p" || arg == "--print" { options.print = true; continue }
+        if arg == "--color" { options.color = true; continue }
+        if arg == "-w" || arg == "--width" || arg.starts_with("--width=") {
+            if !arg.contains("=") { if i == args.len() { return .None }; i += 1 }
+            let number = if arg.contains("=") { arg["--width=".len()..].clone() } else { args[i - 1].clone() }
+            let width = std.num.parse_u64(number) catch { std.Malformed { .. } | std.Overflow { .. } => { return .None } }
+            if width < MIN_ROOM || width > 1000 { return .None }
+            options.width = .Some(width)
+            continue
+        }
+        // After `--`, even names that start with `-` are files.
+        if arg == "--" && i < args.len() { only_names = true; continue }
+        if arg != "-" && arg.starts_with("-") { return .None }
+        add_name(mut options, arg)
+    }
+    .Some(options)
+}
+
+priv fn add_name(mut options: Options, name: str) {
+    if options.path is .Some(_) { options.more.push(name.clone()) } else { options.path = .Some(name.clone()) }
 }
 
 /// Everything that comes through the pipe.

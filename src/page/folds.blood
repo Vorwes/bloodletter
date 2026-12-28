@@ -1,0 +1,166 @@
+namespace bloodletter
+
+/// A part of the document that can be closed: what is under a heading or in a `<details>`. The block `start`
+/// stays on the page, and the ones after it up to `end` don't.
+@derive(Copy, Eq)
+pub struct Fold { pub start: u64, pub end: u64, pub closed: bool = false }
+
+/// A `<details>` that is being read. `summary` is the block with its title.
+@derive(Copy)
+priv struct Details {
+    summary: Option<u64> = .None
+    open: bool
+    line: u64
+    /// How many containers and lists it is in.
+    depth: u64
+    lists: u64
+}
+
+/// The links that open and close a part start with this. No heading can have such a name.
+const FOLD_LINK: str = "#fold:"
+
+/// Gives a `<details>` a title before anything in it, if it has none of its own.
+priv fn name_details(mut b: Builder, count: u64) {
+    for i in 0..count {
+        if b.details[i].summary is .Some(_) { continue }
+        b.details[i].summary = .Some(b.doc.blocks.len())
+        let line = b.line
+        b.line = b.details[i].line
+        // A list or quote that just started is in the part, so its marker isn't for the title.
+        let d = b.details[i]
+        let containers = b.containers.clone()
+        let tight = b.tight.clone()
+        let starts = b.list_starts
+        b.containers.truncate(batatui.min(d.depth, containers.len()))
+        b.tight.truncate(batatui.min(d.lists, tight.len()))
+        add(mut b, .Summary, [Piece { text: "Details", bold: true }])
+        for k in 0..batatui.min(b.containers.len(), containers.len()) { containers[k].used = true }
+        b.containers = move containers
+        b.tight = move tight
+        b.list_starts = starts
+        b.line = line
+    }
+}
+
+priv fn add_summary(mut b: Builder, move pieces: Vec<Piece>) {
+    let last = b.details.len() - 1
+    name_details(mut b, last)
+    b.details[last].summary = .Some(b.doc.blocks.len())
+    add(mut b, .Summary, move pieces)
+}
+
+priv fn close_details(mut b: Builder) {
+    let d = b.details.pop() catch { std.NotFound { .. } => { return } }
+    if d.summary is .Some(start) { b.doc.folds.push(Fold { start, end: b.doc.blocks.len(), closed: !d.open }) }
+}
+
+/// Adds the sections to the folds, in the order they start. Footnotes don't belong to the last section.
+priv fn finish_folds(mut doc: Document) {
+    let last = if doc.notes.is_empty() { doc.blocks.len() } else { batatui.sub(doc.notes[0], 1) }
+    let details = doc.folds.clone()
+    for i in 0..doc.headings.len() {
+        let h = doc.headings[i].clone()
+        // Its title is what opens and closes a `<details>`, also if that is a heading.
+        if for d in details { if d.start == h.block { break true } } else { false } { continue }
+        let end = last
+        for next in i + 1..doc.headings.len() {
+            let block = doc.headings[next].block
+            // One in a `<details>` further down can't end this section.
+            if doc.headings[next].level > h.level || for d in details { if h.block < d.start && d.start < block && block < d.end { break true } } else { false } { continue }
+            end = block
+            break
+        }
+        for d in details { if d.start < h.block && h.block < d.end { end = batatui.min(end, d.end) } }
+        doc.folds.push(Fold { start: h.block, end })
+    }
+    let kept: Vec<Fold> = []
+    for f in doc.folds {
+        let end = batatui.min(f.end, last)
+        if end > f.start + 1 { kept.push(Fold { start: f.start, end, closed: f.closed }) }
+    }
+    std.slice.sort_by_key(mut kept, { f => f.start })
+    doc.folds = kept
+}
+
+priv fn closed_folds(doc: Document) -> Vec<Fold> {
+    let out: Vec<Fold> = []
+    for f in doc.folds { if f.closed { out.push(f) } }
+    out
+}
+
+/// The folds that are closed on screen. While searching all are open, so that nothing stays hidden.
+priv fn folds_now(app: App) -> Vec<Fold> { if app.query.is_empty() { closed_folds(app.doc) } else { [] } }
+
+/// Lays the page out again if a part was opened or closed.
+priv fn update_folds(mut app: App) { if folds_now(app) != app.page.folds { lay_again(mut app, app.page.width) } }
+
+/// Opens the parts that a block is in.
+priv fn reveal(mut app: App, block: u64) {
+    for f in mut app.doc.folds { if f.start < block && block < f.end { f.closed = false } }
+    update_folds(mut app)
+}
+
+/// The start of the part that a link opens and closes.
+priv fn find_fold(url: str) -> Option<u64> {
+    if !url.starts_with(FOLD_LINK) { return .None }
+    let n = std.num.parse_u64(url[FOLD_LINK.len()..]) catch { std.Malformed { .. } | std.Overflow { .. } => { return .None } }
+    .Some(n)
+}
+
+/// Opens or closes the part that starts at a block. Returns false if there is none.
+priv fn toggle_fold(mut app: App, start: u64) -> bool {
+    let picked = picked_url(app)
+    // What is on screen counts. A search shows everything open.
+    let closed = !is_closed(app, start)
+    let found = false
+    for f in mut app.doc.folds { if f.start == start { f.closed = closed; found = true } }
+    if closed && !app.query.is_empty() { clear_search(mut app) }
+    update_folds(mut app)
+    // The same key opens it again.
+    if picked is .Some(url) { for link in page_links(app.page) { if link.url == url { app.picked = .Some(link.clone()); break } } }
+    found
+}
+
+priv fn is_closed(app: App, start: u64) -> bool {
+    for f in app.page.folds { if f.start == start { return true } }
+    false
+}
+
+/// Opens or closes the section the reader is in.
+priv fn toggle_section(mut app: App) {
+    let .Some(i) = section(app) else { app.notice = "No section here to fold"; return }
+    if !toggle_fold(mut app, app.doc.headings[i].block) { app.notice = "Nothing to fold in this section"; return }
+    go_to_heading(mut app, i)
+}
+
+/// Closes all sections, or opens them if one is closed. A title above everything else stays open.
+priv fn toggle_sections(mut app: App) {
+    if app.doc.headings.is_empty() { app.notice = "No sections to fold"; return }
+    let top: u64 = 6
+    let count: u64 = 0
+    for h in app.doc.headings { top = batatui.min(top, h.level) }
+    for h in app.doc.headings { if h.level == top { count += 1 } }
+    let titles: Set<u64> = Set.new<u64>()
+    let sections: Set<u64> = Set.new<u64>()
+    for h in app.doc.headings {
+        if count == 1 && h.level == top { let _ = titles.insert(h.block) } else { let _ = sections.insert(h.block) }
+    }
+    let any = false
+    for f in app.page.folds { if (sections.contains(f.start) || titles.contains(f.start)) { any = true } }
+    if !any && !app.query.is_empty() { clear_search(mut app) }
+    for f in mut app.doc.folds {
+        if sections.contains(f.start) { f.closed = !any } else if titles.contains(f.start) { f.closed = false }
+    }
+    app.jumped = .None
+    update_folds(mut app)
+}
+
+/// Keeps parts open or closed after the file changed.
+priv fn keep_folds(old: Document, mut new: Document, change: Change) {
+    let before: Map<u64, bool> = Map.new<u64, bool>()
+    for f in old.folds {
+        // One that was edited itself is another part now.
+        if f.start < change.from || f.start >= change.old_end { before.insert(moved_to(change, f.start), f.closed) }
+    }
+    for f in mut new.folds { f.closed = before.get(f.start) ?? f.closed }
+}

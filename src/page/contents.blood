@@ -32,6 +32,7 @@ priv fn toggle_contents(mut app: App) {
     if contents_fit(app) {
         app.contents = !app.contents
         app.files = false
+        leave_folder(mut app)
         if app.mode == .Files { app.mode = .Reading }
         app.contents_seen = .None
     } else { open_outline(mut app) }
@@ -49,10 +50,9 @@ priv fn enter_contents(mut app: App) {
 /// Moving in the sidebar takes the page along. Other keys work as they do on the page.
 priv fn contents_key(mut app: App, key: str) -> batatui.Action {
     let last = batatui.sub(app.doc.headings.len(), 1)
-    let next = if section(app) is .Some(i) { batatui.min(last, i + 1) } else { 0 }
     match key {
-        "j" | "\x1b[B" => go_to_heading(mut app, next)
-        "k" | "\x1b[A" => go_to_heading(mut app, batatui.sub(section(app) ?? 0, 1))
+        "j" | "\x1b[B" => next_heading(mut app)
+        "k" | "\x1b[A" => go_to_heading_before(mut app)
         "g" | "\x1b[H" | "\x1b[1~" => go_to_heading(mut app, 0)
         "G" | "\x1b[F" | "\x1b[4~" => go_to_heading(mut app, last)
         "\r" | "\n" | "\t" | "l" | "\x1b[C" => { app.mode = .Reading }
@@ -88,7 +88,7 @@ priv fn scroll_contents(mut app: App, down: bool) {
 }
 
 priv fn click_contents(mut app: App, y: u64) {
-    if y < app.height { go_to_heading(mut app, app.contents_top + y) }
+    if y < app.height { open_heading(mut app, app.contents_top + y) }
 }
 
 priv fn draw_contents(mut app: App, area: batatui.Rect, mut b: batatui.Buffer) {

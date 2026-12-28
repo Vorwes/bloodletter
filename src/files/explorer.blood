@@ -46,6 +46,8 @@ pub struct Explorer {
     /// The first visible node, and the choice the list last scrolled to.
     pub top: u64 = 0
     pub seen: Option<u64> = .None
+    /// The root before a link led to another folder, to return to when the explorer closes.
+    usual: str = ""
     /// The root that was last read, to return to when another one can't be.
     loaded: str = ""
     /// The open file that was last shown in the tree.
@@ -356,6 +358,7 @@ priv fn open_match(mut app: App) {
 priv fn filter_key(mut app: App, key: str) -> batatui.Action {
     match key {
         "\r" | "\n" => open_match(mut app)
+        "\x14" => { open_match(mut app); ask_for_tab(mut app, false) }
         "\x1b" => end_filter(mut app)
         "\x1b[B" | "\x0e" => move_file_choice(mut app, true, 1)
         "\x1b[A" | "\x10" => move_file_choice(mut app, false, 1)
@@ -455,18 +458,32 @@ priv fn files_width(app: App) -> u64 {
 
 priv fn toggle_files(mut app: App) {
     if files_width(app) > 0 || files_whole(app) { return close_files(mut app) }
-    if !app.path.is_empty() && !is_under(app.explorer.root, app.path) {
+    if !app.path.is_empty() && !is_remote(app.path) && !is_under(app.explorer.root, app.path) {
         app.explorer.root = folder_of(app.path)
     }
+    start_files(mut app)
+    // Shows the open file again, even if its folder was folded.
+    app.explorer.followed = ""
+}
+
+priv fn start_files(mut app: App) {
     app.files = true
     app.contents = false
     app.mode = .Files
     app.explorer.useful = Set.new<str>()
     app.explorer.useless = []
     app.explorer.searches = []
-    // Shows the open file again, even if its folder was folded.
-    app.explorer.followed = ""
     app.explorer.stale = true
+}
+
+/// Opens the explorer at a folder that a link leads to. It becomes the root, because the tree leaves out hidden
+/// folders and ones without Markdown files.
+priv fn show_folder(mut app: App, path: str) {
+    start_files(mut app)
+    if app.explorer.usual.is_empty() { app.explorer.usual = app.explorer.root.clone() }
+    app.explorer.root = path.clone()
+    app.explorer.choice = 0
+    app.explorer.top = 0
 }
 
 priv fn close_files(mut app: App) {
@@ -474,6 +491,13 @@ priv fn close_files(mut app: App) {
     if app.path.is_empty() { return }
     app.files = false
     app.mode = .Reading
+    leave_folder(mut app)
+}
+
+/// Goes back to the root from before a link led to a folder.
+priv fn leave_folder(mut app: App) {
+    let usual = std.mem.replace(mut app.explorer.usual, "")
+    if !usual.is_empty() { app.explorer.root = move usual }
 }
 
 /// Makes the folder above the root the new root.
@@ -561,10 +585,18 @@ priv fn files_key(mut app: App, key: str) -> batatui.Action {
         "-" => go_up(mut app)
         "/" => start_filter(mut app)
         "E" => edit_choice(mut app)
+        "O" | "\x14" => {
+            // Only files open in a tab.
+            if app.explorer.choice >= app.explorer.nodes.len() || app.explorer.nodes[app.explorer.choice].folder { return .Continue }
+            open_choice(mut app)
+            ask_for_tab(mut app, false)
+        }
         "s" => start_finder(mut app)
         "?" => show_help(mut app)
         "t" => toggle_contents(mut app)
         "T" => show_themes(mut app)
+        "r" => show_places(mut app)
+        "," => { app.wants_settings = true }
         "e" => close_files(mut app)
         "\x1b" | "\t" | "q" => {
             if app.path.is_empty() {

@@ -8,16 +8,17 @@ pub struct Link { pub url: str, pub spots: Vec<Spot> }
 
 /// Where a link leads. `Section` and `section` are the part after `#`.
 @derive(Eq)
-pub enum Target { Section(str), File { path: str, section: str }, Web, Other }
+pub enum Target { Section(str), File { path: str, section: str }, Folder(str), Web, Other }
 
 /// A file the reader asked for. `run_reader` opens it, because the app itself can't read files.
-pub struct Request { pub path: str, pub section: str, pub place: Option<Place> = .None }
+pub struct Request { pub path: str, pub section: str, pub place: Option<Place> = .None, pub line: u64 = 0 }
 
 /// A document that was left through a link.
 pub struct Opened { pub path: str, pub doc: Document, pub stamp: Option<Stamp> }
 
 /// A place to go back to. `file` is empty when the link stayed in the same document.
-pub struct Visit { pub file: Option<Opened>, pub block: u64, pub offset: u64 }
+/// `below` is the line of the block, which stays the same when code wraps another way.
+pub struct Visit { pub file: Option<Opened>, pub block: u64, pub offset: u64, pub below: u64 = 0 }
 
 pub fn target(url: str) -> Target {
     let hash = std.text.find(url, "#") ?? url.len()
@@ -30,7 +31,14 @@ pub fn target(url: str) -> Target {
     let path = decode(url[0..end])
     // Decoding can bring back characters that were cleaned out of the document.
     if clean(path) != path { return .Other }
-    if is_markdown(path) { .File { path, section } } else { .Other }
+    if is_readable(path) { return .File { path, section } }
+    if is_folder_name(path) { .Folder(path) } else { .Other }
+}
+
+/// Whether a path is that of a folder, going by its name: `docs/`, `..`, `docs` or `.github`.
+priv fn is_folder_name(path: str) -> bool {
+    let name = last_part(path)
+    path.ends_with("/") || name == "." || name == ".." || (std.text.rfind(name, ".") ?? 0) == 0
 }
 
 priv fn decode(s: view str) -> str {
@@ -41,7 +49,7 @@ priv fn decode(s: view str) -> str {
 
 /// A path written in the file `from`, as a path that can be opened.
 pub fn resolve(from: str, path: str) -> str {
-    path_from(folder_of(from), path)
+    if is_remote(from) { resolve_address(from, path) } else { path_from(folder_of(from), path) }
 }
 
 /// The name GitHub gives a heading in links: `Set up, fast!` becomes `set-up-fast`.
@@ -65,7 +73,7 @@ priv fn find_section(doc: Document, name: str) -> Option<u64> {
     let wanted = std.text.lower(name)
     let seen: Map<str, u64> = Map.new()
     for i in 0..doc.headings.len() {
-        let base = slug(doc.headings[i].title)
+        let base = slug(doc.headings[i].name)
         let count = seen.get(base) ?? 0
         let full = if count == 0 { base.clone() } else { "$base-$count" }
         if full == wanted { return .Some(i) }
@@ -74,12 +82,19 @@ priv fn find_section(doc: Document, name: str) -> Option<u64> {
     .None
 }
 
-/// The links on the page that blt can open, in reading order.
+/// Finds the block with a name from HTML, such as `<a id="top">`.
+priv fn find_anchor(doc: Document, name: str) -> Option<u64> {
+    let wanted = fold(name)
+    for a in doc.anchors { if fold(a.name) == wanted { return .Some(a.block) } }
+    .None
+}
+
+/// The links on the page that lead somewhere, in reading order.
 priv fn page_links(page: Page) -> Vec<Link> {
     let out: Vec<Link> = []
     for r in 0..page.rows.len() {
         for l in page.rows[r].links {
-            if !(target(l.url) is .Section(_)) && !(target(l.url) is .File { .. }) { continue }
+            if target(l.url) is .Other { continue }
             let spot = Spot { row: r, x: l.x, cols: l.cols }
             let n = out.len()
             if n > 0 && out[n - 1].url == l.url && wraps_into(page, out[n - 1].spots[out[n - 1].spots.len() - 1], spot) {
@@ -121,7 +136,7 @@ priv fn step_link(mut app: App, forward: bool) {
         if !forward && before { found = .Some(i) }
     }
     let .Some(i) = found else {
-        app.notice = if links.is_empty() { "No links to Markdown files here" } else if forward { "No more links below" } else { "No more links above" }
+        app.notice = if links.is_empty() { "No links here" } else if forward { "No more links below" } else { "No more links above" }
         return
     }
     let spot = links[i].spots[0]
@@ -143,35 +158,82 @@ priv fn link_at(app: App, x: u64, y: u64) -> Option<str> {
 
 /// Goes where a link leads. Another file is only asked for here, and `run_reader` opens it.
 priv fn follow(mut app: App, url: str) -> batatui.Action {
+    if find_fold(url) is .Some(start) { let _ = toggle_fold(mut app, start); return .Redraw }
+    if find_task(url) is .Some(block) { ask_to_tick(mut app, block); return .Redraw }
     match target(url) {
         .Section(name) => visit_section(mut app, name)
         .File { path, section } => {
             let full = resolve(app.path, path)
+            if is_remote(app.path) { full.push(query_of(url)) }
             if full != app.path {
                 app.request = .Some(Request { path: full, section })
             } else { visit_section(mut app, section) }
         }
-        .Web => { app.notice = "Web link: $url" }
-        .Other => { app.notice = "Not a Markdown file: $url" }
+        .Folder(path) => {
+            if is_remote(app.path) { app.notice = "Can't show the folders of a page from the web" }
+            else { app.request = .Some(Request { path: resolve(app.path, path), section: "" }) }
+        }
+        .Web => { app.browse = .Some(if url.starts_with("//") { "https:$url" } else { url.clone() }) }
+        .Other => { app.notice = "Can't show this kind of file: $url" }
     }
     .Redraw
 }
 
 priv fn visit_section(mut app: App, name: str) {
     let heading = find_section(app.doc, name)
-    if !name.is_empty() && heading is .None { app.notice = "No section called #${clean(name)}"; return }
-    let (block, offset) = place(app.page, app.top)
-    app.history.push(Visit { file: .None, block, offset })
+    let note = find_note(app.doc, "#$name")
+    let anchor = find_anchor(app.doc, name)
+    if !name.is_empty() && heading is .None && note is .None && anchor is .None { app.notice = "No section called #${clean(name)}"; return }
+    remember_place(mut app)
     app.picked = .None
-    if heading is .Some(i) { go_to_heading(mut app, i) } else { scroll_to(mut app, 0) }
+    if heading is .Some(i) { open_heading(mut app, i) }
+    else if note is .Some(n) {
+        reveal(mut app, app.doc.notes[n])
+        scroll_to(mut app, app.page.starts[app.doc.notes[n]])
+        app.notice = "Note ${n + 1}. Press backspace to go back"
+    } else { go_to_block(mut app, anchor ?? 0) }
+}
+
+/// Keeps this place to go back to, before a jump within the document.
+priv fn remember_place(mut app: App) {
+    let (block, offset) = place(app.page, app.top)
+    app.history.push(Visit { file: .None, block, offset, below: below_at(app.page, app.top) })
+    app.future = []
+}
+
+priv fn go_to_block(mut app: App, block: u64) {
+    reveal(mut app, block)
+    scroll_to(mut app, if block < app.page.starts.len() { app.page.starts[block] } else { app.page.rows.len() })
+}
+
+/// The footnote a link leads to, counted from 0.
+priv fn find_note(doc: Document, url: str) -> Option<u64> {
+    if !url.starts_with(NOTE_LINK) { return .None }
+    let n = std.num.parse_u64(url[NOTE_LINK.len()..]) catch { std.Malformed { .. } | std.Overflow { .. } => 0 }
+    if n == 0 || n > doc.notes.len() { .None } else { .Some(n - 1) }
+}
+
+/// What the status bar says about the selected link: where it leads, or the text of the footnote.
+priv fn describe_link(doc: Document, url: str) -> str {
+    if find_fold(url) is .Some(_) { return "Show or hide this part" }
+    if find_task(url) is .Some(block) { return if box_of(doc.blocks[block]) == .Some(true) { "Press enter to clear this box in the file" } else { "Press enter to check this box in the file" } }
+    let .Some(n) = find_note(doc, url) else { return "→ $url" }
+    "${n + 1}. ${plain_text(doc.blocks[doc.notes[n]].pieces)}"
 }
 
 /// Shows another document, starting at `section`, and remembers this one if there is one.
 pub fn App.open(mut app: App, path: str, move doc: Document, section: str) {
-    let (block, offset) = place(app.page, app.top)
-    let old = Opened { path: app.path.clone(), stamp: app.stamp, doc: show(mut app, path, move doc) }
-    if !old.path.is_empty() { app.history.push(Visit { file: .Some(move old), block, offset }) }
-    if find_section(app.doc, section) is .Some(i) { go_to_heading(mut app, i) } else if !section.is_empty() {
+    if std.mem.replace(mut app.new_tab, false) && !app.path.is_empty() { add_tab(mut app, path, move doc) }
+    else {
+        let (block, offset) = place(app.page, app.top)
+        let below = below_at(app.page, app.top)
+        let old = Opened { path: app.path.clone(), stamp: app.stamp, doc: show(mut app, path, move doc) }
+        app.future = []
+        if !old.path.is_empty() { app.history.push(Visit { file: .Some(move old), block, offset, below }) }
+    }
+    if find_section(app.doc, section) is .Some(i) { open_heading(mut app, i) }
+    else if find_anchor(app.doc, section) is .Some(block) { go_to_block(mut app, block) }
+    else if !section.is_empty() {
         app.notice = "No section called #${clean(section)}"
     }
     if app.history.len() == 1 && app.notice.is_empty() { app.notice = "Press backspace to go back" }
@@ -179,10 +241,13 @@ pub fn App.open(mut app: App, path: str, move doc: Document, section: str) {
 
 /// Swaps the document and returns the old one.
 priv fn show(mut app: App, path: str, move doc: Document) -> Document {
+    leave_page(mut app)
+    if !app.settings.pictures { doc.pictures = [] }
     clear_search(mut app)
     end_filter(mut app)
-    app.page = layout(doc, app.page.width, app.theme)
+    app.page = layout_folded(doc, app.page.width, app.theme, closed_folds(doc), code_look(app))
     app.path = path.clone()
+    app.pictures_done = false
     app.name = clean(path)
     app.mode = .Reading
     app.picked = .None
@@ -191,21 +256,41 @@ priv fn show(mut app: App, path: str, move doc: Document) -> Document {
     app.contents_top = 0
     app.contents_seen = .None
     app.origin = 0
+    app.shift = 0
     scroll_to(mut app, 0)
     std.mem.replace(mut app.doc, move doc)
 }
 
 priv fn go_back(mut app: App) {
-    let visit = app.history.pop() catch {
-        std.NotFound { .. } => { app.notice = "Nothing to go back to"; return }
-    }
-    let Visit { file, block, offset } = move visit
+    let visit = app.history.pop() catch { std.NotFound { .. } => { app.notice = "Nothing to go back to"; return } }
+    let here = return_to(mut app, move visit)
+    app.future.push(here)
+}
+
+priv fn go_forward(mut app: App) {
+    let visit = app.future.pop() catch { std.NotFound { .. } => { app.notice = "Nothing to go forward to"; return } }
+    let here = return_to(mut app, move visit)
+    app.history.push(here)
+}
+
+/// Goes to a place the reader was at, and returns the one they leave.
+priv fn return_to(mut app: App, move visit: Visit) -> Visit {
+    let Visit { file, block, offset, below } = move visit
+    let (here, here_offset) = place(app.page, app.top)
+    let here_below = below_at(app.page, app.top)
+    let left: Option<Opened> = .None
     if file is .Some(old) {
         let Opened { path, doc, stamp } = move old
-        let _ = show(mut app, path, move doc)
+        let from = app.path.clone()
+        let from_stamp = app.stamp
+        left = .Some(Opened { path: from, doc: show(mut app, path, move doc), stamp: from_stamp })
         // If the file changed in the meantime, this no longer matches it and it is read again.
         app.stamp = stamp
     }
     app.picked = .None
-    scroll_to(mut app, row_at(app.page, block, offset))
+    reveal(mut app, block)
+    scroll_to(mut app, same_line(app.page, row_at(app.page, block, offset), below))
+    // The files can be different by now.
+    if last_part(app.path) == DIFF_NAME && left is .Some(_) { app.ask_git = true }
+    Visit { file: left, block: here, offset: here_offset, below: here_below }
 }

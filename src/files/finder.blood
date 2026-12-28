@@ -64,7 +64,7 @@ const FINDER_HEAD: u64 = 2
 priv fn start_finder(mut app: App) {
     // The folder the explorer shows. While it's closed, that can be far from the open file.
     let root = app.explorer.root.clone()
-    if !app.files && !app.path.is_empty() && !is_under(root, app.path) { root = folder_of(app.path) }
+    if !app.files && !app.path.is_empty() && !is_remote(app.path) && !is_under(root, app.path) { root = folder_of(app.path) }
     app.behind = app.mode
     app.mode = .Finding
     app.finder.again = chosen_hit(app.finder)
@@ -217,6 +217,11 @@ priv fn finder_key(mut app: App, key: str) -> batatui.Action {
     match key {
         "\x1b" => { app.mode = app.behind }
         "\r" | "\n" => open_hit(mut app)
+        "\x14" => {
+            if chosen_hit(app.finder) is .Some(hit) && hit.0 == app.path { copy_tab(mut app) }
+            open_hit(mut app)
+            ask_for_tab(mut app, false)
+        }
         "\x1b[B" | "\x0e" => move_hit(mut app, choice + 1)
         "\x1b[A" | "\x10" => move_hit(mut app, batatui.sub(choice, 1))
         "\x1b[6~" => move_hit(mut app, choice + page)
@@ -264,8 +269,7 @@ priv fn open_hit(mut app: App) {
     let .Some((path, block, below)) = chosen_hit(app.finder) else { return }
     let goal = Place { query: app.finder.query.trim(), block, below }
     if path != app.path { app.request = .Some(Request { path, section: "", place: .Some(move goal) }); return }
-    let (from, offset) = place(app.page, app.top)
-    app.history.push(Visit { file: .None, block: from, offset })
+    remember_place(mut app)
     app.mode = .Reading
     go_to_place(mut app, goal)
 }
@@ -276,6 +280,7 @@ priv fn go_to_place(mut app: App, p: Place) {
     wrap_page(mut app)
     app.picked = .None
     app.query = p.query.clone()
+    reveal(mut app, p.block)
     app.matches = search(app.page, app.query)
     app.current = 0
     for i in 0..app.matches.hits.len() {
@@ -284,7 +289,10 @@ priv fn go_to_place(mut app: App, p: Place) {
     }
     // The match can be split over the lines of a narrow table cell, or the file changed.
     for r in 0..app.page.rows.len() {
-        if app.page.rows[r].block != p.block || app.page.rows[r].below < p.below { continue }
+        if app.page.rows[r].block != p.block { continue }
+        // A formula can have fewer rows on the page than lines in the file.
+        let last = r + 1 == app.page.rows.len() || app.page.rows[r + 1].block != p.block
+        if app.page.rows[r].below < p.below && !last { continue }
         // The nearest match from here on, so that `n` doesn't jump back to the start of the file.
         app.current = batatui.sub(app.matches.hits.len(), 1)
         for i in 0..app.matches.hits.len() { if app.matches.hits[i] >= r { app.current = i; break } }

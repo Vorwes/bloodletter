@@ -96,14 +96,26 @@ priv fn window_size(fd: std.os.Fd) -> batatui.Rect needs { WinConsole, std.sys.T
     batatui.rect(0, 0, if cols > 0 { cols.to_u64() } else { 0 }, if rows > 0 { rows.to_u64() } else { 0 })
 }
 
-/// Asks Windows to send arrows and other special keys as text, like every other system does, and to send
-/// the mouse. Without this, old console windows use the mouse to select text. `Tty.restore` undoes it.
-priv fn take_keys_and_mouse() needs { WinConsole } {
-    if !(std.os.target() is .Windows) { return }
+/// How the Windows console treats input now. 0 on other systems.
+priv fn input_mode() -> u32 needs { WinConsole } {
+    if !(std.os.target() is .Windows) { return 0 }
     let mode: u32 = 0
-    if WinConsole.get_mode(win_input(), mut mode) == 0 { return }
-    let _ = WinConsole.set_mode(win_input(), (mode & ~std.sys.WIN_ENABLE_QUICK_EDIT_MODE) | std.sys.WIN_ENABLE_EXTENDED_FLAGS
-        | std.sys.WIN_ENABLE_VIRTUAL_TERMINAL_INPUT | WIN_MOUSE_INPUT)
+    if WinConsole.get_mode(win_input(), mut mode) == 0 { return 0 }
+    mode
+}
+
+/// Asks Windows to send arrows and other special keys as text, like every other system does, and to send the mouse
+/// if `mouse` is set. `Tty.restore` undoes it. `before` is the mode blt started with.
+priv fn take_input(mouse: bool, before: u32) needs { WinConsole } {
+    if !(std.os.target() is .Windows) { return }
+    let mode = input_mode()
+    if mode != 0 { let _ = WinConsole.set_mode(win_input(), reading_mode(mode, mouse, before)) }
+}
+
+/// Old console windows use the mouse either to select text or to send it to the program.
+priv fn reading_mode(mode: u32, mouse: bool, before: u32) -> u32 {
+    let keys = (mode & ~(std.sys.WIN_ENABLE_QUICK_EDIT_MODE | WIN_MOUSE_INPUT)) | std.sys.WIN_ENABLE_EXTENDED_FLAGS | std.sys.WIN_ENABLE_VIRTUAL_TERMINAL_INPUT
+    if mouse { keys | WIN_MOUSE_INPUT } else { keys | (before & (std.sys.WIN_ENABLE_QUICK_EDIT_MODE | WIN_MOUSE_INPUT)) }
 }
 
 priv fn win_input() -> u64 needs { WinConsole } { win_handle(WIN_INPUT) }

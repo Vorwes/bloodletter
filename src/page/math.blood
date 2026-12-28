@@ -1,0 +1,463 @@
+namespace bloodletter
+
+/// A formula drawn with text. Every row has the same width, and formulas next to each other line up at `base`.
+priv struct Formula { rows: Vec<str>, width: u64, base: u64 = 0 }
+
+/// How a formula is drawn. A flat one takes a single row, as within a line of text. A small one is above or
+/// below the line and has no spaces around its signs.
+@derive(Copy)
+priv struct Look { flat: bool, small: bool = false }
+
+/// The rows of a formula, or nothing if it isn't one that can be read. A flat one has a single row.
+pub fn formula_rows(source: str, flat: bool) -> Option<Vec<str>> {
+    let doc = math.tex.parse(source.trim()) catch { math.tex.ParseError { .. } => {
+        // Lines without anything around them are not allowed in LaTeX, but many writers do it.
+        if !source.contains("\\\\") { return .None }
+        let kind = if source.contains("&") { "aligned" } else { "gathered" }
+        math.tex.parse("\\begin{$kind}${source.trim()}\\end{$kind}") catch { math.tex.ParseError { .. } => { return .None } }
+    } }
+    let f = draw_node(doc, doc.root, Look { flat })
+    if doc.tag is .Some(t) {
+        let text = span_text(doc, t.span)
+        f = next_to(f, one_row(if t.style is .Parenthesized { "   ($text)" } else { "   $text" }))
+    }
+    let rows: Vec<str> = []
+    for r in f.rows { rows.push(clean(r).trim_end().clone()) }
+    .Some(rows)
+}
+
+priv fn one_row(text: str) -> Formula { Formula { rows: [text.clone()], width: batatui.width(text) } }
+
+priv fn letter(c: u32) -> str {
+    let out = ""
+    if c > 0 { std.text.push_scalar(mut out, c) }
+    out
+}
+
+priv fn span_text(doc: math.tex.MathDoc, span: math.tex.TextSpan) -> str {
+    doc.text[span.start.to_u64()..(span.start + span.len).to_u64()].clone()
+}
+
+priv fn node_at(doc: math.tex.MathDoc, id: math.tex.NodeId) -> math.tex.Node { doc.nodes[id.raw.to_u64()] }
+
+/// Puts `b` to the right of `a`.
+priv fn next_to(a: Formula, b: Formula) -> Formula {
+    let base = batatui.max(a.base, b.base)
+    let below = batatui.max(a.rows.len() - a.base, b.rows.len() - b.base)
+    let rows: Vec<str> = []
+    for y in 0..base + below { rows.push("${row_of(a, y + a.base, base)}${row_of(b, y + b.base, base)}") }
+    Formula { rows, width: a.width + b.width, base }
+}
+
+/// The row `at - base` of a formula, or spaces above and below it.
+priv fn row_of(f: Formula, at: u64, base: u64) -> str {
+    if at < base || at - base >= f.rows.len() { return std.text.repeat(" ", f.width) }
+    f.rows[at - base].clone()
+}
+
+/// Puts formulas below each other, in the middle. The base is in the one with the number `main`.
+priv fn stacked(parts: Vec<Formula>, main: u64) -> Formula {
+    let width: u64 = 0
+    for p in parts { width = batatui.max(width, p.width) }
+    let rows: Vec<str> = []
+    let base: u64 = 0
+    for i in 0..parts.len() {
+        if i == main { base = rows.len() + parts[i].base }
+        for r in parts[i].rows { rows.push(padded(r, parts[i].width, width, .Center)) }
+    }
+    Formula { rows, width, base }
+}
+
+priv fn padded(text: str, has: u64, width: u64, align: math.tex.Node.Alignment) -> str {
+    let spare = batatui.sub(width, has)
+    let left = match align { .Left => 0, .Right => spare, .Center => spare / 2 }
+    "${std.text.repeat(" ", left)}$text${std.text.repeat(" ", spare - left)}"
+}
+
+priv fn draw_node(doc: math.tex.MathDoc, id: math.tex.NodeId, look: Look) -> Formula {
+    match node_at(doc, id) {
+        .Empty | .SetStyle { .. } | .SetColor { .. } => one_row("")
+        .Glyph { codepoint, .. } => one_row(letter(upright(codepoint)))
+        .Middle { codepoint } => one_row(" ${letter(codepoint)} ")
+        .SizedDelimiter { codepoint, .. } => one_row(letter(codepoint))
+        .Space { mu } => one_row(gap(mu, look))
+        .StyleSpace { display_mu, other_mu } => one_row(gap(if look.flat { other_mu } else { display_mu }, look))
+        .Row { items } | .Group { items, .. } => draw_items(doc, items, look)
+        .TextRun { span } => one_row(span_text(doc, span))
+        .Scripts { base, sub, sup, limits } => draw_scripts(doc, base, sub, sup, limits, look)
+        .Frac { num, den } | .ContinuedFrac { num, den, .. } => {
+            if look.flat { return one_row("${in_brackets(doc, num, look, false)}/${in_brackets(doc, den, look, true)}") }
+            let top = draw_node(doc, num, look)
+            let bottom = draw_node(doc, den, look)
+            let line = one_row(std.text.repeat("─", batatui.max(top.width, bottom.width) + 2))
+            stacked([top, line, bottom], 1)
+        }
+        .Binom { num, den } => {
+            let top = draw_node(doc, num, look)
+            let bottom = draw_node(doc, den, look)
+            if look.flat { return one_row("(${top.rows[0]} choose ${bottom.rows[0]})") }
+            let middle = stacked([top, bottom], 0)
+            middle.base = middle.rows.len() / 2
+            enclosed('(', middle, ')')
+        }
+        .Stack { base, annotation, position, .. } => {
+            let main = draw_node(doc, base, look)
+            let note = draw_node(doc, annotation, Look { flat: look.flat, small: true })
+            let over = position is .Over
+            if !look.flat { return if over { stacked([note, main], 1) } else { stacked([main, note], 0) } }
+            next_to(main, one_row(flat_script(note.rows[0], over)))
+        }
+        .Negate { body } => over_letters(draw_node(doc, body, look), "\u{338}")
+        .Sqrt { degree, body } => {
+            let sign = "√"
+            if degree is .Some(d) { sign = "${raised(draw_node(doc, d, Look { flat: true, small: true }).rows[0])}√" }
+            if look.flat { return one_row("$sign${in_brackets(doc, body, look, true)}") }
+            under_root(sign, draw_node(doc, body, look))
+        }
+        .Delimited { left, right, body } => enclosed(left, draw_node(doc, body, look), right)
+        .Accent { kind, body } => draw_accent(kind, draw_node(doc, body, look), look)
+        .ExtensibleArrow { direction, above, below } => {
+            let small = Look { flat: look.flat, small: true }
+            let note = draw_node(doc, above, small)
+            let under = if below is .Some(b) { draw_node(doc, b, small) } else { one_row("") }
+            let to_right = direction is .Right
+            if look.flat {
+                let arrow = one_row(if to_right { "→" } else { "←" })
+                return next_to(arrow, one_row("${flat_script(note.rows[0], true)}${flat_script(under.rows[0], false)}"))
+            }
+            let shaft = std.text.repeat("─", batatui.max(note.width, under.width) + 1)
+            let parts: Vec<Formula> = [note, one_row(if to_right { "$shaft→" } else { "←$shaft" })]
+            if below is .Some(_) { parts.push(under) }
+            stacked(parts, 1)
+        }
+        .Phantom { kind, body } => {
+            let f = draw_node(doc, body, look)
+            if kind is .Vertical { return one_row("") }
+            one_row(std.text.repeat(" ", f.width))
+        }
+        .Boxed { body } => {
+            let f = draw_node(doc, body, look)
+            if look.flat { return next_to(next_to(one_row("["), f), one_row("]")) }
+            let line = std.text.repeat("─", f.width + 2)
+            let rows: Vec<str> = ["┌$line┐"]
+            for r in f.rows { rows.push("│ $r │") }
+            rows.push("└$line┘")
+            Formula { rows, width: f.width + 4, base: f.base + 1 }
+        }
+        .Cancel { body, .. } => over_letters(draw_node(doc, body, look), "\u{336}")
+        .Color { body, .. } => draw_node(doc, body, look)
+        .Matrix { kind, rows, cols, cells, table } => {
+            let align: Option<math.tex.MathDoc.TableLayout> = if table is .Some(t) { .Some(doc.tables[t.to_u64()]) } else { .None }
+            draw_matrix(doc, kind, rows.to_u64(), cols.to_u64(), cells, align, look)
+        }
+    }
+}
+
+/// Usual letters are italic in formulas. Many fonts for terminals don't have those, so they stay as typed.
+priv fn upright(c: u32) -> u32 {
+    if c >= 0x1d434 && c <= 0x1d44d { return c - 0x1d434 + 'A' }
+    if c >= 0x1d44e && c <= 0x1d467 { return c - 0x1d44e + 'a' }
+    if c == 0x210e { return 'h' }
+    c
+}
+
+priv fn gap(mu: i32, look: Look) -> str {
+    if mu <= 0 || (look.small && mu < 9) { "" } else if mu < 18 { " " } else if mu < 36 { "  " } else { "    " }
+}
+
+priv fn draw_items(doc: math.tex.MathDoc, items: math.tex.NodeRange, look: Look) -> Formula {
+    let out = one_row("")
+    // A minus at the start or after another sign belongs to what follows, and has no spaces.
+    let before: math.tex.AtomKind = .Open
+    let after_flat = false
+    for i in items.start.to_u64()..(items.start + items.len).to_u64() {
+        let id = doc.children[i]
+        let f = draw_node(doc, id, look)
+        let node = node_at(doc, id)
+        if node is .Space { .. } || node is .StyleSpace { .. } || node is .SetStyle { .. } || node is .SetColor { .. } || node is .Empty {
+            out = next_to(out, f)
+            continue
+        }
+        let kind = kind_of_node(doc, id)
+        if kind is .Bin && (before is .Open || before is .Bin || before is .Rel || before is .Op || before is .Punct) { kind = .Ord }
+        let space = if look.small { false } else {
+            match kind {
+                .Rel | .Bin => !(before is .Open)
+                .Close | .Punct => false
+                .Op => !(before is .Open) && !(before is .Bin) && !(before is .Rel) && !(before is .Punct)
+                _ => before is .Op && !(kind is .Open)
+            } || before is .Rel || before is .Bin || before is .Punct
+        }
+        if space && !(kind is .Close) && !ends_with_space(out) { out = next_to(out, one_row(" ")) }
+        // A flat fraction and what comes after it need some space, as in `1/2 x`.
+        if after_flat && !space && kind is .Ord { out = next_to(out, one_row(" ")) }
+        after_flat = look.flat && (node is .Frac { .. } || node is .Sqrt { .. })
+        out = next_to(out, f)
+        before = kind
+    }
+    out
+}
+
+priv fn ends_with_space(f: Formula) -> bool { f.width == 0 || f.rows[f.base].ends_with(" ") }
+
+priv fn kind_of_node(doc: math.tex.MathDoc, id: math.tex.NodeId) -> math.tex.AtomKind {
+    match node_at(doc, id) {
+        .Glyph { kind, .. } | .Group { kind, .. } | .SizedDelimiter { kind, .. } => kind
+        .Scripts { base, .. } => kind_of_node(doc, base)
+        .Negate { body } | .Color { body, .. } => kind_of_node(doc, body)
+        .Stack { base, kind, .. } => if kind is .Some(k) { k } else { kind_of_node(doc, base) }
+        .ExtensibleArrow { .. } => .Rel
+        _ => .Ord
+    }
+}
+
+/// A flat part of a formula, in brackets if it could be read wrong without them. `one` allows only a number, a
+/// word or a letter, because `1/2x` could be a half of x or one over 2x.
+priv fn in_brackets(doc: math.tex.MathDoc, id: math.tex.NodeId, look: Look, one: bool) -> str {
+    let text = draw_node(doc, id, Look { flat: true, small: look.small }).rows[0].trim().clone()
+    let close = text.find(")") ?? 0
+    if text.starts_with("(") && close == text.len() - 1 { return text }
+    let simple = for c in text.chars() {
+        if c == ' ' || c == '/' || c == '+' || c == ',' || c == '=' || c == 0x2212 || c == 0xb7 || c == 0xd7 { break false }
+    } else { true }
+    if (simple && (!one || is_one(text))) || is_text(doc, id) { text } else { "($text)" }
+}
+
+/// Whether this is a number, or a single letter that can have scripts.
+priv fn is_one(text: str) -> bool {
+    if text.is_empty() { return true }
+    let digits = for i in 0..text.len() { if !(text.byte(i) >= '0' && text.byte(i) <= '9') && text.byte(i) != '.' { break false } } else { true }
+    if digits { return true }
+    for c in text[std.text.next_grapheme(text, 0)..].chars() { if !is_small(c) { return false } }
+    true
+}
+
+priv fn is_small(c: u32) -> bool {
+    for small in RAISED.1.chars() { if small == c { return true } }
+    for small in LOWERED.1.chars() { if small == c { return true } }
+    false
+}
+
+priv fn is_text(doc: math.tex.MathDoc, id: math.tex.NodeId) -> bool {
+    match node_at(doc, id) {
+        .TextRun { .. } => true
+        .Row { items } | .Group { items, .. } => items.len == 1 && is_text(doc, doc.children[items.start.to_u64()])
+        _ => false
+    }
+}
+
+priv fn draw_scripts(
+    doc: math.tex.MathDoc, base: math.tex.NodeId, sub: Option<math.tex.NodeId>, sup: Option<math.tex.NodeId>, limits: math.tex.LimitMode, look: Look,
+) -> Formula {
+    let main = draw_node(doc, base, look)
+    // Without brackets the script would belong to the last part only.
+    if look.flat && !main.rows[0].starts_with("(") && (main.rows[0].contains("/") || main.rows[0].starts_with("√")) { main = enclosed('(', main, ')') }
+    let small = Look { flat: true, small: true }
+    let below = if sub is .Some(s) { draw_node(doc, s, small).rows[0].trim().clone() } else { "" }
+    let above = if sup is .Some(s) { draw_node(doc, s, small).rows[0].trim().clone() } else { "" }
+    if !look.flat && has_limits(doc, base, limits) {
+        let parts: Vec<Formula> = []
+        if !above.is_empty() { parts.push(one_row(above)) }
+        parts.push(main)
+        if !below.is_empty() { parts.push(one_row(below)) }
+        return stacked(parts, if above.is_empty() { 0 } else { 1 })
+    }
+    let low = in_letters(below, LOWERED)
+    let high = in_letters(above, RAISED)
+    if main.rows.len() == 1 && (look.flat || (low is .Some(_) && high is .Some(_))) {
+        return next_to(main, one_row("${low ?? flat_script(below, false)}${high ?? flat_script(above, true)}"))
+    }
+    // Next to something tall they are at its corners, and next to one row above and below it.
+    let width = batatui.max(batatui.width(above), batatui.width(below))
+    let tall = main.rows.len() > 1
+    let first = if above.is_empty() || tall { 0 } else { 1 }
+    let height = main.rows.len() + first + (if below.is_empty() || tall { 0 } else { 1 })
+    let rows: Vec<str> = []
+    for y in 0..height {
+        let text = if y == 0 && !above.is_empty() { above.clone() } else if y == height - 1 && !below.is_empty() { below.clone() } else { "" }
+        rows.push(padded(text, batatui.width(text), width, .Left))
+    }
+    next_to(main, Formula { rows, width, base: main.base + first })
+}
+
+/// Whether the scripts go above and below the sign, as for a sum, and not next to it.
+priv fn has_limits(doc: math.tex.MathDoc, id: math.tex.NodeId, limits: math.tex.LimitMode) -> bool {
+    if limits is .Limits { return true }
+    if limits is .NoLimits { return false }
+    if node_at(doc, id) is .Glyph { codepoint, is_big_op, limits: own, .. } {
+        if own is .Auto { return is_big_op && !(codepoint >= 0x222b && codepoint <= 0x2233) }
+        return own is .Limits
+    }
+    true
+}
+
+/// A script on the line, for one that has no small letters.
+priv fn flat_script(text: str, above: bool) -> str {
+    if text.is_empty() { return "" }
+    if in_letters(text, if above { RAISED } else { LOWERED }) is .Some(small) { return small }
+    let sign = if above { "^" } else { "_" }
+    if std.text.next_grapheme(text, 0) == text.len() { "$sign$text" } else { "$sign($text)" }
+}
+
+/// Adds a mark that is drawn over the letter before it to every letter.
+priv fn over_letters(f: Formula, mark: str) -> Formula {
+    let rows: Vec<str> = []
+    for r in f.rows {
+        let out = ""
+        let at: u64 = 0
+        while at < r.len() {
+            let end = std.text.next_grapheme(r, at)
+            out.push(r[at..end])
+            if r.byte(at) != ' ' { out.push(mark) }
+            at = end
+        }
+        rows.push(out)
+    }
+    Formula { rows, width: f.width, base: f.base }
+}
+
+priv fn draw_accent(kind: math.tex.AccentKind, body: Formula, look: Look) -> Formula {
+    let line = std.text.repeat("─", batatui.sub(body.width, 2))
+    let wide = body.width > 1 && !look.flat
+    match kind {
+        .Hat | .WideHat => over_letters(body, "\u{302}")
+        .Bar => if wide { stacked([one_row(std.text.repeat("_", body.width)), body.clone()], 1) } else { over_letters(body, "\u{305}") }
+        .Vec => over_letters(body, "\u{20d7}")
+        .Tilde | .WideTilde => over_letters(body, "\u{303}")
+        .Dot => over_letters(body, "\u{307}")
+        .Ddot => over_letters(body, "\u{308}")
+        .Acute => over_letters(body, "\u{301}")
+        .Grave => over_letters(body, "\u{300}")
+        .Breve => over_letters(body, "\u{306}")
+        .Check => over_letters(body, "\u{30c}")
+        .Ring => over_letters(body, "\u{30a}")
+        .Underline => over_letters(body, "\u{332}")
+        .Overbrace => if wide { stacked([one_row("╭$line╮"), body.clone()], 1) } else { body.clone() }
+        .Underbrace => if wide { stacked([body.clone(), one_row("╰$line╯")], 0) } else { body.clone() }
+    }
+}
+
+priv fn under_root(sign: str, body: Formula) -> Formula {
+    let left = batatui.width(sign)
+    let blank = std.text.repeat(" ", left)
+    let rows: Vec<str> = ["$blank${std.text.repeat("_", body.width)}"]
+    for y in 0..body.rows.len() {
+        let last = y == body.rows.len() - 1
+        rows.push("${if last { sign.clone() } else { "${std.text.repeat(" ", left - 1)}│" }}${body.rows[y]}")
+    }
+    Formula { rows, width: left + body.width, base: body.base + 1 }
+}
+
+/// Brackets that are taller than one row: the piece at the top, the middle and the bottom, the piece between
+/// them, and the usual one.
+const BRACKETS: [(u32, str, str, str, str); 12] = [
+    ('(', "⎛", "⎜", "⎝", "⎜"), (')', "⎞", "⎟", "⎠", "⎟"), ('[', "⎡", "⎢", "⎣", "⎢"), (']', "⎤", "⎥", "⎦", "⎥"),
+    ('{', "⎧", "⎨", "⎩", "⎪"), ('}', "⎫", "⎬", "⎭", "⎪"), (0x2308, "⎡", "⎢", "⎢", "⎢"), (0x2309, "⎤", "⎥", "⎥", "⎥"),
+    (0x230a, "⎢", "⎢", "⎣", "⎢"), (0x230b, "⎥", "⎥", "⎦", "⎥"), ('|', "│", "│", "│", "│"), (0x2225, "║", "║", "║", "║"),
+]
+
+/// Puts brackets as tall as a formula around it. 0 leaves one out.
+priv fn enclosed(left: u32, body: Formula, right: u32) -> Formula {
+    next_to(next_to(bracket(left, body), body), bracket(right, body))
+}
+
+priv fn bracket(c: u32, body: Formula) -> Formula {
+    if c == 0 { return Formula { rows: [""], width: 0 } }
+    let height = body.rows.len()
+    if height == 1 { return one_row(letter(c)) }
+    let rows: Vec<str> = []
+    let pieces = for b in BRACKETS { if b.0 == c { break b.clone() } } else {
+        for y in 0..height { rows.push(if y == body.base { letter(c) } else { " " }) }
+        return Formula { rows, width: 1, base: body.base }
+    }
+    for y in 0..height {
+        rows.push(if y == 0 { pieces.1.clone() } else if y == height - 1 { pieces.3.clone() } else if y == height / 2 { pieces.2.clone() } else { pieces.4.clone() })
+    }
+    // A brace has to point somewhere, and two rows have no middle.
+    if height == 2 && c == '{' { rows = ["⎰", "⎱"] }
+    if height == 2 && c == '}' { rows = ["⎱", "⎰"] }
+    Formula { rows, width: 1, base: body.base }
+}
+
+priv fn draw_matrix(
+    doc: math.tex.MathDoc, kind: math.tex.MatrixKind, rows: u64, cols: u64, cells: math.tex.NodeRange, table: Option<math.tex.MathDoc.TableLayout>, look: Look,
+) -> Formula {
+    let parts: Vec<Formula> = []
+    for i in 0..rows * cols {
+        parts.push(if i < cells.len.to_u64() { draw_node(doc, doc.children[cells.start.to_u64() + i], look) } else { one_row("") })
+    }
+    let (left, right) = brackets_of(kind)
+    let aligned = kind is .Aligned
+    if look.flat {
+        let text = ""
+        for r in 0..rows {
+            if r > 0 { text.push("; ") }
+            for c in 0..cols {
+                if c > 0 && !aligned && !parts[r * cols + c].rows[0].is_empty() { text.push(", ") }
+                text.push(parts[r * cols + c].rows[0])
+            }
+        }
+        return one_row("${letter(left)}$text${letter(right)}")
+    }
+    let out = Formula { rows: [], width: 0 }
+    let widths: Vec<u64> = []
+    for c in 0..cols {
+        let width: u64 = 0
+        for r in 0..rows { width = batatui.max(width, parts[r * cols + c].width) }
+        widths.push(width)
+    }
+    for r in 0..rows {
+        let line = Formula { rows: [""], width: 0 }
+        let tall = false
+        for c in 0..cols {
+            let f = parts[r * cols + c].clone()
+            let align = column_align(doc, kind, table, c)
+            let cell: Vec<str> = []
+            for row in f.rows { cell.push(padded(row, f.width, widths[c], align)) }
+            if c > 0 && !(aligned && c % 2 == 1) { line = next_to(line, one_row("  ")) }
+            // What comes after `&` in lined up formulas is most often a sign with a space around it.
+            else if c > 0 && widths[c - 1] > 0 { line = next_to(line, one_row(" ")) }
+            line = next_to(line, Formula { rows: cell, width: widths[c], base: f.base })
+            tall = tall || f.rows.len() > 1
+        }
+        // Rows with fractions in them would run into each other.
+        if r > 0 && tall { out.rows.push(std.text.repeat(" ", line.width)) }
+        out.width = line.width
+        out.rows.append_move(move line.rows)
+    }
+    if out.rows.is_empty() { return one_row("") }
+    out.base = out.rows.len() / 2
+    let edge = if left == 0 && right == 0 { one_row("") } else { one_row(" ") }
+    let inside = next_to(next_to(edge, out), if right == 0 { one_row("") } else { edge })
+    enclosed(left, inside, right)
+}
+
+priv fn brackets_of(kind: math.tex.MatrixKind) -> (u32, u32) {
+    match kind {
+        .Paren => ('(', ')')
+        .Bracket => ('[', ']')
+        .Brace => ('{', '}')
+        .SingleBar => ('|', '|')
+        .DoubleBar => (0x2225, 0x2225)
+        .Cases => ('{', 0)
+        _ => (0, 0)
+    }
+}
+
+priv fn column_align(doc: math.tex.MathDoc, kind: math.tex.MatrixKind, table: Option<math.tex.MathDoc.TableLayout>, column: u64) -> math.tex.Node.Alignment {
+    match kind {
+        .Cases => .Left
+        .Aligned => if column % 2 == 0 { .Right } else { .Left }
+        _ => {
+            let .Some(t) = table else { return .Center }
+            let n: u64 = 0
+            for i in t.columns.start.to_u64()..(t.columns.start + t.columns.len).to_u64() {
+                if doc.columns[i] is .Column { align } {
+                    if n == column { return align }
+                    n += 1
+                }
+            }
+            t.align
+        }
+    }
+}

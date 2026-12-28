@@ -21,6 +21,11 @@ pub struct Row {
     /// Code rows have a background that starts at this column.
     pub panel: Option<u64> = .None
     pub links: Vec<LinkSpan> = []
+    /// The text of the second version, if there are two next to each other, and where it starts.
+    pub right: str = ""
+    pub right_indent: u64 = 0
+    /// The columns the longest line of this code needs, if lines stay whole. The same for all its rows.
+    pub wide: u64 = 0
 }
 
 /// A document wrapped to a width.
@@ -28,31 +33,59 @@ pub struct Page {
     pub width: u64
     pub theme: Theme
     pub rows: Vec<Row> = []
-    /// The first row of each block.
+    /// The first row of each block. One that is in a closed part has the row of its title.
     pub starts: Vec<u64> = []
+    pub hidden: Vec<bool> = []
+    /// The closed parts.
+    pub folds: Vec<Fold> = []
+    pub look: CodeLook = CodeLook {}
 }
+
+/// How code looks. With `whole`, lines don't wrap and the page shows a part of them. With `split`, the two versions in
+/// a diff are next to each other. With `sideways`, a diagram can be wider than the page, which shows a part of it.
+@derive(Copy, Eq)
+pub struct CodeLook { pub numbers: bool = false, pub whole: bool = false, pub split: bool = false, pub sideways: bool = false }
 
 const MIN_ROOM: u64 = 8
 
-pub fn layout(doc: Document, width: u64, theme: Theme) -> Page {
-    let page = Page { width, theme: theme.clone() }
+/// Lays out a whole document.
+pub fn layout(doc: Document, width: u64, theme: Theme) -> Page { layout_folded(doc, width, theme, [], CodeLook {}) }
+
+/// Lays out a document without what is in the closed parts. `look` is for the code.
+pub fn layout_folded(doc: Document, width: u64, theme: Theme, folds: Vec<Fold>, look: CodeLook) -> Page {
+    let page = Page { width, theme: theme.clone(), folds: folds.clone(), look }
     let group: u64 = 0
+    let next: u64 = 0
+    // The end of the part that is left out, and the row of its title.
+    let until: u64 = 0
+    let title: u64 = 0
     for index in 0..doc.blocks.len() {
+        let closes = false
+        while next < folds.len() && folds[next].start <= index {
+            if folds[next].start == index && index >= until { until = folds[next].end; closes = true }
+            next += 1
+        }
+        page.hidden.push(index < until && !closes)
+        if index < until && !closes { page.starts.push(title); continue }
         if doc.blocks[index].gap {
             let row = Row { line: batatui.rich([batatui.span(doc.blocks[index].gap_prefix, page.theme.marker_style())]), block: index }
             page.rows.push(row)
         }
-        page.starts.push(page.rows.len())
-        lay_block(mut page, doc.blocks[index], index, mut group)
+        title = page.rows.len()
+        page.starts.push(title)
+        lay_block(mut page, doc.pictures, doc.blocks[index], index, closes, mut group)
         group += 1
     }
     page
 }
 
-priv fn lay_block(mut page: Page, block: Block, index: u64, mut group: u64) {
+priv fn lay_block(mut page: Page, pictures: Vec<Picture>, block: Block, index: u64, closed: bool, mut group: u64) {
     let room = batatui.max(MIN_ROOM, batatui.sub(page.width, batatui.width(block.rest)))
     match block.kind {
-        .Paragraph => { lay_text(mut page, block, index, group, glyphs(page.theme, block.pieces, batatui.Style {}), room) }
+        .Paragraph => {
+            if lay_pictures(mut page, pictures, block, index, mut group, room) { return }
+            lay_text(mut page, block, index, group, glyphs(page.theme, block.pieces, batatui.Style {}), room)
+        }
         .Heading { level } => {
             let style = page.theme.heading_style(level)
             let gs = glyphs(page.theme, block.pieces, style)
@@ -62,12 +95,24 @@ priv fn lay_block(mut page: Page, block: Block, index: u64, mut group: u64) {
                 padded.push(space(style))
                 gs = padded
             }
+            if closed {
+                gs.push(space(batatui.Style {}))
+                push_glyphs(mut gs, "⋯", page.theme.marker_style(), "$FOLD_LINK$index")
+            }
             lay_text(mut page, block, index, group, gs, room)
             if level == 2 { decoration(mut page, block, index, "─", room) }
         }
         .Rule => { decoration(mut page, block, index, "─", room) }
+        .Summary => {
+            let gs: Vec<Glyph> = []
+            push_glyphs(mut gs, if closed { "▸ " } else { "▾ " }, page.theme.marker_style(), "")
+            gs.append_move(glyphs(page.theme, block.pieces, batatui.Style {}))
+            for g in mut gs { if g.link.is_empty() { g.link = "$FOLD_LINK$index" } }
+            lay_text(mut page, block, index, group, gs, room)
+        }
         .Code { language, source } => { lay_code(mut page, block, index, mut group, language, source, room) }
-        .Table { rows } => { lay_table(mut page, block, index, mut group, rows, room) }
+        .Hunk { language, lines } => { lay_hunk(mut page, block, index, mut group, language, lines, room) }
+        .Table { rows, below } => { lay_table(mut page, block, index, mut group, rows, below, room) }
     }
 }
 
@@ -173,6 +218,9 @@ priv fn push_row(mut page: Page, block: Block, index: u64, group: u64, gs: Vec<G
         row.panel = .Some(edge)
         row.line.spans.push(batatui.span(margin, page.theme.code_style().patch(page.theme.muted_style())))
     }
+    if page.rows.len() == page.starts[index] && box_of(block) is .Some(_) {
+        row.links.push(LinkSpan { x: batatui.width(block.first.trim_end()) - 1, cols: 1, url: "$TASK_LINK$index" })
+    }
     let x = indent
     let run = ""
     for i in cut.start..cut.end {
@@ -198,11 +246,19 @@ priv fn extend_link(mut links: Vec<LinkSpan>, x: u64, g: Glyph) {
 }
 
 priv fn lay_code(mut page: Page, block: Block, index: u64, mut group: u64, language: str, source: str, room: u64) {
-    let lexer = syntax.start(language)
+    if small_letters(language) == "mermaid" && lay_diagram(mut page, block, index, mut group, source, room) { return }
+    if language == "math" && lay_formula(mut page, block, index, mut group, source, room) { return }
+    let lexer = syntax.start(colors_for(language))
     let tones: Vec<syntax.Span> = []
     let lines = source.split("\n")
     let last = lines.len()
     if last > 1 && lines[last - 1].is_empty() { last -= 1 }
+    // Numbers have a space on both sides. They go when the code would get less room than they and it need.
+    let digits = if page.look.numbers { "$last".len() } else { 0 }
+    if room < digits + 2 + MIN_ROOM * 2 { digits = 0 }
+    let margin = if digits == 0 { 1 } else { digits + 2 }
+    let top = page.rows.len()
+    let widest: u64 = 0
     for n in 0..last {
         let line = expand_tabs(lines[n])
         syntax.lex_line(mut lexer, line, mut tones)
@@ -216,11 +272,93 @@ priv fn lay_code(mut page: Page, block: Block, index: u64, mut group: u64, langu
         if at < line.len() { push_glyphs(mut gs, line[at..], page.theme.code_style(), "") }
         group += 1
         let from = page.rows.len()
-        for cut in wrap(gs, room - 2, false) {
-            push_row(mut page, block, index, group, gs, cut, if cut.start == 0 { " " } else { "↪" })
+        let cuts: Vec<Cut> = if page.look.whole { [Cut { start: 0, end: gs.len(), glue: false }] } else { wrap(gs, room - margin - 1, false) }
+        if page.look.whole {
+            widest = batatui.max(widest, cols_of(gs))
+        }
+        for cut in cuts {
+            let mark = if cut.start > 0 { "↪" } else if digits == 0 { " " } else { "${n + 1} " }
+            push_row(mut page, block, index, group, gs, cut, "${std.text.repeat(" ", margin - batatui.width(mark))}$mark")
         }
         set_below(mut page, from, n)
     }
+    for i in top..page.rows.len() { page.rows[i].wide = widest }
+}
+
+/// The columns a row has for its code. The last one of the panel stays empty.
+priv fn code_room(page: Page, row: Row) -> u64 { batatui.sub(page.width, row.indent + 1) }
+
+/// Draws a formula in the middle of the page, or at the start of a list item or quote. Does nothing for one that can't be read or is too wide.
+priv fn lay_formula(mut page: Page, block: Block, index: u64, mut group: u64, source: str, room: u64) -> bool {
+    let rows = formula_rows(source, false) ?? []
+    let width: u64 = 0
+    for r in rows { width = batatui.max(width, batatui.width(r)) }
+    if width == 0 || width > room { return false }
+    let lines = count_lines(source.trim_end())
+    let left = if block.rest.is_empty() { (room - width) / 2 } else { 0 }
+    for y in 0..rows.len() {
+        let gs: Vec<Glyph> = []
+        push_glyphs(mut gs, "${std.text.repeat(" ", left)}${rows[y]}", batatui.Style {}, "")
+        group += 1
+        let from = page.rows.len()
+        push_row(mut page, block, index, group, gs, Cut { start: 0, end: gs.len(), glue: false }, "")
+        set_below(mut page, from, batatui.min(y, lines))
+    }
+    true
+}
+
+/// The part of a canvas with something on it.
+priv struct Drawing { canvas: Canvas, x0: u64, x1: u64, y0: u64, y1: u64 }
+
+/// Draws a diagram, or returns nothing if it needs more columns.
+priv fn drawing_of(source: str, room: u64) -> Option<Drawing> {
+    let .Some(c) = draw_diagram(source, room) else { return .None }
+    let (x0, x1): (u64, u64) = (c.w, 0)
+    let (y0, y1): (u64, u64) = (c.h, 0)
+    for y in 0..c.h {
+        for x in 0..c.w {
+            let i = y * c.w + x
+            if c.joints[i] == 0 && c.text[i].trim().is_empty() { continue }
+            x0 = batatui.min(x0, x)
+            x1 = batatui.max(x1, x + 1)
+            y0 = batatui.min(y0, y)
+            y1 = batatui.max(y1, y + 1)
+        }
+    }
+    if x1 <= x0 || x1 - x0 > room { return .None }
+    .Some(Drawing { canvas: c, x0, x1, y0, y1 })
+}
+
+/// Draws a diagram in the same place as a formula. One that is too wide moves sideways like wide code, or does nothing
+/// if the page can't do that.
+priv fn lay_diagram(mut page: Page, block: Block, index: u64, mut group: u64, source: str, room: u64) -> bool {
+    let found = drawing_of(source, room)
+    let wide = found is .None
+    if wide && page.look.sideways {
+        for times in [2u64, 4, 8] { if found is .None { found = drawing_of(source, room * times) } }
+    }
+    let .Some(d) = found else { return false }
+    let (c, x0, x1, y0, y1) = (d.canvas.clone(), d.x0, d.x1, d.y0, d.y1)
+    let left = if !wide && block.rest.is_empty() { (room - (x1 - x0)) / 2 } else { 0 }
+    for y in y0..y1 {
+        let gs: Vec<Glyph> = []
+        push_glyphs(mut gs, std.text.repeat(" ", left), batatui.Style {}, "")
+        for x in x0..x1 {
+            let i = y * c.w + x
+            // The second half of a wide character.
+            if c.text[i] == "\0" { continue }
+            let text = if !c.text[i].is_empty() { c.text[i].clone() } else if c.dotted[i] && (c.joints[i] & (LEFT | RIGHT)) == 0 && c.joints[i] != 0 { "┆" } else if c.dotted[i] && (c.joints[i] & (UP | DOWN)) == 0 { "┄" } else { JOINTS[c.joints[i].to_u64()].clone() }
+            let style = match c.inks[i] { .Line => page.theme.muted_style(), .Border => page.theme.marker_style(), .Text => batatui.Style {}, .Label => page.theme.count_style() }
+            push_glyphs(mut gs, text, style, "")
+        }
+        group += 1
+        let from = page.rows.len()
+        push_row(mut page, block, index, group, gs, Cut { start: 0, end: gs.len(), glue: false }, if wide { " " } else { "" })
+        if wide { page.rows[from].wide = x1 - x0 }
+        // About the same part of the source, so that bookmarks and searches lead near the right place.
+        set_below(mut page, from, (y - y0) * count_lines(source.trim_end()) / batatui.max(1, y1 - y0 - 1))
+    }
+    true
 }
 
 priv fn set_below(mut page: Page, from: u64, lines: u64) {
@@ -231,7 +369,7 @@ const COLUMN_GAP: str = " │ "
 /// Columns with longer text than this don't get narrower.
 const MIN_COLUMN: u64 = 6
 
-priv fn lay_table(mut page: Page, block: Block, index: u64, mut group: u64, rows: Vec<Vec<Cell>>, room: u64) {
+priv fn lay_table(mut page: Page, block: Block, index: u64, mut group: u64, rows: Vec<Vec<Cell>>, below: Vec<u64>, room: u64) {
     let cells: Vec<Vec<Vec<Glyph>>> = []
     for r in 0..rows.len() {
         let base = if r == 0 { page.theme.heading_style(3) } else { batatui.Style {} }
@@ -240,12 +378,11 @@ priv fn lay_table(mut page: Page, block: Block, index: u64, mut group: u64, rows
         cells.push(row)
     }
     let widths = column_widths(cells, room)
-    if widths.is_empty() { return lay_table_list(mut page, block, index, mut group, cells, room) }
+    if widths.is_empty() { return lay_table_list(mut page, block, index, mut group, cells, below, room) }
     for r in 0..cells.len() {
         let from = page.rows.len()
         lay_table_row(mut page, block, index, mut group, rows[r], cells[r], widths)
-        // The line under the header is one in the file too.
-        set_below(mut page, from, if r == 0 { 0 } else { r + 1 })
+        set_below(mut page, from, below[r])
         if r == 0 {
             let line = ""
             for c in 0..widths.len() {
@@ -258,7 +395,7 @@ priv fn lay_table(mut page: Page, block: Block, index: u64, mut group: u64, rows
 }
 
 /// Shows a table that is too wide as one `header: value` line for each cell, with a line between the rows.
-priv fn lay_table_list(mut page: Page, block: Block, index: u64, mut group: u64, cells: Vec<Vec<Vec<Glyph>>>, room: u64) {
+priv fn lay_table_list(mut page: Page, block: Block, index: u64, mut group: u64, cells: Vec<Vec<Vec<Glyph>>>, below: Vec<u64>, room: u64) {
     for r in 0..cells.len() {
         // The header is in every row already, unless there are none.
         if r == 0 && cells.len() > 1 { continue }
@@ -274,7 +411,7 @@ priv fn lay_table_list(mut page: Page, block: Block, index: u64, mut group: u64,
             group += 1
             lay_text(mut page, block, index, group, gs, room)
         }
-        set_below(mut page, from, if r == 0 { 0 } else { r + 1 })
+        set_below(mut page, from, below[r])
     }
 }
 
@@ -334,6 +471,27 @@ priv fn lay_table_row(
         group += 1
         push_row(mut page, block, index, group, gs, Cut { start: 0, end: gs.len(), glue: false }, "")
     }
+}
+
+/// The page with colors, for printing. The text has the usual color of the terminal, which can be light or dark.
+pub fn Page.to_ansi(page: Page) -> str {
+    let out = ""
+    for row in page.rows {
+        let x: u64 = 0
+        let line = ""
+        for s in row.line.spans {
+            let on_panel = row.panel is .Some(edge) && x >= edge
+            let style = if on_panel { page.theme.code_style().patch(s.style) } else { s.style }
+            x += batatui.width(s.content)
+            line.push("${style.ansi()}${s.content}\x1b[0m")
+        }
+        if row.panel is .Some(edge) {
+            line.push("${page.theme.code_style().ansi()}${std.text.repeat(" ", batatui.sub(page.width, batatui.max(x, edge)))}\x1b[0m")
+        }
+        out.push(line)
+        out.push("\n")
+    }
+    out
 }
 
 /// The page as plain text, for pipes and tests.

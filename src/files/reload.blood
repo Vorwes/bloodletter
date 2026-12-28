@@ -33,15 +33,15 @@ pub fn stamp_of(path: str) -> Option<Stamp> needs { std.sys.Fs } {
 
 /// Returns whether there is something new to draw.
 priv fn reload_if_changed(mut app: App, mut watch: Watch) -> bool needs { std.sys.Fs } {
-    // Text from a pipe has no file.
-    if last_part(app.path) == PIPE_NAME { return false }
+    // Text from a pipe or the web has no file.
+    if has_no_file(app.path) || is_remote(app.path) { return false }
     let now = stamp_of(app.path)
     if !watch.ready(app.stamp, now) { return false }
     let bytes = std.sys.Fs.read(app.path) catch {
         std.sys.IoError { .. } => { return false }
     }
     app.stamp = now
-    app.reload(parse(clean(bytes)))
+    app.reload(read_document(app.path, bytes))
 }
 
 /// The part of a document that an edit changed, as block numbers. Everything before `from` and
@@ -65,25 +65,38 @@ priv fn moved_to(c: Change, block: u64) -> u64 {
     batatui.min(block, batatui.max(c.from, batatui.sub(c.new_end, 1)))
 }
 
+/// Keeps the places to go back or forward to at the same text. The ones from the end up to the last change of
+/// file are in this document.
+priv fn move_places(mut visits: Vec<Visit>, change: Change) {
+    let i = visits.len()
+    while i > 0 && visits[i - 1].file is .None {
+        i -= 1
+        visits[i].block = moved_to(change, visits[i].block)
+    }
+}
+
 /// Shows a new version of the open file. The reader, their search and the places they can go back to
 /// stay at the same text, even if something was added or removed above it. Returns false if the new
 /// version reads the same, as after saving without an edit.
 pub fn App.reload(mut app: App, move doc: Document) -> bool {
     let change = compare(app.doc, doc)
+    // The ones that changed are read again.
+    app.pictures_done = false
+    doc.pictures = app.doc.pictures.clone()
     if change.from == app.doc.blocks.len() && change.from == doc.blocks.len() {
         // Empty lines can still have moved it.
         app.doc.lines = doc.lines.clone()
+        app.doc.anchors = doc.anchors.clone()
+        keep_folds(app.doc, mut doc, change)
+        app.doc.folds = doc.folds.clone()
         return false
     }
-    let page = layout(doc, app.page.width, app.theme)
+    keep_folds(app.doc, mut doc, change)
+    let page = layout_folded(doc, app.page.width, app.theme, if app.query.is_empty() { closed_folds(doc) } else { [] }, code_look(app))
     let top = moved_row(app.page, page, change, app.top)
     app.origin = moved_row(app.page, page, change, app.origin)
-    // Entries from the end up to the last change of file are places in this document.
-    let i = app.history.len()
-    while i > 0 && app.history[i - 1].file is .None {
-        i -= 1
-        app.history[i].block = moved_to(change, app.history[i].block)
-    }
+    move_places(mut app.history, change)
+    move_places(mut app.future, change)
     let jumped: Option<u64> = .None
     if app.jumped is .Some(h) {
         let block = moved_to(change, app.doc.headings[h].block)

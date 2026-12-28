@@ -1,0 +1,628 @@
+namespace bloodletter
+
+// Writing in the page itself: the source of the file, with long lines wrapped. Nothing is written to the file until
+// the reader saves.
+
+const NOT_TEXT: str = "This file isn't UTF-8 text, so blt can't change it. E opens your editor"
+const PAGE_KEYS: str = "ctrl-s save  esc done"
+const TAB_COLS: u64 = 4
+/// The colors of code start at most this many lines above the window, so that long files stay fast.
+const COLOR_LINES: u64 = 2000
+
+/// A place in the text: a line, and a byte in it.
+@derive(Copy, Eq)
+priv struct Caret { line: u64 = 0, at: u64 = 0 }
+
+/// Some lines that took the place of others, to undo that.
+priv struct Step { id: u64, line: u64, old: Vec<str>, new: Vec<str>, from: Caret, to: Caret, typed: bool }
+
+/// A file that is being changed.
+pub struct Draft {
+    pub path: str = ""
+    lines: Vec<str> = [""]
+    /// Whether lines end as on Windows, and whether the file starts with the three bytes some programs there write.
+    windows: bool = false
+    marked: bool = false
+    /// The file as it was read or saved.
+    disk: Vec<u8> = []
+    caret: Caret = Caret {}
+    /// The column that moving up and down aims for.
+    goal: Option<u64> = .None
+    /// The first row on screen: a line, and which of its rows.
+    top: u64 = 0
+    top_row: u64 = 0
+    steps: Vec<Step> = []
+    undone: Vec<Step> = []
+    count: u64 = 0
+    /// The number of the last step when the file was saved.
+    saved: u64 = 0
+    /// Lines that were cut, to put them back somewhere else.
+    held: Vec<str> = []
+    /// Whether blt asks if it should save.
+    pub leaving: bool = false
+    /// What another program wrote, once the reader knows about it. Only that can be written over.
+    warned: Option<Vec<u8>> = .None
+    /// Whether to go back to the page once it is saved.
+    done: bool = false
+    /// The size of the text when it was last drawn.
+    cols: u64 = 80
+    rows: u64 = 1
+}
+
+/// Reads a file as a draft, or nothing if it isn't text.
+priv fn new_draft(path: str, bytes: Vec<u8>, line: u64) -> Option<Draft> {
+    let text = std.text.from_utf8_slice(bytes).clone() catch { std.Malformed { .. } => { return .None } }
+    let marked = text.starts_with("\u{feff}")
+    if marked { text = text["\u{feff}".len()..].clone() }
+    // A file with both kinds of ends keeps them as they are.
+    let windows = text.contains("\r\n") && !text.replace("\r\n", "").contains("\n")
+    if windows { text = text.replace("\r\n", "\n") }
+    let lines: Vec<str> = []
+    for l in text.split("\n") { lines.push(l.clone()) }
+    let at = batatui.min(batatui.sub(line, 1), lines.len() - 1)
+    // Some rows above it stay in sight.
+    .Some(Draft { path: path.clone(), lines, windows, marked, disk: bytes.clone(), caret: Caret { line: at }, top: batatui.sub(at, 3) })
+}
+
+priv fn draft_bytes(d: Draft) -> Vec<u8> {
+    let text = std.text.join(d.lines, if d.windows { "\r\n" } else { "\n" })
+    std.bytes.of_str(if d.marked { "\u{feff}$text" } else { text })
+}
+
+priv fn last_step(d: Draft) -> u64 { if d.steps.is_empty() { 0 } else { d.steps[d.steps.len() - 1].id } }
+
+priv fn is_changed(d: Draft) -> bool { last_step(d) != d.saved }
+
+/// Puts lines in the place of others.
+priv fn put_lines(mut d: Draft, line: u64, count: u64, new: Vec<str>) {
+    if count == new.len() {
+        for i in 0..count { d.lines[line + i] = new[i].clone() }
+        return
+    }
+    let out: Vec<str> = []
+    for i in 0..line { out.push(std.mem.replace(mut d.lines[i], "")) }
+    for l in new { out.push(l.clone()) }
+    for i in line + count..d.lines.len() { out.push(std.mem.replace(mut d.lines[i], "")) }
+    d.lines = out
+}
+
+/// Changes the text. Letters typed one after the other are undone together.
+priv fn change(mut d: Draft, line: u64, count: u64, new: Vec<str>, to: Caret, typed: bool) {
+    let old: Vec<str> = []
+    for i in line..line + count { old.push(d.lines[i].clone()) }
+    put_lines(mut d, line, count, new)
+    let from = d.caret
+    d.caret = to
+    d.goal = .None
+    d.warned = .None
+    d.undone = []
+    let n = d.steps.len()
+    if typed && n > 0 && d.steps[n - 1].typed && d.steps[n - 1].id != d.saved && d.steps[n - 1].to == from && d.steps[n - 1].line == line {
+        d.steps[n - 1].new = new.clone()
+        d.steps[n - 1].to = to
+        return
+    }
+    d.count += 1
+    d.steps.push(Step { id: d.count, line, old, new: new.clone(), from, to, typed })
+}
+
+priv fn undo(mut d: Draft) -> bool {
+    let step = d.steps.pop() catch { std.NotFound { .. } => { return false } }
+    put_lines(mut d, step.line, step.new.len(), step.old)
+    d.caret = step.from
+    d.goal = .None
+    d.undone.push(step)
+    true
+}
+
+priv fn redo(mut d: Draft) -> bool {
+    let step = d.undone.pop() catch { std.NotFound { .. } => { return false } }
+    put_lines(mut d, step.line, step.old.len(), step.new)
+    d.caret = step.to
+    d.goal = .None
+    d.steps.push(step)
+    true
+}
+
+priv fn insert_text(mut d: Draft, text: str, typed: bool) {
+    if text.is_empty() { return }
+    let line = d.lines[d.caret.line].clone()
+    let new: Vec<str> = []
+    for l in text.split("\n") { new.push(l.clone()) }
+    let last = new.len() - 1
+    let to = Caret { line: d.caret.line + last, at: new[last].len() + (if last == 0 { d.caret.at } else { 0 }) }
+    new[0] = "${line[0..d.caret.at]}${new[0]}"
+    new[last] = "${new[last]}${line[d.caret.at..]}"
+    change(mut d, d.caret.line, 1, new, to, typed)
+}
+
+/// Removes everything between the caret and another place.
+priv fn remove_to(mut d: Draft, other: Caret) {
+    let here = d.caret
+    if other == here { return }
+    let before = other.line < here.line || (other.line == here.line && other.at < here.at)
+    let (a, b) = if before { (other, here) } else { (here, other) }
+    let joined = "${d.lines[a.line][0..a.at]}${d.lines[b.line][b.at..]}"
+    change(mut d, a.line, b.line - a.line + 1, [joined], a, false)
+}
+
+/// What starts the next line of a list or a quote, and how much of this line that is. A numbered list counts on.
+priv fn list_start(line: str) -> (str, u64) {
+    let at: u64 = 0
+    while at < line.len() && (line.byte(at) == ' ' || line.byte(at) == '\t' || line.byte(at) == '>') { at += 1 }
+    let lead = line[0..at].clone()
+    let digits = at
+    while digits < line.len() && line.byte(digits) >= '0' && line.byte(digits) <= '9' { digits += 1 }
+    let marker = ""
+    if digits > at && digits - at < 9 && digits + 1 < line.len() && (line.byte(digits) == '.' || line.byte(digits) == ')') && line.byte(digits + 1) == ' ' {
+        let n = std.num.parse_u64(line[at..digits]) catch { std.Malformed { .. } | std.Overflow { .. } => 0 }
+        marker = "${n + 1}${line[digits..digits + 2]}"
+        at = digits + 2
+    } else if at + 1 < line.len() && (line.byte(at) == '-' || line.byte(at) == '*' || line.byte(at) == '+') && line.byte(at + 1) == ' ' {
+        marker = line[at..at + 2].clone()
+        at += 2
+    }
+    if !marker.is_empty() {
+        for box in ["[ ] ", "[x] ", "[X] "] { if line[at..].starts_with(box) { marker.push("[ ] "); at += 4; break } }
+    }
+    ("$lead$marker", at)
+}
+
+/// Starts a new line. Code keeps its indent, and a list or quote goes on until there is nothing in its last line.
+priv fn break_line(mut d: Draft) {
+    let line = d.lines[d.caret.line].clone()
+    let markdown = code_language(d.path).is_empty()
+    let (start, used) = if markdown { list_start(line) } else { (line[0..depth_of(line)].clone(), depth_of(line)) }
+    if d.caret.at < used || used == 0 { insert_text(mut d, "\n", false); return }
+    if markdown && line[used..].trim().is_empty() && !line.trim().is_empty() {
+        change(mut d, d.caret.line, 1, [""], Caret { line: d.caret.line }, false)
+        return
+    }
+    insert_text(mut d, "\n$start", false)
+}
+
+/// A letter as the screen shows it.
+priv struct Letter { at: u64, end: u64, text: str, cols: u64 }
+
+priv fn letters_of(line: str) -> Vec<Letter> {
+    let out: Vec<Letter> = []
+    let at: u64 = 0
+    let col: u64 = 0
+    while at < line.len() {
+        let c = std.text.cluster_at(line, at)
+        let text = line[at..c.end].clone()
+        let cols = c.width
+        if text == "\t" { cols = TAB_COLS - col % TAB_COLS; text = std.text.repeat(" ", cols) }
+        // Letters that can't be seen, or could harm the terminal.
+        else if cols == 0 || clean(text) != text { text = "·"; cols = 1 }
+        out.push(Letter { at, end: c.end, text, cols })
+        col += cols
+        at = c.end
+    }
+    out
+}
+
+/// The rows a line takes, as the bytes each one starts and ends at. Breaks after a space if there is one.
+priv fn rows_of(line: str, cols: u64) -> Vec<(u64, u64)> {
+    let out: Vec<(u64, u64)> = []
+    if line.len() <= cols && !line.contains("\t") { out.push((0, line.len())); return out }
+    let cells = letters_of(line)
+    let start: u64 = 0
+    let used: u64 = 0
+    // The byte after the last space of this row, and the columns up to there.
+    let (space, space_cols): (u64, u64) = (0, 0)
+    for c in cells {
+        if used + c.cols > cols && used > 0 {
+            if space > start { out.push((start, space)); start = space; used -= space_cols }
+            else { out.push((start, c.at)); start = c.at; used = 0 }
+            space_cols = 0
+        }
+        used += c.cols
+        if c.text == " " { space = c.end; space_cols = used }
+    }
+    out.push((start, line.len()))
+    out
+}
+
+/// Which row of its line a caret is in.
+priv fn caret_row(rows: Vec<(u64, u64)>, at: u64) -> u64 {
+    let found: u64 = 0
+    for i in 0..rows.len() { if rows[i].0 <= at { found = i } }
+    found
+}
+
+/// The columns from the start of a row to a caret.
+priv fn cols_to(line: str, start: u64, at: u64) -> u64 {
+    let cols: u64 = 0
+    for c in letters_of(line) { if c.at >= start && c.at < at { cols += c.cols } }
+    cols
+}
+
+/// The byte at a column of a row. Past its end, that is the last place that still is in this row.
+priv fn byte_at(line: str, rows: Vec<(u64, u64)>, row: u64, col: u64) -> u64 {
+    let (start, end) = rows[row]
+    let at = start
+    let cols: u64 = 0
+    for c in letters_of(line) {
+        if c.at < start || c.at >= end { continue }
+        if cols + c.cols > col || (c.end == end && row + 1 < rows.len()) { return c.at }
+        cols += c.cols
+        at = c.end
+    }
+    at
+}
+
+/// The row above or below another one, or nothing at the ends of the text.
+priv fn next_row(d: Draft, line: u64, row: u64, down: bool) -> Option<(u64, u64)> {
+    if down {
+        if row + 1 < rows_of(d.lines[line], d.cols).len() { return .Some((line, row + 1)) }
+        return if line + 1 < d.lines.len() { .Some((line + 1, 0)) } else { .None }
+    }
+    if row > 0 { return .Some((line, row - 1)) }
+    if line == 0 { return .None }
+    .Some((line - 1, rows_of(d.lines[line - 1], d.cols).len() - 1))
+}
+
+priv fn move_rows(mut d: Draft, count: u64, down: bool) {
+    let rows = rows_of(d.lines[d.caret.line], d.cols)
+    let row = caret_row(rows, d.caret.at)
+    let goal = d.goal ?? cols_to(d.lines[d.caret.line], rows[row].0, d.caret.at)
+    let line = d.caret.line
+    for _ in 0..count {
+        let .Some(next) = next_row(d, line, row, down) else { break }
+        line = next.0
+        row = next.1
+    }
+    d.caret = Caret { line, at: byte_at(d.lines[line], rows_of(d.lines[line], d.cols), row, goal) }
+    d.goal = .Some(goal)
+}
+
+/// The place one letter further, or one back.
+priv fn step_letter(d: Draft, forward: bool) -> Caret {
+    let (line, at) = (d.caret.line, d.caret.at)
+    if forward {
+        if at < d.lines[line].len() { return Caret { line, at: std.text.next_grapheme(d.lines[line], at) } }
+        return if line + 1 < d.lines.len() { Caret { line: line + 1 } } else { d.caret }
+    }
+    if at == 0 { return if line == 0 { d.caret } else { Caret { line: line - 1, at: d.lines[line - 1].len() } } }
+    let before: u64 = 0
+    for c in letters_of(d.lines[line]) { if c.at < at { before = c.at } }
+    Caret { line, at: before }
+}
+
+priv fn is_blank(c: u8) -> bool { c == ' ' || c == '\t' }
+
+/// The place one word further, or one back. The end of a line counts as a word.
+priv fn step_word(d: Draft, forward: bool) -> Caret {
+    let text = d.lines[d.caret.line].clone()
+    let at = d.caret.at
+    if (forward && at == text.len()) || (!forward && at == 0) { return step_letter(d, forward) }
+    if forward {
+        while at < text.len() && is_blank(text.byte(at)) { at += 1 }
+        while at < text.len() && !is_blank(text.byte(at)) { at += 1 }
+    } else {
+        while at > 0 && is_blank(text.byte(at - 1)) { at -= 1 }
+        while at > 0 && !is_blank(text.byte(at - 1)) { at -= 1 }
+    }
+    Caret { line: d.caret.line, at }
+}
+
+priv fn go_to(mut d: Draft, to: Caret) { d.caret = to; d.goal = .None }
+
+/// Takes out the line of the caret. Lines cut one after the other are held together.
+priv fn cut_line(mut d: Draft, more: bool) {
+    let line = d.caret.line
+    // An empty line stays at the end, so that what is cut next still comes after what was cut before.
+    let last = line + 1 == d.lines.len()
+    if last && d.lines[line].is_empty() { return }
+    if !more { d.held = [] }
+    d.held.push(d.lines[line].clone())
+    let left: Vec<str> = if last { [""] } else { [] }
+    change(mut d, line, 1, left, Caret { line }, false)
+}
+
+priv fn put_back(mut d: Draft) {
+    if d.held.is_empty() { return }
+    let lines = d.held.clone()
+    lines.push(d.lines[d.caret.line].clone())
+    change(mut d, d.caret.line, 1, lines, Caret { line: d.caret.line + d.held.len(), at: d.caret.at }, false)
+}
+
+/// Asks for the source of this page, which `open_draft` reads.
+priv fn write_page(mut app: App) {
+    if last_part(app.path) == DIFF_NAME {
+        match changed_place(app) {
+            .Ok(at) => { app.write = .Some(Edit { path: at.0.clone(), line: at.1 }) }
+            .Err(problem) => { app.notice = problem }
+        }
+        return
+    }
+    if last_part(app.path) == PIPE_NAME { app.notice = "This came through a pipe, so there is no file to change"; return }
+    if is_remote(app.path) { app.notice = "This is from the web, so there is no file to change"; return }
+    app.write = .Some(Edit { path: app.path.clone(), line: line_here(app) })
+}
+
+/// Whether there is text that isn't in the file yet.
+pub fn has_draft(app: App) -> bool { app.mode == .Writing && is_changed(app.draft) }
+
+priv fn writer_key(mut app: App, key: str) -> batatui.Action {
+    if app.draft.leaving {
+        match key {
+            "y" | "Y" | "\r" | "\x13" => { app.draft.leaving = false; app.draft.done = true; app.save = true }
+            "n" | "N" => { app.draft.leaving = false; app.draft.saved = last_step(app.draft); leave_draft(mut app) }
+            "\x1b" => { app.draft.leaving = false }
+            _ => { return .Continue }
+        }
+        return .Redraw
+    }
+    let cutting = app.cutting
+    app.cutting = false
+    let page = batatui.max(1, batatui.sub(app.draft.rows, 2))
+    let here = app.draft.caret
+    let end = app.draft.lines.len() - 1
+    match key {
+        "\x1b" | "\x03" | "\x04" => { if is_changed(app.draft) { app.draft.leaving = true } else { leave_draft(mut app) } }
+        "\x13" => { app.save = true }
+        "\x1a" => { if !undo(mut app.draft) { app.notice = "Nothing to undo" } }
+        "\x19" => { if !redo(mut app.draft) { app.notice = "Nothing to do again" } }
+        "\r" | "\n" => break_line(mut app.draft)
+        "\t" => insert_text(mut app.draft, "\t", true)
+        "\x7f" | "\x08" => remove_to(mut app.draft, step_letter(app.draft, false))
+        "\x1b[3~" => remove_to(mut app.draft, step_letter(app.draft, true))
+        "\x17" | "\x1b\x7f" => remove_to(mut app.draft, step_word(app.draft, false))
+        "\x0b" => { cut_line(mut app.draft, cutting); app.cutting = true; app.notice = "Cut. ctrl-u puts it back" }
+        "\x15" => put_back(mut app.draft)
+        "\x1b[A" | "\x10" => move_rows(mut app.draft, 1, false)
+        "\x1b[B" | "\x0e" => move_rows(mut app.draft, 1, true)
+        "\x1b[5~" => move_rows(mut app.draft, page, false)
+        "\x1b[6~" => move_rows(mut app.draft, page, true)
+        "\x1b[D" | "\x02" => go_to(mut app.draft, step_letter(app.draft, false))
+        "\x1b[C" | "\x06" => go_to(mut app.draft, step_letter(app.draft, true))
+        "\x1b[1;5D" | "\x1b[1;3D" | "\x1bb" => go_to(mut app.draft, step_word(app.draft, false))
+        "\x1b[1;5C" | "\x1b[1;3C" | "\x1bf" => go_to(mut app.draft, step_word(app.draft, true))
+        "\x1b[H" | "\x1b[1~" | "\x01" => go_to(mut app.draft, Caret { line: here.line })
+        "\x1b[F" | "\x1b[4~" | "\x05" => go_to(mut app.draft, Caret { line: here.line, at: app.draft.lines[here.line].len() })
+        "\x1b[1;5H" => go_to(mut app.draft, Caret {})
+        "\x1b[1;5F" => go_to(mut app.draft, Caret { line: end, at: app.draft.lines[end].len() })
+        _ => {
+            if key.is_empty() || key.byte(0) < 32 || clean(key) != key { return .Continue }
+            insert_text(mut app.draft, key, true)
+        }
+    }
+    .Redraw
+}
+
+/// Pasted text. Terminals send the end of a line as they do for the enter key.
+priv fn paste_text(mut app: App, text: str) -> batatui.Action {
+    if app.draft.leaving { return .Continue }
+    app.cutting = false
+    insert_text(mut app.draft, clean(std.bytes.of_str(text.replace("\r\n", "\n").replace("\r", "\n"))), false)
+    .Redraw
+}
+
+/// `x` and `y` count from the start of the text.
+priv fn writer_mouse(mut app: App, button: u64, x: u64, y: u64, released: bool) -> batatui.Action {
+    if app.draft.leaving { return .Continue }
+    if button == 64 || button == 65 { move_rows(mut app.draft, WHEEL_ROWS, button == 65); return .Redraw }
+    if button != 0 || released || y >= app.draft.rows { return .Continue }
+    // The text can have become shorter since it was drawn.
+    keep_top(mut app.draft)
+    let (line, row) = (app.draft.top, app.draft.top_row)
+    for _ in 0..y {
+        let .Some(next) = next_row(app.draft, line, row, true) else { break }
+        line = next.0
+        row = next.1
+    }
+    let at = byte_at(app.draft.lines[line], rows_of(app.draft.lines[line], app.draft.cols), row, x)
+    go_to(mut app.draft, Caret { line, at })
+    .Redraw
+}
+
+/// Goes back to the page, at the line that was being written.
+priv fn leave_draft(mut app: App) {
+    let (path, line) = (app.draft.path.clone(), app.draft.caret.line + 1)
+    app.draft = Draft {}
+    app.mode = .Reading
+    if last_part(app.path) == DIFF_NAME { app.ask_git = true }
+    if path != app.path || app.page.rows.is_empty() { return }
+    reveal(mut app, block_of_line(app.doc, line))
+    let row = row_of_line(app, line)
+    if row < app.top || row >= app.top + app.height { scroll_to(mut app, batatui.sub(row, app.height / 3)) }
+}
+
+/// Reads the file that the reader wants to change.
+pub fn open_draft(mut app: App) needs { std.sys.Fs } {
+    let .Some(wanted) = std.mem.replace(mut app.write, .None) else { return }
+    let bytes: Vec<u8> = std.sys.Fs.read(wanted.path) catch {
+        std.sys.IoError { kind, .. } => { app.notice = "Can't open ${last_part(clean(std.bytes.of_str(wanted.path)))}: ${kind.message()}"; return }
+    }
+    let .Some(draft) = new_draft(wanted.path, bytes, wanted.line) else { app.notice = NOT_TEXT; return }
+    app.draft = draft
+    app.mode = .Writing
+}
+
+/// Writes the draft to its file if the reader asked for it.
+pub fn save_draft(mut app: App) needs { std.sys.Fs } {
+    if !std.mem.replace(mut app.save, false) { return }
+    let done = std.mem.replace(mut app.draft.done, false)
+    let path = app.draft.path.clone()
+    let bytes = draft_bytes(app.draft)
+    try {
+        if std.sys.Fs.exists(path)? {
+            let fd = std.sys.Fs.open(path, .ReadWrite)?
+            defer { std.sys.Fs.close(move fd) ?? () }
+            let there = read_all(fd)?
+            if there != app.draft.disk && app.draft.warned != .Some(there.clone()) {
+                app.draft.warned = .Some(there)
+                app.notice = "Another program changed this file. ctrl-s again writes over it"
+                return
+            }
+            // Another program can have put a new file in its place since.
+            let now = std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(path))?
+            if now.file_id() != std.sys.Fs.stat_fd(fd)?.file_id() { app.notice = "Another program is changing this file. Press ctrl-s again"; return }
+            write_over(fd, there, bytes)?
+        } else { std.sys.Fs.write(path, bytes.clone())? }
+    } catch {
+        std.sys.IoError { kind, .. } => { app.notice = "Can't save: ${kind.message()}"; return }
+    }
+    app.draft.disk = bytes
+    app.draft.warned = .None
+    app.draft.saved = last_step(app.draft)
+    if path == app.path {
+        app.stamp = stamp_of(path)
+        let _ = app.reload(read_document(path, app.draft.disk))
+        app.updated = false
+    }
+    if done { leave_draft(mut app) }
+    app.notice = "Saved"
+}
+
+/// Writes a part of `bytes` to the same place in a file.
+priv fn write_part(fd: std.os.Fd, bytes: Vec<u8>, from: u64, to: u64) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let at = from
+    while at < to {
+        let n = std.sys.Fs.write_at(fd, at, bytes[at..to])?
+        if n == 0 { fail std.sys.io(.UnexpectedEof, "") }
+        at += n
+    }
+}
+
+/// Changes what is in a file in place, so that it keeps its owner and its links. If that fails, the old text comes back.
+priv fn write_over(fd: std.os.Fd, old: Vec<u8>, new: Vec<u8>) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let shared = batatui.min(old.len(), new.len())
+    try {
+        // A full disk shows here, before any of the old text is gone.
+        write_part(fd, new, shared, new.len())?
+        write_part(fd, new, 0, shared)?
+        std.sys.Fs.truncate(fd, new.len())?
+    } catch {
+        std.sys.IoError { kind, path } => {
+            write_part(fd, old, 0, old.len()) ?? ()
+            std.sys.Fs.truncate(fd, old.len()) ?? ()
+            fail std.sys.io(kind, path)
+        }
+    }
+}
+
+/// What became of text that wasn't saved when blt had to stop.
+@derive(Eq)
+pub enum Kept { Nothing, In(str), Lost }
+
+const MOST_KEPT: u64 = 1000
+
+/// Keeps text that was never saved, in the folder of the settings or else in `spare`.
+pub fn keep_draft(app: App, spare: str) -> Kept needs { std.sys.Fs } {
+    if !has_draft(app) { return .Nothing }
+    let bytes = draft_bytes(app.draft)
+    for folder in [app.config.clone(), spare.clone()] {
+        if !folder.is_empty() && keep_in(folder, last_part(app.draft.path), bytes) is .Some(path) { return .In(path) }
+    }
+    .Lost
+}
+
+/// Writes a new file that only the reader can open. Text that was kept before stays.
+priv fn keep_in(folder: str, name: str, bytes: Vec<u8>) -> Option<str> needs { std.sys.Fs } {
+    std.sys.Fs.make_dir_all(folder) catch { std.sys.IoError { .. } => { return .None } }
+    for n in 1..=MOST_KEPT {
+        let path = if n == 1 { "$folder/unsaved-$name" } else { "$folder/unsaved-$n-$name" }
+        try {
+            let fd = std.sys.Fs.open_mode_os(std.path.OsPath.from_str(path), .CreateNew, OWNER_ONLY)?
+            defer { std.sys.Fs.close(move fd) ?? () }
+            write_part(fd, bytes, 0, bytes.len())?
+            return .Some(path)
+        } catch { std.sys.IoError { kind, .. } => { if kind != .Exists { return .None } } }
+    }
+    .None
+}
+
+/// Keeps the first row on screen inside the text.
+priv fn keep_top(mut d: Draft) {
+    if d.top >= d.lines.len() { d.top = d.lines.len() - 1; d.top_row = 0 }
+    d.top_row = batatui.min(d.top_row, rows_of(d.lines[d.top], d.cols).len() - 1)
+}
+
+/// Scrolls so that the caret is in sight, and returns the row of the screen it is on.
+priv fn follow_caret(mut d: Draft) -> u64 {
+    let rows = rows_of(d.lines[d.caret.line], d.cols)
+    let row = caret_row(rows, d.caret.at)
+    keep_top(mut d)
+    if d.caret.line < d.top || (d.caret.line == d.top && row < d.top_row) { d.top = d.caret.line; d.top_row = row; return 0 }
+    // Counts up from the caret, but not further than the window is high.
+    let (line, r) = (d.caret.line, row)
+    for y in 0..d.rows {
+        if line == d.top && r == d.top_row { return y }
+        if y + 1 == d.rows { break }
+        let .Some(above) = next_row(d, line, r, false) else { return y }
+        line = above.0
+        r = above.1
+    }
+    d.top = line
+    d.top_row = r
+    d.rows - 1
+}
+
+/// How a line of Markdown looks. `fenced` says whether it is in a code block, and changes at the lines around one.
+priv fn markdown_style(theme: Theme, line: str, mut fenced: bool) -> batatui.Style {
+    let text = line.trim()
+    if text.starts_with("```") || text.starts_with("~~~") { fenced = !fenced; return theme.muted_style() }
+    if fenced { return batatui.Style { fg: theme.code_text, bg: theme.page_style().bg } }
+    let level: u64 = 0
+    while level < text.len() && text.byte(level) == '#' { level += 1 }
+    if level > 0 && level < 7 && level < text.len() && text.byte(level) == ' ' { return batatui.Style { fg: theme.heading_style(3).fg, bg: theme.page_style().bg } }
+    if text.starts_with(">") { return theme.muted_style() }
+    theme.page_style()
+}
+
+/// The text with the caret in it. `area` is where the page would be.
+priv fn draw_writer(mut app: App, area: batatui.Rect, mut frame: batatui.Frame) {
+    if area.empty() { return }
+    // The caret can be after the last letter of a full row.
+    app.draft.cols = batatui.max(1, batatui.sub(area.w, 1))
+    app.draft.rows = area.h
+    let y = follow_caret(mut app.draft)
+    let d: view Draft = app.draft
+    let language = code_language(d.path)
+    let first = if language.is_empty() { 0 } else { batatui.sub(d.top, COLOR_LINES) }
+    let lexer = syntax.start(colors_for(language))
+    let tones: Vec<syntax.Span> = []
+    let fenced = false
+    let at_row: u64 = 0
+    for n in first..d.lines.len() {
+        if at_row >= area.h { break }
+        let line: view str = d.lines[n]
+        let plain = if language.is_empty() { markdown_style(app.theme, line, mut fenced) } else { app.theme.page_style() }
+        if !language.is_empty() { syntax.lex_line(mut lexer, line, mut tones) }
+        if n < d.top { continue }
+        let rows = rows_of(line, d.cols)
+        let cells = letters_of(line)
+        for r in (if n == d.top { d.top_row } else { 0 })..rows.len() {
+            if at_row >= area.h { break }
+            let x: u64 = 0
+            for c in cells {
+                if c.at < rows[r].0 || c.at >= rows[r].1 { continue }
+                let style = plain
+                if !language.is_empty() { for t in tones { if c.at >= t.start && c.at < t.end { style = batatui.Style { fg: app.theme.tone_style(t.tone).fg, bg: plain.bg } } } }
+                let _ = frame.buffer.write(batatui.rect(area.x + x, area.y + at_row, batatui.sub(area.w, x), 1), c.text, style)
+                x += c.cols
+            }
+            at_row += 1
+        }
+    }
+    let rows = rows_of(d.lines[d.caret.line], d.cols)
+    let x = cols_to(d.lines[d.caret.line], rows[caret_row(rows, d.caret.at)].0, d.caret.at)
+    frame.cursor = .Some((area.x + batatui.min(x, area.w - 1), area.y + y))
+}
+
+/// The file, where the caret is, and the keys to get out.
+priv fn draw_writer_status(app: App, bar: batatui.Rect, mut b: batatui.Buffer) {
+    let d: view Draft = app.draft
+    if d.leaving {
+        let left = batatui.rich([batatui.span("Save the changes?", app.theme.count_style())])
+        return draw_bar(bar, left, batatui.Line { alignment: .Some(.Right), spans: [batatui.span("y yes  n no  esc keep writing", app.theme.muted_style())] }, mut b)
+    }
+    let left = batatui.rich([batatui.span(last_part(clean(std.bytes.of_str(d.path))), app.theme.page_style())])
+    if is_changed(d) { left.spans.push(batatui.span(" *", app.theme.marker_style())) }
+    left.spans.push(batatui.span("  ${d.caret.line + 1}:${cols_to(d.lines[d.caret.line], 0, d.caret.at) + 1}", app.theme.muted_style()))
+    if !app.notice.is_empty() { left = batatui.rich([batatui.span(app.notice, app.theme.count_style())]) }
+    draw_bar(bar, left, batatui.Line { alignment: .Some(.Right), spans: [batatui.span(PAGE_KEYS, app.theme.muted_style())] }, mut b)
+}

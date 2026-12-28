@@ -18,23 +18,27 @@ pub fn search(page: Page, query: str) -> Matches {
     let from: u64 = 0
     while from < page.rows.len() {
         let to = from + 1
-        if !page.rows[from].text.is_empty() {
+        if has_text(page.rows[from]) {
             while to < page.rows.len() && same_group(page.rows[from], page.rows[to]) { to += 1 }
-            search_group(page, from, to, wanted, mut found)
+            search_group(page, from, to, wanted, false, mut found)
+            search_group(page, from, to, wanted, true, mut found)
         }
         from = to
     }
     found
 }
 
-priv fn same_group(a: Row, b: Row) -> bool { a.block == b.block && a.group == b.group && !b.text.is_empty() }
+priv fn same_group(a: Row, b: Row) -> bool { a.block == b.block && a.group == b.group && has_text(b) }
 
-priv fn search_group(page: Page, from: u64, to: u64, wanted: str, mut found: Matches) {
+priv fn has_text(row: Row) -> bool { !row.text.is_empty() || !row.right.is_empty() }
+
+/// Searches one line of text. `right` is for the second version in a diff.
+priv fn search_group(page: Page, from: u64, to: u64, wanted: str, right: bool, mut found: Matches) {
     let joined = ""
     let starts: Vec<u64> = []
     for r in from..to {
         starts.push(joined.len())
-        joined.push(page.rows[r].text)
+        joined.push(if right { page.rows[r].right } else { page.rows[r].text })
         if page.rows[r].glue { joined.push(" ") }
     }
     let (folded, places) = fold_with_places(joined)
@@ -47,7 +51,7 @@ priv fn search_group(page: Page, from: u64, to: u64, wanted: str, mut found: Mat
         let hit = found.hits.len()
         let first = true
         for r in from..to {
-            let text: view str = page.rows[r].text
+            let text: view str = if right { page.rows[r].right } else { page.rows[r].text }
             let base = starts[r - from]
             let a = batatui.max(start, base)
             let b = batatui.min(end, base + text.len())
@@ -56,7 +60,7 @@ priv fn search_group(page: Page, from: u64, to: u64, wanted: str, mut found: Mat
                 found.hits.push(r)
                 first = false
             }
-            let x = page.rows[r].indent + batatui.width(text[0..a - base])
+            let x = (if right { page.rows[r].right_indent } else { page.rows[r].indent }) + batatui.width(text[0..a - base])
             found.spans.push(MatchSpan { row: r, x, cols: batatui.width(text[a - base..b - base]), hit })
         }
         at = hit_at + wanted.len()
