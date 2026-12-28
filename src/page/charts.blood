@@ -4,7 +4,7 @@ namespace bloodletter
 // most in a terminal: as bars, a tree or a list.
 
 @derive(Copy, Eq)
-priv enum Chart { Entities, Requirements, Gantt, Mindmap, Timeline, Journey, Commits, Bars, Board, Quadrants, Flows, Context, Services, Blocks, Packet, Radar, Areas }
+priv enum Chart { Entities, Requirements, Gantt, Mindmap, Timeline, Journey, Commits, Bars, Board, Quadrants, Flows, Context, Dynamic, Services, Blocks, Packet, Radar, Areas }
 
 /// A diagram without comments and settings. The lines keep the spaces in front.
 priv struct ChartText { chart: Chart, head: str, title: str = "", lines: Vec<str> = [] }
@@ -47,7 +47,7 @@ priv fn draw_chart(source: str, room: u64) -> Option<Canvas> {
         .Bars => draw_bars(t, room)
         .Quadrants => draw_quadrants(t, room)
         .Flows => draw_flows(t, room)
-        .Context => draw_flowchart(context_source(t), room)
+        .Context | .Dynamic => draw_flowchart(context_source(t), room)
         .Services => draw_flowchart(service_source(t), room)
         .Blocks => draw_blocks(t, room)
         .Packet => draw_packet(t, room)
@@ -88,7 +88,8 @@ priv fn read_chart(source: str) -> Option<ChartText> {
                 "kanban" => .Board
                 "quadrantChart" => .Quadrants
                 "sankey-beta" | "sankey" => .Flows
-                "C4Context" | "C4Container" | "C4Component" | "C4Dynamic" | "C4Deployment" => .Context
+                "C4Context" | "C4Container" | "C4Component" | "C4Deployment" => .Context
+                "C4Dynamic" => .Dynamic
                 "architecture-beta" | "architecture" => .Services
                 "block-beta" | "block" => .Blocks
                 "packet-beta" | "packet" => .Packet
@@ -326,7 +327,7 @@ priv fn draw_mindmap(t: ChartText, room: u64) -> Option<Canvas> {
     // The spaces in front of the lines that the current one is in.
     let open: Vec<u64> = []
     for line in t.lines {
-        if line.trim().starts_with(":::") || line.trim().starts_with("::icon") { continue }
+        if line.trim().starts_with(":::") || line.trim().starts_with("::icon") || (t.chart == .Areas && line.trim().starts_with("classDef ")) { continue }
         let spaces = depth_of(line)
         while !open.is_empty() && open[open.len() - 1] >= spaces { open.truncate(open.len() - 1) }
         depths.push(open.len())

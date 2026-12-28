@@ -8,14 +8,25 @@ const ABOUT_WIDTH: u64 = 28
 /// Text for a node of a flowchart, which is in quotes there.
 priv fn node_label(text: str) -> str { chart_text(text).replace("\"", "'").replace("<", "‹").replace(">", "›").replace("&", "＆").replace("#", "＃") }
 
-/// The arguments of a line such as `Rel(a, b, "uses", $tags="x")`. Named ones only change the look.
-priv fn call_parts(line: str) -> Option<(str, Vec<str>)> {
+/// A line such as `Rel(a, b, "uses", $techn="x")`: its name, and its arguments with and without names.
+priv struct Call { kind: str, parts: Vec<str>, named: Vec<(str, str)> }
+
+priv fn read_call(line: str) -> Option<Call> {
     let open = line.find("(") ?? line.len()
     let close = std.text.rfind(line, ")") ?? 0
     if close < open { return .None }
-    let parts: Vec<str> = []
-    for p in split_list(line[open + 1..close].clone()) { if !p.starts_with("$$") { parts.push(chart_text(p)) } }
-    .Some((line[0..open].trim().clone(), parts))
+    let call = Call { kind: line[0..open].trim().clone(), parts: [], named: [] }
+    for p in split_list(line[open + 1..close].clone()) {
+        let equals = p.find("=") ?? p.len()
+        if !p.starts_with("$$") { call.parts.push(chart_text(p)) } else if equals < p.len() { call.named.push((p[1..equals].trim().clone(), chart_text(p[equals + 1..].clone()))) }
+    }
+    .Some(call)
+}
+
+/// An argument by its name, or else by its place.
+priv fn Call.part(call: Call, name: str, at: u64) -> str {
+    for n in call.named { if n.0 == name { return node_label(n.1) } }
+    if at < call.parts.len() { node_label(call.parts[at]) } else { "" }
 }
 
 /// A C4 diagram as a flowchart, or nothing.
@@ -24,19 +35,25 @@ priv fn context_source(t: ChartText) -> str {
     let nodes = ""
     let links = ""
     let depth: u64 = 0
+    let step: u64 = 0
     for raw in t.lines {
         let line = raw.trim().clone()
         if line == "}" { if depth == 0 { return "" }; depth -= 1; nodes.push("end\n"); continue }
         if line == "{" { continue }
-        let .Some(call) = call_parts(line) else { return "" }
-        let (kind, parts) = call
+        let .Some(call) = read_call(line) else { return "" }
+        let kind = call.kind.clone()
+        let parts = call.parts.clone()
         if kind.starts_with("Update") || kind.starts_with("Lay_") || kind == "SHOW_LEGEND" { continue }
         if kind.starts_with("Rel") || kind.starts_with("BiRel") {
             let skip: u64 = if kind == "RelIndex" { 1 } else { 0 }
             if parts.len() < skip + 2 { return "" }
             let (from, to) = (number_of(mut names, parts[skip]), number_of(mut names, parts[skip + 1]))
-            let label = if parts.len() > skip + 2 { node_label(parts[skip + 2]) } else { "" }
-            if parts.len() > skip + 3 && !parts[skip + 3].is_empty() { label = "$label [${node_label(parts[skip + 3])}]".trim().clone() }
+            let label = call.part("label", skip + 2)
+            let tech = call.part("techn", skip + 3)
+            if !tech.is_empty() { label = "$label [$tech]".trim().clone() }
+            // The steps of a dynamic diagram have an order.
+            step += 1
+            if skip == 1 { label = "${node_label(parts[0])}: $label" } else if t.chart == .Dynamic { label = "$step: $label" }
             let arrow = if kind.starts_with("BiRel") { "<-->" } else { "-->" }
             let (a, b) = if kind == "Rel_Back" { (to, from) } else { (from, to) }
             links.push(if label.is_empty() { "N$a $arrow N$b\n" } else { "N$a $arrow|\"$label\"| N$b\n" })
@@ -44,7 +61,8 @@ priv fn context_source(t: ChartText) -> str {
         }
         if parts.is_empty() { return "" }
         let i = number_of(mut names, parts[0])
-        let label = if parts.len() > 1 { node_label(parts[1]) } else { node_label(parts[0]) }
+        let label = call.part("label", 1)
+        if label.is_empty() { label = node_label(parts[0]) }
         if kind.ends_with("Boundary") || line.ends_with("{") {
             nodes.push("subgraph N$i [\"$label\"]\n")
             depth += 1
@@ -58,10 +76,10 @@ priv fn context_source(t: ChartText) -> str {
         // People and systems have no technology in front of what they do.
         let technical = base.starts_with("container") || base.starts_with("component") || base.contains("node")
         if !technical && !base.starts_with("person") && !base.starts_with("system") { return "" }
-        let tech = if technical && parts.len() > 2 { node_label(parts[2]) } else { "" }
-        let at: u64 = if technical { 3 } else { 2 }
+        let tech = if technical { call.part("techn", 2) } else { "" }
+        let about = call.part("descr", if technical { 3 } else { 2 })
         let text = "$label<br/>[${if outside { "external " } else { "" }}$base${if tech.is_empty() { "" } else { ": $tech" }}]"
-        if parts.len() > at { for l in fill(node_label(parts[at]), ABOUT_WIDTH) { text.push("<br/>$l") } }
+        if !about.is_empty() { for l in fill(about, ABOUT_WIDTH) { text.push("<br/>$l") } }
         nodes.push(if store { "N$i[(\"$text\")]\n" } else if base == "person" { "N$i([\"$text\"])\n" } else { "N$i[\"$text\"]\n" })
     }
     if nodes.is_empty() || depth > 0 { "" } else { "${flow_title(t.title)}flowchart TB\n$nodes$links" }
@@ -82,7 +100,9 @@ priv fn service_source(t: ChartText) -> str {
         let kind = line[0..space].clone()
         let rest = line[space..].trim().clone()
         if kind == "group" || kind == "service" || kind == "junction" {
-            let inside = std.text.rfind(rest, " in ") ?? rest.len()
+            // The label can have this word too.
+            let labelled = batatui.max(std.text.rfind(rest, "]") ?? 0, std.text.rfind(rest, ")") ?? 0)
+            let inside = rest.find_from(" in ", labelled) ?? rest.len()
             let group: Option<u64> = .None
             if inside < rest.len() {
                 let parent = rest[inside + 4..].trim().clone()
@@ -132,8 +152,12 @@ priv fn push_services(mut out: str, services: Vec<Service>, group: Option<u64>, 
     }
 }
 
-/// A block, or a group of them if it has parts. A space has no text and no border.
-priv struct Tile { id: str = "", label: str = "", span: u64 = 1, space: bool = false, round: bool = false, group: bool = false, columns: u64 = 0, parts: Vec<Tile> = [] }
+/// A block, or a group of them if it has parts. A space has no text and no border. One that is `linked` comes from a line
+/// between blocks, and is only new if there is no other with its id.
+priv struct Tile { id: str = "", label: str = "", span: u64 = 1, space: bool = false, round: bool = false, group: bool = false, linked: bool = false, columns: u64 = 0, parts: Vec<Tile> = [] }
+
+/// A line between two blocks.
+priv struct TileLink { from: str, to: str, label: str, back: bool, head: bool }
 
 /// The id, text and width of each block in a line such as `a["One"]:2 space b`.
 priv fn tiles_in(line: str) -> Option<Vec<Tile>> {
@@ -142,9 +166,15 @@ priv fn tiles_in(line: str) -> Option<Vec<Tile>> {
     while at < line.len() {
         if line.byte(at) == ' ' { at += 1; continue }
         let start = at
-        while at < line.len() && line.byte(at) != ' ' && line.byte(at) != ':' && !opens_shape(line.byte(at)) { at += 1 }
+        while at < line.len() && line.byte(at) != ' ' && line.byte(at) != ':' && line.byte(at) != '>' && !opens_shape(line.byte(at)) { at += 1 }
         let tile = Tile { id: line[start..at].clone(), label: line[start..at].clone() }
-        if at < line.len() && opens_shape(line.byte(at)) {
+        if at < line.len() && line.byte(at) == '>' {
+            // A flag, as in `id>"text"]`.
+            let close = line.find_from("]", at) ?? line.len()
+            if close == line.len() { return .None }
+            tile.label = chart_text(line[at + 1..close].clone())
+            at = close + 1
+        } else if at < line.len() && opens_shape(line.byte(at)) {
             let from = at
             let quoted = false
             let depth: u64 = 0
@@ -161,6 +191,8 @@ priv fn tiles_in(line: str) -> Option<Vec<Tile>> {
             tile.label = if a < b { chart_text(shape[a + 1..b].clone()) } else { node_text(shape) }
             tile.round = shape.starts_with("(")
         }
+        // The name of a style.
+        if line[at..].starts_with(":::") { while at < line.len() && line.byte(at) != ' ' { at += 1 } }
         if at < line.len() && line.byte(at) == ':' {
             let from = at + 1
             at = from
@@ -178,7 +210,7 @@ priv fn tiles_in(line: str) -> Option<Vec<Tile>> {
 priv fn opens_shape(c: u8) -> bool { c == '(' || c == '[' || c == '{' || c == '<' }
 
 /// Reads blocks up to the `end` of their group. Lines between them come after the drawing.
-priv fn read_tiles(lines: Vec<str>, mut i: u64, mut links: Vec<str>, depth: u64) -> Option<Tile> {
+priv fn read_tiles(lines: Vec<str>, mut i: u64, mut links: Vec<TileLink>, depth: u64) -> Option<Tile> {
     let group = Tile { group: true }
     if depth > 20 { return .None }
     while i < lines.len() {
@@ -200,26 +232,120 @@ priv fn read_tiles(lines: Vec<str>, mut i: u64, mut links: Vec<str>, depth: u64)
             group.parts.push(tile)
             continue
         }
-        if link_text(line) is .Some(link) { links.push(link); continue }
-        let .Some(tiles) = tiles_in(line) else { return .None }
+        let read = if next_arrow(bare_line(line), 0) is .Some(_) { linked_tiles(line, mut links) } else { tiles_in(line) }
+        let .Some(tiles) = read else { return .None }
         for t in tiles { group.parts.push(t.clone()) }
     }
     if depth > 0 { .None } else { .Some(group) }
 }
 
-/// A line between two blocks in words, or nothing if this isn't one.
-priv fn link_text(line: str) -> Option<str> {
-    let bare = ""
+/// The line with everything in quotes and brackets blanked out, so that only arrows look like arrows.
+priv fn bare_line(line: str) -> str {
+    let out = ""
     let quoted = false
-    for c in line.chars() { if c == '"' { quoted = !quoted }; std.text.push_scalar(mut bare, if quoted && c != '"' { '_' } else { c }) }
-    if !bare.contains("--") && !bare.contains("==") && !bare.contains("-.") { return .None }
-    let (first, last) = (line.find(" ") ?? line.len(), std.text.rfind(line, " ") ?? 0)
-    if first >= last { return .None }
-    let (a, b) = (line.find("\"") ?? line.len(), std.text.rfind(line, "\"") ?? 0)
-    let label = if a < b { chart_text(line[a + 1..b].clone()) } else { "" }
-    let middle = line[first..last].trim().clone()
-    let arrow = if middle.ends_with(">") { "─►" } else { "──" }
-    .Some("${line[0..first]} ${if middle.starts_with("<") { "◄" } else { "─" }}${if label.is_empty() { "" } else { " $label " }}$arrow ${line[last..].trim()}")
+    let depth: u64 = 0
+    for at in 0..line.len() {
+        let c = line.byte(at)
+        if c == '"' { quoted = !quoted }
+        if !quoted && (c == '(' || c == '[' || c == '{') { depth += 1 }
+        let hidden = quoted || depth > 0 || c == '"' || c >= 128
+        out.push(if hidden { "_" } else { line[at..at + 1] })
+        if !quoted && (c == ')' || c == ']' || c == '}') { depth = batatui.sub(depth, 1) }
+    }
+    out
+}
+
+/// Where an arrow is in a line, and which ends of it have a head. The label follows if it is `open`.
+@derive(Copy)
+priv struct Arrow { from: u64, to: u64, back: bool, head: bool, open: bool }
+
+priv fn next_arrow(bare: str, start: u64) -> Option<Arrow> {
+    let at = start
+    while at < bare.len() {
+        let end = at
+        while end < bare.len() && (bare.byte(end) == '-' || bare.byte(end) == '=' || bare.byte(end) == '.' || bare.byte(end) == '~') { end += 1 }
+        if end < at + 2 { at = batatui.max(end, at + 1); continue }
+        let long = end - at > 2
+        let next: u8 = if end < bare.len() { bare.byte(end) } else { ' ' }
+        // A circle or a cross only counts if the name of the block isn't what starts there.
+        let marked = (next == 'x' || next == 'o') && end + 1 < bare.len() && bare.byte(end + 1) == ' '
+        let head = next == '>' || marked
+        let back = at > start && bare.byte(at - 1) == '<'
+        return .Some(Arrow { from: if back { at - 1 } else { at }, to: if head { end + 1 } else { end }, back, head, open: !head && !long })
+    }
+    .None
+}
+
+/// Reads a line such as `a["One"] -- "text" --> b --> c`. Returns its blocks.
+priv fn linked_tiles(line: str, mut links: Vec<TileLink>) -> Option<Vec<Tile>> {
+    let bare = bare_line(line)
+    let out: Vec<Tile> = []
+    let at: u64 = 0
+    let label = ""
+    let (back, head) = (false, false)
+    loop {
+        let arrow = next_arrow(bare, at)
+        let end = if arrow is .Some(a) { a.from } else { line.len() }
+        let .Some(names) = tiles_in(line[at..end].trim().clone()) else { return .None }
+        if names.len() != 1 { return .None }
+        let tile = names[0].clone()
+        tile.linked = true
+        if !out.is_empty() { links.push(TileLink { from: out[out.len() - 1].id.clone(), to: tile.id.clone(), label, back, head }) }
+        out.push(tile)
+        let .Some(first) = arrow else { return .Some(out) }
+        label = ""
+        back = first.back
+        head = first.head
+        at = first.to
+        if first.open {
+            let .Some(second) = next_arrow(bare, first.to) else { return .None }
+            label = chart_text(line[first.to..second.from].clone())
+            head = second.head
+            at = second.to
+        } else if line[at..].trim_start().starts_with("|") {
+            let open = line.find_from("|", at) ?? at
+            let close = line.find_from("|", open + 1) ?? line.len()
+            if close == line.len() { return .None }
+            label = chart_text(line[open + 1..close].clone())
+            at = close + 1
+        }
+    }
+}
+
+/// The ids of blocks that have a place of their own, and the texts that blocks have anywhere.
+priv fn list_tiles(group: Tile, mut placed: Vec<str>, mut texts: Vec<(str, str)>) {
+    for t in group.parts {
+        if t.space { continue }
+        if !t.linked { placed.push(t.id.clone()) }
+        if t.group { list_tiles(t, mut placed, mut texts) } else if t.label != t.id { texts.push((t.id.clone(), t.label.clone())) }
+    }
+}
+
+priv fn tile_text(texts: Vec<(str, str)>, id: str) -> str {
+    for t in texts { if t.0 == id { return t.1.clone() } }
+    id.clone()
+}
+
+/// The blocks without the ones that are already somewhere else, and with their texts. Groups that a line goes to show their id.
+priv fn settled(group: Tile, mut placed: Vec<str>, texts: Vec<(str, str)>, links: Vec<TileLink>) -> Tile {
+    let parts: Vec<Tile> = []
+    for part in group.parts {
+        if part.linked {
+            let known = for id in placed { if id == part.id { break true } } else { false }
+            if known { continue }
+            placed.push(part.id.clone())
+        }
+        if part.group { parts.push(settled(part, mut placed, texts, links)); continue }
+        parts.push(Tile { label: tile_text(texts, part.id), ..part.clone() })
+    }
+    let label = ""
+    for l in links { if !group.id.is_empty() && (l.from == group.id || l.to == group.id) { label = group.id.clone() } }
+    Tile { label, parts, ..group.clone() }
+}
+
+priv fn link_words(l: TileLink, texts: Vec<(str, str)>) -> str {
+    let middle = if l.label.is_empty() { "" } else { " ${l.label} " }
+    "${tile_text(texts, l.from)} ${if l.back { "◄" } else { "─" }}$middle${if l.head { "─►" } else { "──" }} ${tile_text(texts, l.to)}"
 }
 
 /// The rows of blocks: for each one, which block starts at which column.
@@ -283,6 +409,7 @@ priv fn draw_tile(mut c: Canvas, t: Tile, x: u64, y: u64, w: u64, h: u64, outer:
         line_to(mut c, Dot { x, y: b.y }, b, false, .Line)
         line_to(mut c, a, Dot { x, y: b.y }, false, .Line)
         line_to(mut c, Dot { x: b.x, y }, b, false, .Line)
+        if !t.label.is_empty() && w > 8 { put(mut c, x + 2, y, " ${shorten(t.label, w - 6)} ", .Label) }
     }
     let (columns, rows) = tile_rows(t)
     let (_, heights) = grid_size(t)
@@ -301,8 +428,14 @@ priv fn draw_tile(mut c: Canvas, t: Tile, x: u64, y: u64, w: u64, h: u64, outer:
 /// Blocks in a grid, and the lines between them in words below it.
 priv fn draw_blocks(t: ChartText, room: u64) -> Option<Canvas> {
     let i: u64 = 0
+    let found: Vec<TileLink> = []
+    let .Some(read) = read_tiles(t.lines, mut i, mut found, 0) else { return .None }
+    let placed: Vec<str> = []
+    let texts: Vec<(str, str)> = []
+    list_tiles(read, mut placed, mut texts)
+    let all = settled(read, mut placed, texts, found)
     let links: Vec<str> = []
-    let .Some(all) = read_tiles(t.lines, mut i, mut links, 0) else { return .None }
+    for l in found { links.push(link_words(l, texts)) }
     if all.parts.is_empty() { return .None }
     let (w, h) = tile_size(all)
     if w > room + 4 || h > MAX_DIAGRAM_ROWS { return .None }

@@ -3632,7 +3632,7 @@ test "diagrams of systems" {
 
 test "blocks in a grid" {
     let page = mermaid_page("block-beta\ncolumns 2\na[\"Wide\"]:2\nb(\"Round\") c\na-- \"to\" -->c\nb --> c", 60)
-    assert page.contains("Wide") && page.contains("╭") && page.contains("b ──► c")
+    assert page.contains("Wide") && page.contains("╭") && page.contains("Wide ─ to ─► c") && page.contains("Round ──► c")
     assert draw_chart("block-beta\nblock\na", 60) is .None && draw_chart("block-beta\nend", 60) is .None && draw_chart("block-beta\na:0", 60) is .None
 }
 
@@ -3657,4 +3657,25 @@ test "a diagram that is wider than the page moves sideways" {
     assert screen(mut app, 50, 16).plain() == first
     // Code still wraps, and a printed page can't move.
     assert shown(source, 50).contains("sequenceDiagram")
+}
+
+test "lines between blocks, however they are written" {
+    let page = mermaid_page("block-beta\ncolumns 2\nb(\"Round one\") c\na[\"Start here\"]-->b\nb-- \"to -- it\" -->c\nc<-->a\nb --- c --> |yes| a\nb -. dots .-> c", 60)
+    for line in ["Start here ──► Round one", "Round one ─ to -- it ─► c", "c ◄─► Start here", "Round one ─── c", "c ─ yes ─► Start here", "Round one ─ dots ─► c"] { let found = page.contains(line); assert found }
+    assert page.contains("│ Start here") && page.split("┌").len() + page.split("╭").len() == 5
+    let group = mermaid_page("block-beta\nblock:g\na:::big\nend\nd>\"A flag\"]\ng --> d", 60)
+    assert group.contains("─ g ─") && group.contains("│ A flag │") && group.contains("g ──► A flag") && !group.contains("big")
+    for source in ["block-beta\na --", "block-beta\na -->", "block-beta\n--> b", "block-beta\na -->|x b", "block-beta\na>b"] { let drawn = draw_chart(source, 60) is .Some(_); assert !drawn }
+}
+
+test "details of systems, plots and areas" {
+    let steps = mermaid_page("C4Dynamic\nPerson(a, \"A\")\nSystem(b, \"B\", $$descr=\"Takes orders\", $$tags=\"v1\")\nRel(a, b, \"Sends\", $$techn=\"HTTPS\")\nRel(b, a, \"Answers\")", 70)
+    assert steps.contains("1: Sends [HTTPS]") && steps.contains("2: Answers") && steps.contains("Takes orders") && !steps.contains("v1")
+    assert mermaid_page("architecture-beta\nservice a(server)[Sign in page]", 60).contains("│ Sign in page │")
+    assert !mermaid_page("treemap-beta\n\"All\"\n    \"Part\": 5\nclassDef big fill:#f96;", 60).contains("big")
+    assert draw_chart("xychart-beta\nline [1, 1e20]", 60) is .None
+    assert mermaid_page("xychart-beta\nx-axis \"Months of the financial year\" [a, b]\nline [0, 10]", 60).contains("Months of the financial year")
+    // Every list of columns has its own place.
+    let many = mermaid_page("xychart-beta\nx-axis [a, b]\nbar [1, 9]\nbar [2, 8]\nbar [3, 7]\nbar [4, 6]\nbar [5, 5]\nbar [6, 4]\nline [1, 2]", 60)
+    assert many.contains("└──────────────\n") && draw_chart("xychart-beta\nbar [1, 9]\nbar [2, 8]\nbar [3, 7]\nbar [4, 6]\nline [1, 2]", 12) is .None
 }

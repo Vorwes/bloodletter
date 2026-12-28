@@ -3,6 +3,7 @@ namespace bloodletter
 // Charts of numbers: lines and columns on two axes, the axes of a radar, the parts of a whole and the bits of a packet.
 
 const PLOT_ROWS: u64 = 12
+const MOST_PLOTTED: f64 = 1000000000000.0
 /// What the bars of the first, second, third and fourth list of numbers are made of.
 const FILLS: [str; 4] = ["█", "▒", "▓", "░"]
 
@@ -24,7 +25,8 @@ priv fn draw_plot(title: str, below: str, names: Vec<str>, series: Vec<Series>, 
             first = false
         }
     }
-    if first { return .None }
+    // Numbers this large have no short form.
+    if first || low < -MOST_PLOTTED || high > MOST_PLOTTED { return .None }
     if range is .Some(r) { low = std.f64.min(low, r.0); high = std.f64.max(high, r.1) }
     // Columns only compare well if they start at nothing.
     else if columns > 0 { low = std.f64.min(low, 0.0); high = std.f64.max(high, 0.0) }
@@ -38,10 +40,11 @@ priv fn draw_plot(title: str, below: str, names: Vec<str>, series: Vec<Series>, 
     let widest: u64 = 0
     for n in names { widest = batatui.max(widest, batatui.width(n)) }
     // Each name has room for itself if the page has.
-    let wide = batatui.min(batatui.max(widest + 2, 5), (room - left - 1) / count)
+    let wide = batatui.min(batatui.max(widest + 2, batatui.max(5, columns + 1)), (room - left - 1) / count)
+    if columns + 1 > wide { return .None }
     let head: u64 = if title.is_empty() { 0 } else { 2 }
     let base = head + PLOT_ROWS
-    let c = new_canvas(batatui.max(left + 1 + count * wide, batatui.min(room, batatui.max(batatui.width(title), batatui.width(below)))), base + 2 + (if below.is_empty() { 0 } else { 1 }))
+    let c = new_canvas(batatui.max(left + 1 + count * wide, batatui.min(room, batatui.max(batatui.width(title), left + 1 + batatui.width(below)))), base + 2 + (if below.is_empty() { 0 } else { 1 }))
     put(mut c, 0, 0, title, .Label)
     let row_for = PlotRows { low, high, base }
     line_to(mut c, Dot { x: left, y: head }, Dot { x: left, y: base }, false, .Line)
