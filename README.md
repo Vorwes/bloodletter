@@ -278,7 +278,8 @@ wiki links as in Obsidian: `[[guide]]`, `[[guide#Keys]]` and `[[guide|the guide]
 A link to a folder opens it in the list of files.
 
 To check off a task such as `- [ ] Buy milk`, choose its box with `l` and press Enter, or click it. The same again
-clears it. This is the only thing blt changes in your files, and it writes just that one letter.
+clears it. blt writes just that one letter. Besides that, it only changes a file when you save in it: see
+[Editing](#editing).
 
 Footnotes are at the end of the page. Choose a number with `l` to see its note in the status bar, and press
 Enter to go there.
