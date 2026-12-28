@@ -26,11 +26,12 @@ A Markdown reader for the terminal.
 - Mermaid diagrams, drawn with lines and boxes: flowcharts, sequences, states, classes and pie charts
 - Sections and `<details>` that fold
 - A file tree, a table of contents, and search through one file or all of them
+- Tasks to check off with Enter or a click
 - Links between Markdown files and to footnotes open inside blt, and `backspace` goes back
 - The page updates when the file changes, and `E` opens it in your editor
 - Opens a file where you left it, and keeps bookmarks
 - Reads from a pipe or the web, and copies code blocks
-- Four color themes, and your coding agent can make you more
+- Four color themes, another one for light terminals if you like, and your coding agent can make you more
 
 It is written in [Blood](https://blood-lang.org) with [batatui](https://github.com/orhun/batatui).
 
@@ -94,6 +95,7 @@ blt              # pick a file from this folder
 blt notes/       # pick a file from another folder
 
 git show v1.0:README.md | blt    # read what another program prints
+git diff | blt                   # see changes in color
 
 blt github.com/anomalyco/blood   # read the README of a project
 blt https://example.com/page.md  # read a page from the web

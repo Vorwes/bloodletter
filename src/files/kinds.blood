@@ -16,13 +16,23 @@ const TEXT_NAMES: [str; 12] = ["license", "licence", "copying", "notice", "autho
 /// Reads Markdown as a document, and a file with code as a single block of it.
 pub fn read_document(path: str, bytes: [u8]) -> Document {
     let language = code_language(if is_remote(path) { without_query(path) } else { path.clone() })
-    if language.is_empty() { return parse(clean(bytes)) }
     let source = clean(bytes)
+    if language.is_empty() {
+        // What `git diff` prints comes through a pipe, without a name.
+        if last_part(path) != PIPE_NAME || !is_diff(source) { return parse(source) }
+        language = "diff"
+    }
     let doc = Document {}
     if source.trim().is_empty() { return doc }
     doc.blocks.push(Block { kind: .Code { language, source }, pieces: [], first: "", rest: "", gap: false, gap_prefix: "" })
     doc.lines.push(1)
     doc
+}
+
+/// Whether text is a list of changes, as from `git diff`, `git show` or `diff -u`.
+priv fn is_diff(source: str) -> bool {
+    if source.starts_with("diff --git ") || (source.starts_with("commit ") && source.contains("\ndiff --git ")) { return true }
+    source.starts_with("--- ") && source.contains("\n+++ ") && source.contains("\n@@ ")
 }
 
 /// The language of a file with code, or nothing for one that is read as Markdown.
