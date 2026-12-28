@@ -2,7 +2,7 @@
 
 For Linux and macOS. The settings go in a temporary folder.
 """
-import fcntl, functools, http.server, os, pty, re, select, signal, struct, sys, tempfile, termios, threading, time
+import fcntl, functools, http.server, os, pty, re, select, signal, struct, subprocess, sys, tempfile, termios, threading, time
 
 blt = os.path.abspath(sys.argv[1])
 folder = tempfile.mkdtemp()
@@ -161,6 +161,11 @@ class Quiet(http.server.SimpleHTTPRequestHandler):
         else:
             super().do_GET()
 
+
+script = 'PATH="$(dirname "$0"):$PATH"; eval "$("$0" --completions bash)"; COMP_WORDS=("$0" --use-theme b); COMP_CWORD=2; _blt "$0"; echo "${COMPREPLY[*]}"'
+if subprocess.run(["bash", "-c", script, blt], capture_output=True, text=True).stdout != "blood bone bruise\n":
+    sys.exit("failed: bash completes the names of themes")
+print("ok: bash completes the names of themes")
 
 site = http.server.ThreadingHTTPServer(("127.0.0.1", 0), functools.partial(Quiet, directory=folder))
 threading.Thread(target=site.serve_forever, daemon=True).start()

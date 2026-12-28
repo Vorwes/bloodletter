@@ -66,6 +66,16 @@ This downloads the latest release, checks it and replaces `blt`. It uses `curl` 
 Windows, macOS and most Linux systems. On Windows the old version stays beside the new one as `blt.exe.old`
 until the next update. To read a file or folder called `update`, write `blt ./update`.
 
+### Complete with Tab
+
+Your shell can complete the options and the names of themes. Add the line for your shell to its settings:
+
+| Shell | File | Line |
+|---|---|---|
+| bash | `~/.bashrc` | `eval "$(blt --completions bash)"` |
+| zsh | `~/.zshrc`, after `compinit` | `eval "$(blt --completions zsh)"` |
+| fish | `~/.config/fish/config.fish` | `blt --completions fish \| source` |
+
 ### Build it yourself
 
 You need [Blood](https://github.com/anomalyco/blood).

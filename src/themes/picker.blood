@@ -74,22 +74,7 @@ pub fn update_themes(mut app: App) -> bool needs { std.sys.Fs } {
     }
     if !app.list_themes { return false }
     app.list_themes = false
-    let names: Vec<str> = []
-    for t in BUNDLED_THEMES { names.push(t.0.clone()) }
-    if !app.config.is_empty() {
-        let own = std.sys.Fs.list_lossless("${app.config}/themes") catch {
-            std.sys.IoError { .. } => { std.os.DirListing { entries: [], invalid: [] } }
-        }
-        for e in own.entries {
-            if !e.name.ends_with(".toml") { continue }
-            let name = e.name[0..e.name.len() - 5].clone()
-            let known = false
-            for n in names { if n == name { known = true } }
-            if !known { names.push(move name) }
-        }
-    }
-    names.sort()
-    for name in names {
+    for name in theme_names(app.config) {
         if load_theme(app.config, name) is .Some(t) {
             if t.name == app.wearing.name { app.theme_choice = app.themes.len() }
             app.themes.push(t)

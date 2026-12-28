@@ -1,0 +1,17 @@
+namespace bloodletter
+
+// What a shell needs to complete the options of blt. Themes come from `blt --list-themes`.
+
+const BASH: str = "_blt() {\n    local cur=$${COMP_WORDS[COMP_CWORD]} before=$${COMP_WORDS[COMP_CWORD-1]}\n    COMPREPLY=()\n    case $$before in\n        --use-theme|--new-theme|--check-theme) COMPREPLY=($$(compgen -W \"$$(\"$$1\" --list-themes 2>/dev/null)\" -- \"$$cur\")); return ;;\n        --completions) COMPREPLY=($$(compgen -W \"bash zsh fish\" -- \"$$cur\")); return ;;\n    esac\n    case $$cur in\n        -*) COMPREPLY=($$(compgen -W \"--width --print --color --use-theme --new-theme --check-theme --list-themes --completions --help --version\" -- \"$$cur\")) ;;\n    esac\n}\ncomplete -o default -F _blt blt\n"
+const ZSH: str = "#compdef blt\n_blt_themes() {\n    local -a names\n    names=($${(f)\"$$(blt --list-themes 2>/dev/null)\"})\n    compadd -a names\n}\n_blt() {\n    _arguments \\\n        '(-w --width)'{-w,--width}'[The widest the page gets]:columns:' \\\n        '(-p --print)'{-p,--print}'[Print the page instead of opening it]' \\\n        '--color[Print with colors into a pipe too]' \\\n        '--use-theme[Switch to a color theme]:theme:_blt_themes' \\\n        '--new-theme[Create a theme to change]:name:' \\\n        '--check-theme[Find mistakes in a theme]:theme:_blt_themes' \\\n        '--list-themes[List the color themes]' \\\n        '--completions[Print the completions for a shell]:shell:(bash zsh fish)' \\\n        '(-h --help)'{-h,--help}'[Show the help]' \\\n        '(-V --version)'{-V,--version}'[Show the version]' \\\n        '1:file:_files'\n}\nif [ \"$$funcstack[1]\" = _blt ]; then _blt \"$$@\"; else compdef _blt blt; fi\n"
+const FISH: str = "complete -c blt -s w -l width -x -d 'The widest the page gets'\ncomplete -c blt -s p -l print -d 'Print the page instead of opening it'\ncomplete -c blt -l color -d 'Print with colors into a pipe too'\ncomplete -c blt -l use-theme -x -a '(blt --list-themes)' -d 'Switch to a color theme'\ncomplete -c blt -l new-theme -x -d 'Create a theme to change'\ncomplete -c blt -l check-theme -x -a '(blt --list-themes)' -d 'Find mistakes in a theme'\ncomplete -c blt -l list-themes -d 'List the color themes'\ncomplete -c blt -l completions -x -a 'bash zsh fish' -d 'Print the completions for a shell'\ncomplete -c blt -s h -l help -d 'Show the help'\ncomplete -c blt -s V -l version -d 'Show the version'\n"
+
+/// The completions for a shell, or nothing for one that blt doesn't know.
+priv fn completions(shell: str) -> Option<str> {
+    match shell {
+        "bash" => .Some(BASH)
+        "zsh" => .Some(ZSH)
+        "fish" => .Some(FISH)
+        _ => .None
+    }
+}

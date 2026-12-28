@@ -1,7 +1,7 @@
 namespace bloodletter
 
 const VERSION: str = "0.4.0"
-const USAGE: str = "Usage: blt [OPTIONS] [FILE | FOLDER | ADDRESS | -]\n\nRead a Markdown file in the terminal. Press ? inside for the keys.\nWithout a file, starts in the file explorer, or reads what comes through a pipe.\nAn address is a page on the web, or a project such as github.com/owner/name.\nWhen the output is a pipe, prints the page as plain text.\n\n  -w, --width COLUMNS       The widest the page gets. 100 if not set, and 80 when printing\n  -p, --print               Print the page instead of opening it\n  --color                   Print with colors into a pipe too, such as to less -R\n\n  update                    Update blt to the latest version\n  --use-theme NAME          Switch to a color theme\n  --new-theme NAME [FROM]   Create a theme to change, as a copy of another one\n  --check-theme NAME        Find mistakes and hard to read colors in a theme\n  -h, --help                Show this help\n  -V, --version             Show the version\n"
+const USAGE: str = "Usage: blt [OPTIONS] [FILE | FOLDER | ADDRESS | -]\n\nRead a Markdown file in the terminal. Press ? inside for the keys.\nWithout a file, starts in the file explorer, or reads what comes through a pipe.\nAn address is a page on the web, or a project such as github.com/owner/name.\nWhen the output is a pipe, prints the page as plain text.\n\n  -w, --width COLUMNS       The widest the page gets. 100 if not set, and 80 when printing\n  -p, --print               Print the page instead of opening it\n  --color                   Print with colors into a pipe too, such as to less -R\n\n  update                    Update blt to the latest version\n  --use-theme NAME          Switch to a color theme\n  --new-theme NAME [FROM]   Create a theme to change, as a copy of another one\n  --check-theme NAME        Find mistakes and hard to read colors in a theme\n  --list-themes             List the color themes\n  --completions SHELL       Print what bash, zsh or fish needs to complete the options\n  -h, --help                Show this help\n  -V, --version             Show the version\n"
 const PIPE_WIDTH: u64 = 80
 /// What the status bar calls text from a pipe.
 const PIPE_NAME: str = "(pipe)"
@@ -31,9 +31,23 @@ priv fn run(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Tty, std.sys.Stdio
     if args.len() == 1 {
         match args[0] {
             "-h" | "--help" => { std.sys.Stdio.write_out(USAGE)?; return 0 }
+            "--list-themes" => {
+                let list = ""
+                for name in theme_names(config) { if is_theme_name(name) { list.push("$name\n") } }
+                std.sys.Stdio.write_out_or_broken_pipe(list)?
+                return 0
+            }
             "-V" | "--version" => { std.sys.Stdio.write_out("blt $VERSION\n")?; return 0 }
             _ => {}
         }
+    }
+    if args.len() == 2 && args[0] == "--completions" {
+        let .Some(script) = completions(args[1]) else {
+            std.sys.Stdio.eprintln("blt: there are completions for bash, zsh and fish")
+            return 2
+        }
+        std.sys.Stdio.write_out_or_broken_pipe(script)?
+        return 0
     }
     let .Some(options) = read_options(args) else { return wrong_usage() }
     let given = own_path(options.path ?? ".")

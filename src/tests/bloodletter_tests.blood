@@ -2822,3 +2822,25 @@ test "a place in a diagram is about the same line of its source" {
     for r in page.rows { assert r.below >= last && r.below < 4; last = r.below }
     assert last == 3
 }
+
+test "every option can be completed" {
+    for shell in ["bash", "zsh", "fish"] {
+        let script = completions(shell) ?? ""
+        for line in USAGE.split("\n") {
+            let at = line.find("--") ?? line.len()
+            if !line.starts_with("  ") || at == line.len() { continue }
+            let end = line.find_from(" ", at) ?? line.len()
+            // fish has them without the dashes.
+            assert script.contains(if shell == "fish" { "-l ${line[at + 2..end]} " } else { line[at..end].clone() })
+        }
+    }
+    assert completions("tcsh") is .None
+}
+
+test "the names of themes have each one once" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/c/themes") ?? ()
+        for name in ["bone", "ash"] { std.sys.write_text("/c/themes/$name.toml", "text = \"#ffffff\"") ?? () }
+        assert theme_names("/c") == ["ash", "blood", "bone", "bruise", "iron"] && theme_names("") == ["blood", "bone", "bruise", "iron"]
+    }
+}

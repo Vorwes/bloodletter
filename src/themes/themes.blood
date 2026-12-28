@@ -152,6 +152,26 @@ pub fn load_theme(config: str, name: str) -> Option<NamedTheme> needs { std.sys.
     .None
 }
 
+/// The names of the reader's own themes and the ones that ship with blt.
+pub fn theme_names(config: str) -> Vec<str> needs { std.sys.Fs } {
+    let names: Vec<str> = []
+    for t in BUNDLED_THEMES { names.push(t.0.clone()) }
+    if !config.is_empty() {
+        let own = std.sys.Fs.list_lossless("${config}/themes") catch {
+            std.sys.IoError { .. } => { std.os.DirListing { entries: [], invalid: [] } }
+        }
+        for e in own.entries {
+            if !e.name.ends_with(".toml") { continue }
+            let name = e.name[0..e.name.len() - 5].clone()
+            let known = false
+            for n in names { if n == name { known = true } }
+            if !known { names.push(move name) }
+        }
+    }
+    names.sort()
+    names
+}
+
 pub fn load_theme_file(path: str) -> ThemeFile needs { std.sys.Fs } {
     let bytes = std.sys.Fs.read(path) catch {
         std.sys.IoError { kind, .. } => { return ThemeFile { errors: [kind.message()] } }
