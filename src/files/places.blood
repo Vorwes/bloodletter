@@ -1,0 +1,210 @@
+namespace bloodletter
+
+// The places blt remembers between runs: bookmarks, and where the reader left each file. They are lines in one
+// small file, newest first. It is read again before each change, because more than one blt can be open.
+
+const PLACES_WIDTH: u64 = 72
+/// Read and write for the owner, and nothing for others.
+const OWNER_ONLY: u32 = 0o600
+const MAX_RECENT: u64 = 100
+const MAX_BOOKMARKS: u64 = 500
+
+/// A line of a file, and the title of the section it is in.
+@derive(Eq)
+pub struct Known { pub path: str, pub line: u64, pub title: str = "", pub bookmark: bool = false }
+
+/// Something to add to the places or to take away, which `update_places` does.
+pub struct PlaceChange { pub place: Known, pub remove: bool = false }
+
+priv fn places_file(config: str) -> str { "$config/places" }
+
+/// Reads the places. Lines that make no sense are left out.
+priv fn read_places(text: str) -> Vec<Known> {
+    let out: Vec<Known> = []
+    for line in text.split("\n") {
+        let parts: Vec<str> = []
+        for p in line.split("\t") { parts.push(p.clone()) }
+        if parts.len() != 4 || parts[3].is_empty() || (parts[0] != "bookmark" && parts[0] != "recent") { continue }
+        let at = std.num.parse_u64(parts[1]) catch { std.Malformed { .. } | std.Overflow { .. } => { continue } }
+        out.push(Known { path: parts[3].clone(), line: at, title: parts[2].clone(), bookmark: parts[0] == "bookmark" })
+    }
+    out
+}
+
+priv fn write_places(places: Vec<Known>) -> str {
+    let out = ""
+    for p in places { out.push("${if p.bookmark { "bookmark" } else { "recent" }}\t${p.line}\t${p.title}\t${p.path}\n") }
+    out
+}
+
+/// Whether two places are the same one. A file has one place where the reader left it, but many bookmarks.
+priv fn same_place(a: Known, b: Known) -> bool { a.path == b.path && a.bookmark == b.bookmark && (!a.bookmark || a.line == b.line) }
+
+/// The places after a change. The new one comes first, and the oldest ones go when there are too many.
+priv fn change_places(places: Vec<Known>, change: PlaceChange) -> Vec<Known> {
+    let out: Vec<Known> = []
+    if !change.remove { out.push(change.place.clone()) }
+    let count: u64 = out.len()
+    let most = if change.place.bookmark { MAX_BOOKMARKS } else { MAX_RECENT }
+    for p in places {
+        if same_place(p, change.place) { continue }
+        if p.bookmark == change.place.bookmark {
+            if count == most { continue }
+            count += 1
+        }
+        out.push(p.clone())
+    }
+    out
+}
+
+/// Where the reader is, or nothing if it can't be found again: text from a pipe has no file, and a web address
+/// with a `?` can have a secret in it.
+priv fn known_here(app: App) -> Option<Known> {
+    if app.path.is_empty() || last_part(app.path) == PIPE_NAME || app.page.rows.is_empty() { return .None }
+    if app.path.contains("\t") || app.path.contains("\n") || clean(app.path) != app.path || (is_remote(app.path) && app.path.contains("?")) { return .None }
+    let row = app.page.rows[batatui.min(app.top, app.page.rows.len() - 1)]
+    let title = if section(app) is .Some(i) { app.doc.headings[i].title.replace("\t", " ").replace("\n", " ") } else { "" }
+    .Some(Known { path: app.path.clone(), line: if app.top == 0 { 1 } else { app.doc.lines[row.block] + row.below }, title })
+}
+
+/// Keeps where the reader leaves a file.
+pub fn leave_page(mut app: App) {
+    if known_here(app) is .Some(place) { app.place_changes.push(PlaceChange { place }) }
+}
+
+/// Sets a bookmark here, or takes it away.
+priv fn toggle_bookmark(mut app: App) {
+    let .Some(place) = known_here(app) else { app.notice = "This page can't have bookmarks"; return }
+    if app.config.is_empty() { app.notice = "Can't keep bookmarks: no home folder"; return }
+    place.bookmark = true
+    let remove = for p in app.places { if same_place(p, place) { break true } } else { false }
+    app.notice = if remove { "Bookmark removed" } else { "Bookmark set. Press r to see them all" }
+    let change = PlaceChange { place, remove }
+    app.places = change_places(app.places, change)
+    app.place_changes.push(change)
+}
+
+/// Goes to where the reader left this file the last time.
+pub fn return_to_place(mut app: App) {
+    let line = for p in app.places { if !p.bookmark && p.path == app.path { break p.line } } else { 1 }
+    if line < 2 { return }
+    visit_line(mut app, line)
+    if app.top > 0 { app.notice = "Back where you left. Press g for the start" }
+}
+
+/// Saves what changed, and reads the places if the list of them opens. Returns whether there is something new to draw.
+pub fn update_places(mut app: App) -> bool needs { std.sys.Fs } {
+    if !app.list_places && app.place_changes.is_empty() { return false }
+    let listing = std.mem.replace(mut app.list_places, false)
+    let changes = std.mem.replace(mut app.place_changes, [])
+    if app.config.is_empty() { return listing }
+    let path = places_file(app.config)
+    try {
+        let places = if std.sys.Fs.exists(path)? { read_places(clean(std.sys.Fs.read(path)?)) } else { [] }
+        for c in changes { places = change_places(places, c) }
+        app.places = move places
+        if !changes.is_empty() {
+            std.sys.Fs.make_dir_all(app.config)?
+            // Only for the reader's own eyes: it says what they read.
+            let file = std.sys.AtomicFile.create(path, OWNER_ONLY)?
+            std.sys.AtomicFile.write_all(file, write_places(app.places)) catch {
+                std.sys.IoError { path: at, kind } => { std.sys.AtomicFile.abort(move file); fail std.sys.io(kind, at) }
+            }
+            std.sys.AtomicFile.commit(move file)?
+        }
+    } catch {
+        std.sys.IoError { kind, .. } => {
+            // Not worth a word when only the last place is lost.
+            for c in changes { if c.place.bookmark { app.notice = "Can't save the bookmark: ${kind.message()}" } }
+        }
+    }
+    listing
+}
+
+/// What the list shows: the bookmarks, and then the files the reader left.
+priv fn listed_places(app: App) -> Vec<Known> {
+    let out: Vec<Known> = []
+    for p in app.places { if p.bookmark { out.push(p.clone()) } }
+    for p in app.places { if !p.bookmark && p.path != app.path { out.push(p.clone()) } }
+    out
+}
+
+priv fn show_places(mut app: App) {
+    app.behind = app.mode
+    app.mode = .Places
+    app.place_choice = 0
+    app.list_places = true
+}
+
+priv fn places_key(mut app: App, key: str) -> batatui.Action {
+    let places = listed_places(app)
+    let last = batatui.sub(places.len(), 1)
+    let choice = batatui.min(app.place_choice, last)
+    match key {
+        "j" | "\x1b[B" => { app.place_choice = batatui.min(choice + 1, last) }
+        "k" | "\x1b[A" => { app.place_choice = batatui.sub(choice, 1) }
+        "g" | "\x1b[H" | "\x1b[1~" => { app.place_choice = 0 }
+        "G" | "\x1b[F" | "\x1b[4~" => { app.place_choice = last }
+        "d" | "\x1b[3~" => {
+            if places.is_empty() { return .Continue }
+            let change = PlaceChange { place: places[choice].clone(), remove: true }
+            app.places = change_places(app.places, change)
+            app.place_changes.push(change)
+        }
+        "\r" | "\n" => {
+            app.mode = app.behind
+            if places.is_empty() { return .Redraw }
+            let p = places[choice].clone()
+            if p.path == app.path {
+                app.mode = .Reading
+                remember_place(mut app)
+                visit_line(mut app, p.line)
+            } else { app.request = .Some(Request { path: p.path, section: "", line: p.line }) }
+        }
+        "\x1b" | "q" | "r" => { app.mode = app.behind }
+        _ => { return .Continue }
+    }
+    .Redraw
+}
+
+priv fn draw_places(mut app: App, body: batatui.Rect, mut b: batatui.Buffer) {
+    let places = listed_places(app)
+    let w = batatui.min(body.w, PLACES_WIDTH)
+    let inner = draw_box(app.theme, " Bookmarks and recent files ", batatui.rect(body.right() - w, body.y, w, batatui.min(body.h, batatui.max(places.len(), 2) + 2)), mut b)
+    if inner.empty() { return }
+    if places.is_empty() {
+        let _ = b.write(inner.row(0), " Nothing here yet. The files you read come here,", app.theme.muted_style())
+        if inner.h > 1 { let _ = b.write(inner.row(1), " and m sets a bookmark where you are.", app.theme.muted_style()) }
+        return
+    }
+    app.place_choice = batatui.min(app.place_choice, places.len() - 1)
+    if app.place_choice < app.place_top { app.place_top = app.place_choice }
+    if app.place_choice >= app.place_top + inner.h { app.place_top = app.place_choice + 1 - inner.h }
+    app.place_top = batatui.min(app.place_top, batatui.sub(places.len(), inner.h))
+    for y in 0..inner.h {
+        let i = app.place_top + y
+        if i >= places.len() { break }
+        let line = inner.row(y)
+        let chosen = i == app.place_choice
+        if chosen { b.paint(line, app.theme.choice_style()) }
+        let style = if chosen { app.theme.choice_style() } else { app.theme.page_style() }
+        let quiet = if chosen { style } else { app.theme.muted_style() }
+        if places[i].bookmark { let _ = b.write(batatui.rect(line.x + 1, line.y, 1, 1), "★", if chosen { style } else { app.theme.marker_style() }) }
+        // The folder gets what the name and the title leave over.
+        let room = batatui.sub(line.w, 4)
+        let name = shorten(last_part(places[i].path), room)
+        let used = batatui.width(name)
+        let _ = b.write(batatui.rect(line.x + 3, line.y, room, 1), name, style)
+        let title = if places[i].title.is_empty() || used + 6 > room { "" } else { shorten(places[i].title, batatui.min(room - used - 2, 30)) }
+        if !title.is_empty() { let _ = b.write(batatui.rect(line.x + 5 + used, line.y, room - used - 2, 1), title, quiet) }
+        let left = batatui.sub(room, used + batatui.width(title) + 4)
+        if left >= 8 { b.label(line, "${shorten_start(place_folder(app, places[i].path), left)} ", .Right, quiet) }
+    }
+}
+
+/// The folder of a file, or the website.
+priv fn place_folder(app: App, path: str) -> str {
+    if !is_remote(path) { return home_path(app, folder_of(path)) }
+    let start = (path.find("://") ?? 0) + 3
+    path[start..batatui.max(start, std.text.rfind(path, "/") ?? path.len())].clone()
+}

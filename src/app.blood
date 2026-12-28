@@ -5,7 +5,7 @@ const MAX_WIDTH: u64 = 100
 const WHEEL_ROWS: u64 = 3
 
 @derive(Copy, Eq)
-pub enum Mode { Reading, Searching, Jumping, Contents, Outline, Files, Filtering, Finding, Themes, Help }
+pub enum Mode { Reading, Searching, Jumping, Contents, Outline, Files, Filtering, Finding, Themes, Places, Help }
 
 pub struct App {
     /// The file as given, and the same without characters that could harm the terminal.
@@ -27,6 +27,13 @@ pub struct App {
     /// Set to have `update_themes` read the themes, or save the choice.
     pub list_themes: bool = false
     pub save_theme: bool = false
+    /// Bookmarks and the files the reader left, as they were last read, and what to change in them.
+    pub places: Vec<Known> = []
+    pub place_changes: Vec<PlaceChange> = []
+    pub place_choice: u64 = 0
+    pub place_top: u64 = 0
+    /// Set to have `update_places` read them again.
+    pub list_places: bool = false
     /// Text for the clipboard, which `run_reader` hands to the terminal.
     pub copy: Option<str> = .None
     /// The code block that was just copied, until the next key.
@@ -285,6 +292,7 @@ pub fn App.handle(mut app: App, event: batatui.Event) -> batatui.Action {
                 .Filtering => filter_key(mut app, key)
                 .Finding => finder_key(mut app, key)
                 .Themes => themes_key(mut app, key)
+                .Places => places_key(mut app, key)
                 .Help => help_key(mut app, key)
             }
         }
@@ -297,6 +305,7 @@ priv fn wheel(mut app: App, button: u64, on_side: bool) -> batatui.Action {
     let down = button == 65
     if app.mode == .Outline { move_choice(mut app, down); return .Redraw }
     if app.mode == .Themes { return themes_key(mut app, if down { "j" } else { "k" }) }
+    if app.mode == .Places { return places_key(mut app, if down { "j" } else { "k" }) }
     if on_side {
         if app.files { scroll_files(mut app, down) } else { scroll_contents(mut app, down) }
         return .Redraw
@@ -349,6 +358,8 @@ priv fn reading_key(mut app: App, key: str) -> batatui.Action {
         "s" => start_finder(mut app)
         "y" => copy_code(mut app)
         "T" => show_themes(mut app)
+        "m" => toggle_bookmark(mut app)
+        "r" => show_places(mut app)
         "/" => {
             clear_search(mut app)
             app.origin = app.top
@@ -442,8 +453,8 @@ priv fn help_key(mut app: App, key: str) -> batatui.Action {
     .Redraw
 }
 
-/// The mode under the help or the theme picker.
-priv fn base_mode(app: App) -> Mode { if app.mode == .Help || app.mode == .Themes { app.behind } else { app.mode } }
+/// The mode under the help, the theme picker or the places.
+priv fn base_mode(app: App) -> Mode { if app.mode == .Help || app.mode == .Themes || app.mode == .Places { app.behind } else { app.mode } }
 
 priv fn open_outline(mut app: App) {
     app.choice = section(app) ?? 0
@@ -494,9 +505,14 @@ priv fn go_to_line(mut app: App) {
     let share = app.line.ends_with("%")
     let n = std.num.parse_u64(app.line.replace("%", "")) catch { std.Malformed { .. } | std.Overflow { .. } => { return } }
     remember_place(mut app)
-    if !share { reveal(mut app, block_of_line(app.doc, n)) }
-    let row = if share { batatui.min(n, 100) * max_top(app) / 100 } else { row_of_line(app, n) }
-    scroll_to(mut app, row)
+    if share { scroll_to(mut app, batatui.min(n, 100) * max_top(app) / 100) } else { visit_line(mut app, n) }
+}
+
+/// Shows a line of the file at the top, also if it is in a closed part.
+priv fn visit_line(mut app: App, line: u64) {
+    if app.page.rows.is_empty() { return }
+    reveal(mut app, block_of_line(app.doc, line))
+    scroll_to(mut app, row_of_line(app, line))
 }
 
 /// The row for a line of the file, or for the last one above it that shows something. Footnotes are at the end

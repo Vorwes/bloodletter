@@ -20,6 +20,7 @@ pub fn App.draw(mut app: App, mut frame: batatui.Frame) {
     match app.mode {
         .Outline => draw_outline(mut app, body, mut frame.buffer)
         .Themes => draw_themes(mut app, body, mut frame.buffer)
+        .Places => draw_places(mut app, body, mut frame.buffer)
         .Help => draw_help(app, body, mut frame.buffer)
         _ => {}
     }
@@ -108,7 +109,7 @@ priv fn draw_status(app: App, area: batatui.Rect, mut frame: batatui.Frame) {
     let right = batatui.Line { alignment: .Some(.Right) }
     if !app.query.is_empty() { right.spans.push(batatui.span("${app.query}  ${match_count(app)}   ", app.theme.count_style())) }
     if app.path.is_empty() {
-        right.spans.push(batatui.span(if app.mode == .Filtering { "↵ open  esc back" } else if app.mode == .Themes { "↵ keep  esc back" } else { "/ filter  ? help  q quit" }, app.theme.muted_style()))
+        right.spans.push(batatui.span(if app.mode == .Filtering { "↵ open  esc back" } else if app.mode == .Themes { "↵ keep  esc back" } else if app.mode == .Places { "↵ open  d remove  esc back" } else { "/ filter  ? help  q quit" }, app.theme.muted_style()))
         let left = batatui.span("No file open", app.theme.muted_style())
         if app.mode == .Filtering && is_searching(app) { left = batatui.span("Searching…", app.theme.muted_style()) }
         if !app.notice.is_empty() { left = batatui.span(app.notice, app.theme.count_style()) }
@@ -118,7 +119,7 @@ priv fn draw_status(app: App, area: batatui.Rect, mut frame: batatui.Frame) {
     let bottom = max_top(app)
     let percent = if bottom == 0 { 100 } else { app.top * 100 / bottom }
     // The search takes the place of the hint, so the file name still fits in a narrow window.
-    let hint = if app.mode == .Contents { "   ↵ read  esc back" } else if app.mode == .Files { "   / filter  esc back" } else if app.mode == .Filtering { "   ↵ open  esc back" } else if app.mode == .Themes { "   ↵ keep  esc back" } else if picked_url(app) is .Some(_) { "   ↵ open" } else if app.query.is_empty() { "   ? help" } else { "" }
+    let hint = if app.mode == .Contents { "   ↵ read  esc back" } else if app.mode == .Files { "   / filter  esc back" } else if app.mode == .Filtering { "   ↵ open  esc back" } else if app.mode == .Themes { "   ↵ keep  esc back" } else if app.mode == .Places { "   ↵ open  d remove  esc back" } else if picked_url(app) is .Some(_) { "   ↵ open" } else if app.query.is_empty() { "   ? help" } else { "" }
     // The note stands in for the hint, so nothing else in the bar has to move or hide.
     if app.updated {
         right.spans.push(batatui.span("$percent%", app.theme.muted_style()))
@@ -179,7 +180,7 @@ priv fn draw_outline(mut app: App, body: batatui.Rect, mut b: batatui.Buffer) {
     }
 }
 
-const HELP: [(str, str); 23] = [
+const HELP: [(str, str); 25] = [
     ("j k  ↓ ↑", "scroll a line"),
     ("space b d u", "scroll a page, or half a page"),
     ("g G", "go to the start or the end"),
@@ -195,6 +196,8 @@ const HELP: [(str, str); 23] = [
     ("enter", "open the link"),
     ("c", "copy the link"),
     ("B F", "go back or forward"),
+    ("m", "set or remove a bookmark here"),
+    ("r", "list bookmarks and recent files"),
     ("/", "search, or filter the files"),
     ("n N", "next or previous match"),
     ("s", "search the text of all files"),

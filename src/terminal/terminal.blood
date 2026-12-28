@@ -39,6 +39,7 @@ pub fn run_reader(mut app: App) -> u8 needs { std.sys.Signals, std.sys.Fs, std.s
         if window != screen { screen = window; redraw = true }
         if update_files(mut app) { redraw = true }
         if update_themes(mut app) { redraw = true }
+        if update_places(mut app) { redraw = true }
         if update_finder(mut app) { redraw = true }
         if redraw {
             let frame = terminal.frame(screen)
@@ -64,6 +65,7 @@ pub fn run_reader(mut app: App) -> u8 needs { std.sys.Signals, std.sys.Fs, std.s
                     std.sys.Stdio.write_out(terminal.flush(move frame))?
                     app.notice = ""
                     open_remote(mut app, r.path, r.section)
+                    if r.line > 0 && app.path == r.path { visit_line(mut app, r.line) }
                 } else { answer(mut app, r) }
             }
             if std.mem.replace(mut app.edit, .None) is .Some(edit) {
@@ -107,7 +109,9 @@ priv fn ended_by(s: std.sys.Signal) -> u8 { 128 + s.number().to_u8() }
 /// Opens the file the reader asked for, at the place they chose.
 priv fn answer(mut app: App, r: Request) needs { std.sys.Fs } {
     open_file(mut app, r.path, r.section)
-    if r.place is .Some(p) && app.path == r.path { go_to_place(mut app, p) }
+    if app.path != r.path { return }
+    if r.place is .Some(p) { go_to_place(mut app, p) }
+    if r.line > 0 { visit_line(mut app, r.line) }
 }
 
 /// Opens a page from the web. If that fails, the reader stays where they are too.

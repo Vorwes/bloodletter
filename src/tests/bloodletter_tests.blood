@@ -2457,3 +2457,72 @@ test "wiki links to files with code keep their name" {
     assert target(first_link("[[main.c]]")) == .File { path: "./main.c", section: "" } && target(first_link("[[App.swift]]")) == .File { path: "./App.swift", section: "" }
     assert target(first_link("[[Version 1.2]]")) == .File { path: "./Version 1.2.md", section: "" }
 }
+
+test "places are kept as lines, newest first" {
+    let places = read_places("bookmark\t12\tSet up\t/a b.md\nrecent\t3\t\t/c.md\noops\nrecent\tx\t\t/d.md\nother\t1\t\t/e.md\nrecent\t1\t\t\n")
+    assert places == [Known { path: "/a b.md", line: 12, title: "Set up", bookmark: true }, Known { path: "/c.md", line: 3 }]
+    assert read_places(write_places(places)) == places
+    places = change_places(places, PlaceChange { place: Known { path: "/x.md", line: 1 } })
+    places = change_places(places, PlaceChange { place: Known { path: "/c.md", line: 9 } })
+    assert places.len() == 3 && places[0].line == 9 && places[1].path == "/x.md"
+    places = change_places(places, PlaceChange { place: Known { path: "/a b.md", line: 12, bookmark: true }, remove: true })
+    assert places.len() == 2 && !places[0].bookmark
+    for i in 0..150u64 { places = change_places(places, PlaceChange { place: Known { path: "/$i.md", line: 1 } }) }
+    assert places.len() == MAX_RECENT && places[0].path == "/149.md"
+}
+
+priv fn placed(mut app: App, keys: str) needs { std.sys.Fs } {
+    for event in batatui.decode_events(keys) { let _ = app.handle(event); let _ = update_places(mut app) }
+}
+
+test "bookmarks and recent files are listed, opened and removed" {
+    provide { std.sys.MemFs } {
+        let app = App.new("/w/a.md", parse(long_document()))
+        app.config = "/c"
+        let _ = screen(mut app, 100, 12)
+        placed(mut app, "]]m")
+        assert app.notice.contains("Bookmark set") && app.places == [Known { path: "/w/a.md", line: 9, title: "Part 3", bookmark: true }]
+        app.open("/w/b.md", parse("# Other"), "")
+        assert !update_places(mut app)
+        let other = App.new("/w/c.md", parse(long_document()))
+        other.config = "/c"
+        placed(mut other, "m")
+        placed(mut app, "r")
+        assert app.places.len() == 3
+        let list = screen(mut app, 100, 12).plain()
+        assert list.contains("★ c.md  Part 1") && list.contains("★ a.md  Part 3") && list.contains("/w") && list.contains("d remove")
+        placed(mut app, "j\r")
+        assert app.mode == .Reading && app.request is .Some(r) && r.path == "/w/a.md" && r.line == 9
+        placed(mut app, "rd")
+        assert listed_places(app)[0].path == "/w/a.md" && read_places(clean(std.sys.Fs.read("/c/places")?)).len() == 2
+        placed(mut app, "\x1b")
+        assert app.mode == .Reading
+    }
+}
+
+test "a file opens again where the reader left it" {
+    let app = App.new("/w/a.md", parse(long_document()))
+    app.places = [Known { path: "/w/a.md", line: 41, title: "Part 11", bookmark: false }]
+    return_to_place(mut app)
+    let _ = screen(mut app, 60, 12)
+    assert app.top > 0 && app.page.rows[app.top].text.contains("Part 11") && app.notice.contains("Back where you left")
+    press(mut app, "m")
+    assert app.places.len() == 1 && app.notice.contains("no home folder")
+    let pipe = App.new("/w/(pipe)", parse(long_document()))
+    leave_page(mut pipe)
+    let web = App.new("https://x.org/a.md?key=1", parse(long_document()))
+    leave_page(mut web)
+    assert pipe.place_changes.is_empty() && web.place_changes.is_empty()
+}
+
+test "a bookmark in this file is a jump that can be undone" {
+    let app = App.new("/w/a.md", parse(long_document()))
+    app.config = "/c"
+    let _ = screen(mut app, 60, 12)
+    press(mut app, "]]]mgr\r")
+    assert app.mode == .Reading && app.request is .None && app.page.rows[app.top].text.contains("Part 4")
+    press(mut app, "B")
+    assert app.top == 0
+    press(mut app, "]]]m")
+    assert app.notice == "Bookmark removed" && app.places.is_empty()
+}

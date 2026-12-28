@@ -26,6 +26,7 @@ A Markdown reader for the terminal.
 - A file tree, a table of contents, and search through one file or all of them
 - Links between Markdown files and to footnotes open inside blt, and `backspace` goes back
 - The page updates when the file changes, and `E` opens it in your editor
+- Opens a file where you left it, and keeps bookmarks
 - Reads from a pipe or the web, and copies code blocks
 - Four color themes, and your coding agent can make you more
 
@@ -115,6 +116,8 @@ Press `?` for the keys and `q` to quit. When the output is a pipe, blt prints th
 | `backspace` or `B`, `F` | Go back, or forward again |
 | `e` | Show or hide the files |
 | `E` | Edit the file in your editor |
+| `m` | Set a bookmark where you are, or remove it |
+| `r` | List your bookmarks and recent files |
 | `/` then `n` `N` | Search, then next or previous match |
 | `s` | Search the text of all files |
 | `esc` | Clear the search |
@@ -134,6 +137,14 @@ match marked. `s` again brings the list back.
 
 It finds the text as you read it, so `very important` also finds `very **important**`, or the two words on
 separate lines. Hidden files, `node_modules` and files over 16 MB are skipped.
+
+## Bookmarks and recent files
+
+`blt FILE` opens a file where you left it, and `g` goes to its start. `r` lists your bookmarks and the last 100 files you
+read. Move with `j` `k`, open one with Enter, and remove one with `d`.
+
+They are in `~/.config/bloodletter/places` on your computer, or in the same folder as your own themes on other systems.
+Delete that file to forget all of them.
 
 ## Editing
 

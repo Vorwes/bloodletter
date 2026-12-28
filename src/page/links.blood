@@ -11,7 +11,7 @@ pub struct Link { pub url: str, pub spots: Vec<Spot> }
 pub enum Target { Section(str), File { path: str, section: str }, Web, Other }
 
 /// A file the reader asked for. `run_reader` opens it, because the app itself can't read files.
-pub struct Request { pub path: str, pub section: str, pub place: Option<Place> = .None }
+pub struct Request { pub path: str, pub section: str, pub place: Option<Place> = .None, pub line: u64 = 0 }
 
 /// A document that was left through a link.
 pub struct Opened { pub path: str, pub doc: Document, pub stamp: Option<Stamp> }
@@ -223,6 +223,7 @@ pub fn App.open(mut app: App, path: str, move doc: Document, section: str) {
 
 /// Swaps the document and returns the old one.
 priv fn show(mut app: App, path: str, move doc: Document) -> Document {
+    leave_page(mut app)
     clear_search(mut app)
     end_filter(mut app)
     app.page = layout_folded(doc, app.page.width, app.theme, closed_folds(doc))

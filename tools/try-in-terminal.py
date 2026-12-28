@@ -184,6 +184,22 @@ start(blt, address + "/missing.md")
 expect("says that there is no page", "There is no page to read at that address")
 os.waitpid(pid, 0)
 
+with open(os.path.join(folder, "long.md"), "w") as f:
+    f.write("".join(f"## Part {i}\n\nBody {i}\n\n" for i in range(1, 60)))
+start(blt, "long.md")
+expect("opens a long file", "Part 1")
+press("]]]]"); expect("goes down in it", "Part 5")
+press("m"); expect("sets a bookmark", "Bookmark set")
+press("]]"); expect("goes further down", "Part 7")
+quit()
+if os.stat(os.path.join(folder, "config", "bloodletter", "places")).st_mode & 0o77:
+    sys.exit("failed: others can read the places")
+start(blt, "long.md")
+expect("opens it again where it was left", "Back where you left")
+press("r"); expect("lists the bookmark", "long.md")
+press("\r"); press("m"); expect("goes to the bookmark", "Bookmark removed")
+quit()
+
 start("sh", "-c", 'cat page.md | "$0"', blt)
 expect("reads from a pipe", "First page")
 press("G"); expect("still has the keyboard", "The end")
