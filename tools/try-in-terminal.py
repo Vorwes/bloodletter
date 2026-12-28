@@ -217,6 +217,16 @@ press("l"); expect("finds the link", "guides/more")
 press("\r"); expect("shows the folder", "deep.md")
 press("j\r"); expect("opens the file in it", "of a guide")
 quit()
+os.makedirs(os.path.join(folder, ".hidden"))
+with open(os.path.join(folder, "traps.md"), "w") as f:
+    f.write("# Traps\n\n[a](.hidden) [b](/dev/zero) [c](gone)\n")
+start(blt, "traps.md")
+expect("opens a page with odd links", "Traps")
+press("l\r"); expect("shows a hidden folder", "/.hidden")
+press("e"); time.sleep(0.3)
+press("ll\r"); expect("doesn't read a device", "isn't a file")
+press("l\r"); expect("says that a file is missing", "Can't open gone")
+quit()
 
 tasks = os.path.join(folder, "tasks.md")
 with open(tasks, "w") as f:

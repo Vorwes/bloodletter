@@ -2870,9 +2870,11 @@ test "links to folders open the explorer" {
     press(mut app, "l\r")
     assert app.request is .Some(r) && r.path == "/w/docs/api"
     show_folder(mut app, "/w/docs/api")
-    assert app.files && app.mode == .Files && app.explorer.root == "/w" && app.explorer.select == "/w/docs/api" && app.explorer.open.contains("/w/docs")
+    assert app.files && app.mode == .Files && app.explorer.root == "/w/docs/api"
     show_folder(mut app, "/other")
     assert app.explorer.root == "/other"
+    close_files(mut app)
+    assert app.explorer.root == "/w" && app.mode == .Reading
     // There is no list of files on the web.
     let web = sample_app("[a](docs/)", 100, 10)
     web.path = "https://example.com/a.md"

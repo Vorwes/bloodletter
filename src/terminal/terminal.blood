@@ -145,7 +145,13 @@ priv fn ended_by(s: std.sys.Signal) -> u8 { 128 + s.number().to_u8() }
 
 /// Opens the file the reader asked for, at the place they chose.
 priv fn answer(mut app: App, r: Request) needs { std.sys.Fs } {
-    if kind_of(r.path) == .Dir { show_folder(mut app, r.path); return }
+    if kind_of(r.path) == .Dir {
+        let _ = read_folder(r.path) catch {
+            std.sys.IoError { kind, .. } => { app.notice = "Can't open ${last_part(clean(r.path))}: ${kind.message()}"; return }
+        }
+        show_folder(mut app, r.path)
+        return
+    }
     open_file(mut app, r.path, r.section)
     if app.path != r.path { return }
     if r.place is .Some(p) { go_to_place(mut app, p) }
@@ -163,6 +169,8 @@ priv fn open_remote(mut app: App, address: str, section: str) needs { std.sys.En
 /// Opens a file from a link or the explorer. If that fails, the reader stays where they are and sees why.
 priv fn open_file(mut app: App, path: str, section: str) needs { std.sys.Fs } {
     let stamp = stamp_of(path)
+    // A device or a pipe may never end.
+    if stamp is .Some(_) && kind_of(path) != .File { app.notice = "${last_part(clean(path))} isn't a file"; return }
     let bytes = std.sys.Fs.read(path) catch {
         std.sys.IoError { kind, .. } => {
             app.notice = "Can't open ${last_part(clean(path))}: ${kind.message()}"

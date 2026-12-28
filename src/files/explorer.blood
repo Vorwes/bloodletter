@@ -46,6 +46,8 @@ pub struct Explorer {
     /// The first visible node, and the choice the list last scrolled to.
     pub top: u64 = 0
     pub seen: Option<u64> = .None
+    /// The root before a link led to another folder, to return to when the explorer closes.
+    usual: str = ""
     /// The root that was last read, to return to when another one can't be.
     loaded: str = ""
     /// The open file that was last shown in the tree.
@@ -473,14 +475,14 @@ priv fn start_files(mut app: App) {
     app.explorer.stale = true
 }
 
-/// Opens the explorer at a folder that a link leads to.
+/// Opens the explorer at a folder that a link leads to. It becomes the root, because the tree leaves out hidden
+/// folders and ones without Markdown files.
 priv fn show_folder(mut app: App, path: str) {
     start_files(mut app)
-    if !is_under(app.explorer.root, path) { app.explorer.root = path.clone() }
-    open_parents(mut app.explorer, path)
-    let _ = app.explorer.open.insert(path.clone())
-    app.explorer.select = path.clone()
-    app.explorer.followed = app.path.clone()
+    if app.explorer.usual.is_empty() { app.explorer.usual = app.explorer.root.clone() }
+    app.explorer.root = path.clone()
+    app.explorer.choice = 0
+    app.explorer.top = 0
 }
 
 priv fn close_files(mut app: App) {
@@ -488,6 +490,8 @@ priv fn close_files(mut app: App) {
     if app.path.is_empty() { return }
     app.files = false
     app.mode = .Reading
+    let usual = std.mem.replace(mut app.explorer.usual, "")
+    if !usual.is_empty() { app.explorer.root = move usual }
 }
 
 /// Makes the folder above the root the new root.
