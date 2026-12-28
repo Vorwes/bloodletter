@@ -159,11 +159,29 @@ priv fn follow(mut app: App, url: str) -> batatui.Action {
 
 priv fn visit_section(mut app: App, name: str) {
     let heading = find_section(app.doc, name)
-    if !name.is_empty() && heading is .None { app.notice = "No section called #${clean(name)}"; return }
+    let note = find_note(app.doc, "#$name")
+    if !name.is_empty() && heading is .None && note is .None { app.notice = "No section called #${clean(name)}"; return }
     let (block, offset) = place(app.page, app.top)
     app.history.push(Visit { file: .None, block, offset })
     app.picked = .None
-    if heading is .Some(i) { go_to_heading(mut app, i) } else { scroll_to(mut app, 0) }
+    if heading is .Some(i) { go_to_heading(mut app, i) }
+    else if note is .Some(n) {
+        scroll_to(mut app, app.page.starts[app.doc.notes[n]])
+        app.notice = "Note ${n + 1}. Press backspace to go back"
+    } else { scroll_to(mut app, 0) }
+}
+
+/// The footnote a link leads to, counted from 0.
+priv fn find_note(doc: Document, url: str) -> Option<u64> {
+    if !url.starts_with(NOTE_LINK) { return .None }
+    let n = std.num.parse_u64(url[NOTE_LINK.len()..]) catch { std.Malformed { .. } | std.Overflow { .. } => 0 }
+    if n == 0 || n > doc.notes.len() { .None } else { .Some(n - 1) }
+}
+
+/// What the status bar says about the selected link: where it leads, or the text of the footnote.
+priv fn describe_link(doc: Document, url: str) -> str {
+    let .Some(n) = find_note(doc, url) else { return "→ $url" }
+    "${n + 1}. ${plain_text(doc.blocks[doc.notes[n]].pieces)}"
 }
 
 /// Shows another document, starting at `section`, and remembers this one if there is one.

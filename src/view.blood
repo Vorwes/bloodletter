@@ -119,7 +119,7 @@ priv fn draw_status(app: App, area: batatui.Rect, mut frame: batatui.Frame) {
     } else { right.spans.push(batatui.span("$percent%$hint", app.theme.muted_style())) }
     let left = batatui.rich([batatui.span(last_part(app.name), app.theme.page_style())])
     if section(app) is .Some(i) { left.spans.push(batatui.span("  ${app.doc.headings[i].title}", app.theme.muted_style())) }
-    if picked_url(app) is .Some(url) { left = batatui.rich([batatui.span("→ $url", app.theme.page_style())]) }
+    if picked_url(app) is .Some(url) { left = batatui.rich([batatui.span(describe_link(app.doc, url), app.theme.page_style())]) }
     if app.mode == .Filtering && is_searching(app) { left = batatui.rich([batatui.span("Searching…", app.theme.muted_style())]) }
     if !app.notice.is_empty() { left = batatui.rich([batatui.span(app.notice, app.theme.count_style())]) }
     draw_bar(bar, left, right, mut frame.buffer)

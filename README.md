@@ -21,7 +21,7 @@ A Markdown reader for the terminal.
 
 - Headings, lists, tables, callouts and highlighted code, wrapped to your window
 - A file tree, a table of contents, and search through one file or all of them
-- Links between Markdown files open inside blt, and `backspace` goes back
+- Links between Markdown files and to footnotes open inside blt, and `backspace` goes back
 - The page updates when the file changes, and `E` opens it in your editor
 - Reads from a pipe, and copies code blocks
 - Four color themes, and your coding agent can make you more
@@ -172,13 +172,16 @@ can also make one by hand: the [same instructions](themes/AGENTS.md) explain eve
 
 Links to other Markdown files and to sections (`guide.md`, `#keys`, `guide.md#keys`) open inside blt.
 
+Footnotes are at the end of the page. Choose a number with `l` to see its note in the status bar, and press Enter to go
+there.
+
 When the file changes, blt shows the new version, keeps your place and says `Updated` for a moment.
 
 ## Limits
 
 - The table of contents needs a window at least 64 columns wide. In narrower ones,
   `t` and `tab` open the outline, and the files take the whole window.
-- Images show as their description. Footnotes and math show as plain text.
+- Images show as their description. Math shows as plain text.
 - Web links open with your terminal's own link support, if it has any. Links to other kinds of local
   files don't open.
 - Copying needs a terminal that lets programs use the clipboard. Most do, but macOS Terminal doesn't.

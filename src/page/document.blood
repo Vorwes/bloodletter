@@ -48,6 +48,8 @@ pub struct Document {
     /// still counts as the same. For code it is the first line inside.
     pub lines: Vec<u64> = []
     pub headings: Vec<Heading> = []
+    /// The block each footnote starts at, in the order of their numbers.
+    pub notes: Vec<u64> = []
 }
 
 /// An open quote or list item around the current block.
@@ -65,12 +67,19 @@ priv struct Builder {
     /// The line of the file at byte `at` of the Markdown.
     line: u64 = 1
     at: u64 = 0
+    /// The numbers of the footnotes, and the last line before them.
+    numbers: Map<str, u64> = Map.new<str, u64>()
+    last_line: u64 = std.u64.MAX
 }
 
 pub fn parse(source: str) -> Document {
     let b = Builder { doc: Document {}, containers: [], tight: [], list_starts: false }
-    let body = front_matter(mut b, source)
-    b.line += count_lines(source[0..source.len() - body.len()])
+    let rest = front_matter(mut b, source)
+    let above = count_lines(source[0..source.len() - rest.len()])
+    b.line += above
+    let Gathered { text: body, numbers, kept, moved } = gather_notes(rest)
+    b.numbers = move numbers
+    if !moved.is_empty() { b.last_line = above + kept }
     md.parse_events(body, .Gfm) { batch, mut inlines =>
         for i in 0..batch.events.len() {
             let start = batatui.min(batch.sources[i].start, body.len())
@@ -83,19 +92,22 @@ pub fn parse(source: str) -> Document {
                     for _ in 0..count { b.containers.push(Container { quote: true, marker: "", used: false }) }
                 }
                 .EndQuote { count } => { close(mut b, count) }
-                .Item { kind, position, task } => { open_item(mut b, kind, position, task) }
+                .Item { kind, position, task } => {
+                    if b.containers.is_empty() && b.line > b.last_line { b.doc.notes.push(b.doc.blocks.len()) }
+                    open_item(mut b, kind, position, task)
+                }
                 .EndItem => { close(mut b, 1) }
                 .EndList { count, .. } => {
                     close(mut b, count)
                     b.tight.truncate(batatui.sub(b.tight.len(), count))
                 }
                 .Heading { level, text } => {
-                    let pieces = read_inlines(text.slice(batch.text), mut inlines)
+                    let pieces = read_inlines(text.slice(batch.text), b.numbers, mut inlines)
                     b.doc.headings.push(Heading { title: plain_text(pieces), level, block: b.doc.blocks.len() })
                     add(mut b, .Heading { level }, move pieces)
                 }
                 .Para { text, .. } => {
-                    let pieces = read_inlines(text.slice(batch.text), mut inlines)
+                    let pieces = read_inlines(text.slice(batch.text), b.numbers, mut inlines)
                     if b.containers.len() > 0 && b.containers[b.containers.len() - 1].quote { name_callout(mut pieces) }
                     add(mut b, .Paragraph, move pieces)
                 }
@@ -113,11 +125,14 @@ pub fn parse(source: str) -> Document {
                 }
                 .Table { text, layout } => {
                     let table = text.slice(batch.text)
-                    let rows = read_table(table, batch.columns[layout.start..layout.end], layout.body, mut inlines)
+                    let rows = read_table(table, batch.columns[layout.start..layout.end], layout.body, b.numbers, mut inlines)
                     add(mut b, .Table { rows }, [])
                 }
             }
         }
+    }
+    for line in mut b.doc.lines {
+        if line > b.last_line { line = above + moved[batatui.min(line - b.last_line, moved.len()) - 1] }
     }
     move b.doc
 }
@@ -223,25 +238,27 @@ priv fn name_callout(mut pieces: Vec<Piece>) {
 /// Emphasis can nest, so each kind is counted instead of switched on and off.
 priv struct InlineState { bold: u64 = 0, italic: u64 = 0, strike: u64 = 0, link: str = "" }
 
-priv fn read_inlines(source: [u8], mut inlines: md.Inlines) -> Vec<Piece> {
+priv fn read_inlines(source: [u8], numbers: Map<str, u64>, mut inlines: md.Inlines) -> Vec<Piece> {
     let out: Vec<Piece> = []
     let state = InlineState {}
-    inlines.parse(source) { event => read_inline(event, mut state, mut out) }
+    let extras: Vec<Extra> = []
+    let text = mark_extras(std.text.from_utf8_lossy(source), numbers, mut extras)
+    inlines.parse(text) { event => read_inline(event, extras, mut state, mut out) }
     out
 }
 
-priv fn read_inline(event: md.Inline, mut state: InlineState, mut out: Vec<Piece>) {
+priv fn read_inline(event: md.Inline, extras: Vec<Extra>, mut state: InlineState, mut out: Vec<Piece>) {
     let piece = Piece {
         text: "", bold: state.bold > 0, italic: state.italic > 0, strike: state.strike > 0, link: state.link.clone(),
     }
     match event {
-        .Text { text } => { piece.text = clean(text) }
-        .Code { text } => { piece.text = clean(text); piece.code = true }
+        .Text { text } => { return add_text(mut out, piece, clean(text), extras) }
+        .Code { text } => { piece.text = without_extras(clean(text), extras); piece.code = true }
         .Html { text } => {
             if std.text.ascii_lower_str(clean(text)).starts_with("<br") { piece.text = "\n" }
         }
         .Autolink { kind, text, safe } => {
-            piece.text = clean(text)
+            piece.text = without_extras(clean(text), extras)
             let scheme = match kind { .Email => "mailto:", .Www => "http://", _ => "" }
             if safe { piece.link = "$scheme${piece.text}" }
         }
@@ -255,7 +272,7 @@ priv fn read_inline(event: md.Inline, mut state: InlineState, mut out: Vec<Piece
                 .Del => { state.strike = batatui.sub(state.strike, 1) }
             }
         }
-        .Link { dest, safe, .. } => { if safe { state.link = clean(dest) } }
+        .Link { dest, safe, .. } => { if safe { state.link = without_extras(clean(dest), extras) } }
         .EndLink => { state.link = "" }
         .Image { .. } => { piece.text = "[image: "; piece.note = true }
         .EndImage => { piece.text = "]"; piece.note = true }
@@ -264,17 +281,19 @@ priv fn read_inline(event: md.Inline, mut state: InlineState, mut out: Vec<Piece
     if !piece.text.is_empty() { out.push(piece) }
 }
 
-priv fn read_cell(source: [u8], align: md.Align, mut inlines: md.Inlines) -> Cell {
+priv fn read_cell(source: [u8], align: md.Align, numbers: Map<str, u64>, mut inlines: md.Inlines) -> Cell {
     let pieces: Vec<Piece> = []
     let state = InlineState {}
-    inlines.parse_cell(source) { event => read_inline(event, mut state, mut pieces) }
+    let extras: Vec<Extra> = []
+    let text = mark_extras(std.text.from_utf8_lossy(source), numbers, mut extras)
+    inlines.parse_cell(text) { event => read_inline(event, extras, mut state, mut pieces) }
     Cell { pieces, align }
 }
 
-priv fn read_table(table: [u8], columns: [md.TableColumn], body: u64, mut inlines: md.Inlines) -> Vec<Vec<Cell>> {
+priv fn read_table(table: [u8], columns: [md.TableColumn], body: u64, numbers: Map<str, u64>, mut inlines: md.Inlines) -> Vec<Vec<Cell>> {
     let rows: Vec<Vec<Cell>> = []
     let header: Vec<Cell> = []
-    for column in columns { header.push(read_cell(column.cell.slice(table), column.align, mut inlines)) }
+    for column in columns { header.push(read_cell(column.cell.slice(table), column.align, numbers, mut inlines)) }
     rows.push(header)
     let spans: Vec<md.Span> = []
     let at = body
@@ -285,7 +304,7 @@ priv fn read_table(table: [u8], columns: [md.TableColumn], body: u64, mut inline
         let row: Vec<Cell> = []
         for i in 0..columns.len() {
             let cell = if i < spans.len() { spans[i].slice(source) } else { source[0..0] }
-            row.push(read_cell(cell, columns[i].align, mut inlines))
+            row.push(read_cell(cell, columns[i].align, numbers, mut inlines))
         }
         rows.push(row)
         at = end + 1

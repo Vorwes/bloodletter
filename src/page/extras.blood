@@ -1,0 +1,256 @@
+namespace bloodletter
+
+/// Things in Markdown that the parser doesn't know. They are found before it runs and marked with characters
+/// that Unicode keeps free for uses like this, so the parser takes them for letters.
+/// An extra is its number between these two.
+const EXTRA_START: str = "\u{fdd2}"
+const EXTRA_END: str = "\u{fdd3}"
+
+/// What an extra shows, and how it was written, in case it turns out to be part of an address.
+priv struct Extra { piece: Piece, raw: str }
+
+/// A footnote as written: `[^label]: text`, with the lines that belong to it.
+priv struct Note { label: str, line: u64, lines: Vec<str> }
+
+/// Markdown with its footnotes moved to the end as a numbered list.
+priv struct Gathered {
+    text: str
+    /// The number of each footnote, by its label.
+    numbers: Map<str, u64> = Map.new<str, u64>()
+    /// How many lines are where they were, and the old lines of the ones after them.
+    kept: u64 = std.u64.MAX
+    moved: Vec<u64> = []
+}
+
+priv fn gather_notes(source: str) -> Gathered {
+    if !source.contains("[^") { return Gathered { text: source.clone() } }
+    let notes: Vec<Note> = []
+    let labels: Set<str> = Set.new<str>()
+    let kept: Vec<str> = []
+    // Everything outside of code blocks, to look for references.
+    let prose = ""
+    let fence = ""
+    let number: u64 = 0
+    let inside = false
+    let after_empty = false
+    for line in source.split("\n") {
+        number += 1
+        if inside {
+            let last = notes.len() - 1
+            let indented = line.starts_with("    ") || line.starts_with("\t")
+            if line.trim().is_empty() || indented || (!after_empty && !starts_block(line)) {
+                after_empty = line.trim().is_empty()
+                let start: u64 = if !indented { 0 } else if line.byte(0) == '\t' { 1 } else { 4 }
+                notes[last].lines.push(if indented { line[start..].clone() } else { line.trim().clone() })
+                kept.push("")
+                continue
+            }
+            inside = false
+        }
+        if fence.is_empty() && note_label(line) is .Some(label) && !labels.contains(label) {
+            let rest = line[(line.find("]:") ?? 0) + 2..].trim().clone()
+            let _ = labels.insert(label.clone())
+            notes.push(Note { label, line: number, lines: [rest] })
+            kept.push("")
+            inside = true
+            after_empty = false
+            continue
+        }
+        fence = fence_after(fence, line)
+        if fence.is_empty() { prose.push(line); prose.push("\n") }
+        kept.push(line.clone())
+    }
+    if notes.is_empty() { return Gathered { text: source.clone() } }
+    for n in notes { for line in n.lines { prose.push(line); prose.push("\n") } }
+    // Without this, code that never ends would take in the notes.
+    if !fence.is_empty() { if kept[kept.len() - 1].is_empty() { kept[kept.len() - 1] = fence } else { kept.push(fence) } }
+    let g = Gathered { text: std.text.join(kept, "\n"), kept: kept.len() }
+    g.text.push("\n\n---\n")
+    for _ in 0..3u64 { g.moved.push(number) }
+    for n in notes_in_order(prose, notes) {
+        g.numbers.insert(notes[n].label.clone(), g.numbers.len() + 1)
+        let marker = "${g.numbers.len()}. "
+        while notes[n].lines.len() > 1 && notes[n].lines[notes[n].lines.len() - 1].is_empty() { let _ = notes[n].lines.try_remove(notes[n].lines.len() - 1) }
+        for i in 0..notes[n].lines.len() {
+            let line = notes[n].lines[i].clone()
+            g.text.push("\n")
+            if i == 0 { g.text.push(marker) } else if !line.is_empty() { g.text.push(std.text.repeat(" ", marker.len())) }
+            g.text.push(line)
+            g.moved.push(notes[n].line + i)
+        }
+    }
+    g.text.push("\n")
+    g
+}
+
+/// The notes in the order the text refers to them, then the others.
+priv fn notes_in_order(prose: str, notes: Vec<Note>) -> Vec<u64> {
+    let order: Vec<u64> = []
+    let at: u64 = 0
+    while at < prose.len() {
+        let next = skip_literal(prose, at)
+        if next == at {
+            next = at + 1
+            if reference_at(prose, at) is .Some(label) {
+                for n in 0..notes.len() { if notes[n].label == label && !order.contains(n) { order.push(n) } }
+            }
+        }
+        at = next
+    }
+    for n in 0..notes.len() { if !order.contains(n) { order.push(n) } }
+    order
+}
+
+/// The label of a footnote that starts on this line.
+priv fn note_label(line: str) -> Option<str> {
+    let text = line.trim_start()
+    if line.len() - text.len() > 3 || line.starts_with("\t") { return .None }
+    let .Some(label) = reference_at(text, 0) else { return .None }
+    if text[label.len() + 3..].starts_with(":") { .Some(label) } else { .None }
+}
+
+/// The label in `[^label]` at a place in the text.
+priv fn reference_at(text: str, at: u64) -> Option<str> {
+    if at + 3 >= text.len() || text.byte(at) != '[' || text.byte(at + 1) != '^' { return .None }
+    for i in at + 2..text.len() {
+        match text.byte(i) {
+            ']' => { return if i == at + 2 { .None } else { .Some(text[at + 2..i].clone()) } }
+            '[' | ' ' | '\t' | '\n' => { return .None }
+            _ => {}
+        }
+    }
+    .None
+}
+
+/// Whether a line can't be the rest of a paragraph.
+priv fn starts_block(line: str) -> bool {
+    let text = line.trim_start()
+    for mark in ["#", ">", "```", "~~~", "- ", "* ", "+ ", "---", "***", "<", "|", "[^"] { if text.starts_with(mark) { return true } }
+    let digits: u64 = 0
+    while digits < text.len() && text.byte(digits) >= '0' && text.byte(digits) <= '9' { digits += 1 }
+    digits > 0 && (text[digits..].starts_with(". ") || text[digits..].starts_with(") "))
+}
+
+/// The mark that ends the code block a line is in, or nothing outside of one. `fence` is the same for the
+/// line before.
+priv fn fence_after(fence: str, line: str) -> str {
+    let from: u64 = 0
+    while from < line.len() && (line.byte(from) == ' ' || line.byte(from) == '>' || line.byte(from) == '\t') { from += 1 }
+    if from == line.len() { return fence.clone() }
+    let mark = line.byte(from)
+    if mark != '`' && mark != '~' { return fence.clone() }
+    let end = from
+    while end < line.len() && line.byte(end) == mark { end += 1 }
+    if end - from < 3 { return fence.clone() }
+    if fence.is_empty() {
+        // Three of these with another one after them are code within a line.
+        return if mark == '`' && line[end..].contains("`") { "" } else { line[from..end].clone() }
+    }
+    if fence.byte(0) == mark && end - from >= fence.len() && line[end..].trim().is_empty() { "" } else { fence.clone() }
+}
+
+/// Where the text goes on after code, a tag or a character with `\` before it. Nothing in there is an extra.
+/// Returns `at` if there is none of them.
+priv fn skip_literal(text: str, at: u64) -> u64 {
+    match text.byte(at) {
+        '\\' => batatui.min(at + 2, text.len())
+        '`' => {
+            let end = at
+            while end < text.len() && text.byte(end) == '`' { end += 1 }
+            let from = end
+            while from < text.len() {
+                let start = text.find_from("`", from) ?? text.len()
+                from = start
+                while from < text.len() && text.byte(from) == '`' { from += 1 }
+                if start < text.len() && from - start == end - at { return from }
+            }
+            end
+        }
+        '<' => {
+            let named = at + 1 < text.len() && (text.byte(at + 1) == '/' || std.text.is_ascii_alpha(text.byte(at + 1)))
+            let end = if named { text.find_from(">", at) ?? text.len() } else { text.len() }
+            if end == text.len() { at } else { end + 1 }
+        }
+        _ => at
+    }
+}
+
+/// Marks the extras in the text of a paragraph, a heading or a cell.
+priv fn mark_extras(text: str, numbers: Map<str, u64>, mut extras: Vec<Extra>) -> str {
+    let out = ""
+    let from: u64 = 0
+    let at: u64 = 0
+    while at < text.len() {
+        let next = skip_literal(text, at)
+        if next > at { at = next; continue }
+        let (piece, end) = extra_at(text, at, numbers)
+        if end == at { at += 1; continue }
+        out.push(text[from..at])
+        out.push("$EXTRA_START${extras.len()}$EXTRA_END")
+        extras.push(Extra { piece, raw: text[at..end].clone() })
+        at = end
+        from = end
+    }
+    out.push(text[from..])
+    out
+}
+
+/// The extra at a place in the text and where it ends. Without one, that is where it starts.
+priv fn extra_at(text: str, at: u64, numbers: Map<str, u64>) -> (Piece, u64) {
+    if reference_at(text, at) is .Some(label) && numbers.lookup(label) is .Some(n) {
+        return (Piece { text: raised("$n"), link: "$NOTE_LINK$n" }, at + label.len() + 3)
+    }
+    (Piece { text: "" }, at)
+}
+
+/// Links to a footnote start with this. No heading can have such a name.
+const NOTE_LINK: str = "#fn:"
+
+const DIGITS_ABOVE: [str; 10] = ["⁰", "¹", "²", "³", "⁴", "⁵", "⁶", "⁷", "⁸", "⁹"]
+
+/// Digits as small ones above the line.
+priv fn raised(digits: str) -> str {
+    let out = ""
+    for i in 0..digits.len() { out.push(DIGITS_ABOVE[(digits.byte(i) - '0').to_u64()]) }
+    out
+}
+
+/// The place and number of the next extra in a text after parsing.
+priv struct Marked { start: u64, end: u64, number: u64 }
+
+priv fn next_marked(text: str, from: u64) -> Option<Marked> {
+    let start = text.find_from(EXTRA_START, from) ?? text.len()
+    if start == text.len() { return .None }
+    let digits = start + EXTRA_START.len()
+    let close = text.find_from(EXTRA_END, digits) ?? digits
+    // The characters could also be in the file itself, and then they don't have to make sense.
+    let number = std.num.parse_u64(text[digits..close]) catch { std.Malformed { .. } | std.Overflow { .. } => std.u64.MAX }
+    .Some(Marked { start, end: if number == std.u64.MAX { digits } else { close + EXTRA_END.len() }, number })
+}
+
+/// Adds text that can have marked extras in it. `look` says how it looks.
+priv fn add_text(mut out: Vec<Piece>, look: Piece, text: str, extras: Vec<Extra>) {
+    let at: u64 = 0
+    while next_marked(text, at) is .Some(m) {
+        if m.start > at { out.push(Piece { text: text[at..m.start].clone(), ..look.clone() }) }
+        if m.number < extras.len() {
+            let p = extras[m.number].piece.clone()
+            out.push(Piece { text: p.text, link: if look.link.is_empty() { p.link } else { look.link.clone() }, ..look.clone() })
+        }
+        at = m.end
+    }
+    if at < text.len() { out.push(Piece { text: text[at..].clone(), ..look.clone() }) }
+}
+
+/// Text with the extras as they were written, for addresses and code.
+priv fn without_extras(text: str, extras: Vec<Extra>) -> str {
+    let out = ""
+    let at: u64 = 0
+    while next_marked(text, at) is .Some(m) {
+        out.push(text[at..m.start])
+        if m.number < extras.len() { out.push(extras[m.number].raw) }
+        at = m.end
+    }
+    out.push(text[at..])
+    out
+}

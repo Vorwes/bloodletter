@@ -1906,3 +1906,40 @@ test "an update replaces the program, and on Windows moves the running one away"
         assert std.sys.Fs.read_text("/bin/blt")? == "four" && std.sys.Fs.read_text("/bin/blt.old")? == "three"
     }
 }
+
+test "footnotes get numbers and move to the end" {
+    assert shown("One[^b] two[^a].\n\n[^a]: First *note*\n[^b]: Second\n    line\n\nEnd\n", 40)
+        == "One¹ two².\n\nEnd\n\n────────────────────────────────────────\n\n1. Second line\n2. First note\n"
+    // One that is only one word would be a link in Markdown.
+    assert shown("a[^1]\n\n[^1]: word\n", 10) == "a¹\n\n──────────\n\n1. word\n"
+    // More paragraphs, and a note nothing refers to.
+    assert shown("a[^x]\n\n[^y]: unused\n[^x]: one\n\n    two\n\nb\n", 10) == "a¹\n\nb\n\n──────────\n\n1. one\n\n   two\n\n2. unused\n"
+}
+
+test "text that only looks like a footnote stays as it is" {
+    assert shown("no[^1] note\n", 40) == "no[^1] note\n"
+    assert shown("`[^1]` \\[^1] [^1]\n\n[^1]: x\n", 40).starts_with("[^1] [^1] ¹\n")
+    assert shown("```\n[^1]: code\n[^1]\n```\n", 40) == " [^1]: code\n [^1]\n"
+    assert shown("[a](b[^1]c) [^1]\n\n[^1]: x\n", 40).starts_with("a ¹\n")
+    assert parse("[a](b[^1]c) [^1]\n\n[^1]: x\n").blocks[0].pieces[0].link == "b[^1]c"
+    // The code is open to the end, but the note isn't in it.
+    assert shown("[^1]: x\n\n```\ncode\n", 10) == " code\n\n──────────\n\n1. x\n"
+    // A file can't make up marks of its own.
+    assert shown("[^1]&#xfdd2;7&#xfdd3; &#xfdd2;x\n\n[^1]: x\n", 40).starts_with("¹")
+}
+
+test "footnotes know their lines in the file" {
+    let doc = parse("---\na: b\n---\nText[^1]\n\n[^1]: note\n\n    more\n\nEnd\n")
+    assert doc.lines[1] == 4 && doc.lines[2] == 10
+    assert doc.notes.len() == 1 && doc.lines[doc.notes[0]] == 6 && doc.lines[doc.notes[0] + 1] == 8
+}
+
+test "a footnote's number leads to the note and backspace leads back" {
+    let app = sample_app("Text[^1]\n\n${long_document()}\n\n[^1]: The note\n", 60, 10)
+    press(mut app, "l")
+    assert screen(mut app, 60, 10).plain().contains("1. The note")
+    press(mut app, "\r")
+    assert app.top > 50 && app.notice.starts_with("Note 1")
+    press(mut app, "\x7f")
+    assert app.top == 0
+}
