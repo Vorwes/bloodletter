@@ -13,7 +13,11 @@ pub fn App.draw(mut app: App, mut frame: batatui.Frame) {
         return draw_status(app, area, mut frame)
     }
     let side = side_width(app)
-    if app.path.is_empty() { draw_welcome(app.theme, beside(body, side), mut frame.buffer) } else { draw_page(app, beside(body, side), mut frame.buffer) }
+    if app.mode == .Writing {
+        let whole = beside(body, side)
+        draw_writer(mut app, batatui.rect(page_left(app, whole), whole.y, batatui.min(app.page.width, whole.w), whole.h), mut frame)
+    }
+    else if app.path.is_empty() { draw_welcome(app.theme, beside(body, side), mut frame.buffer) } else { draw_page(app, beside(body, side), mut frame.buffer) }
     draw_status(app, beside(area, side), mut frame)
     let left = batatui.rect(body.x, body.y, side, body.h)
     if files_whole(app) { draw_files(mut app, body, false, mut frame) }
@@ -140,6 +144,7 @@ priv fn draw_status(app: App, area: batatui.Rect, mut frame: batatui.Frame) {
         let note = if app.notice.is_empty() { finder_status(app) } else { app.notice.clone() }
         return draw_bar(whole, batatui.rich([batatui.span(note, app.theme.count_style())]), hint, mut frame.buffer)
     }
+    if app.mode == .Writing { return draw_writer_status(app, bar, mut frame.buffer) }
     if app.mode == .Searching {
         let used = frame.buffer.write(bar, "/", app.theme.marker_style())
         used += frame.buffer.write(batatui.rect(bar.x + used, bar.y, batatui.sub(bar.w, used), 1), app.query, app.theme.page_style())
@@ -228,7 +233,7 @@ priv fn draw_outline(mut app: App, body: batatui.Rect, mut b: batatui.Buffer) {
     }
 }
 
-const HELP: [(str, str); 32] = [
+const HELP: [(str, str); 33] = [
     ("j k  ↓ ↑", "scroll a line"),
     ("space b d u", "scroll a page, or half a page"),
     ("g G", "go to the start or the end"),
@@ -237,6 +242,7 @@ const HELP: [(str, str); 32] = [
     ("z Z", "fold the section, or all of them"),
     ("t", "show or hide the contents"),
     ("e", "show or hide the files"),
+    ("i", "write in the page"),
     ("E", "edit the file in your editor"),
     ("tab", "move to the sidebar and back"),
     ("o", "pick a heading from a list"),

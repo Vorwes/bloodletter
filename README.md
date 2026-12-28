@@ -31,7 +31,8 @@ A Markdown reader for the terminal.
 - Changes from Git, one version below the other or side by side
 - Tabs, to keep more than one page open
 - Links between Markdown files and to footnotes open inside blt, and `backspace` goes back
-- The page updates when the file changes, and `E` opens it in your editor
+- `i` lets you write in the page itself, and `E` opens the file in your editor
+- The page updates when the file changes
 - Opens a file where you left it, and keeps bookmarks
 - Reads from a pipe or the web, and copies code blocks
 - Four color themes, another one for light terminals if you like, and your coding agent can make you more
@@ -139,6 +140,7 @@ Press `?` for the keys and `q` to quit. When the output is a pipe, blt prints th
 | `<` `>`, `1` to `9` | Previous or next tab, or the one with this number |
 | `x` | Close the tab |
 | `e` | Show or hide the files |
+| `i` | Write in the page: see [Editing](#editing) |
 | `E` | Edit the file in your editor |
 | `m` | Set a bookmark where you are, or remove it |
 | `r` | List your bookmarks and recent files |
@@ -180,6 +182,21 @@ They are in `~/.config/bloodletter/places` on your computer, or in the same fold
 Delete that file to forget all of them.
 
 ## Editing
+
+`i` shows the source of the page where you're reading, and you can write in it. Nothing is in the file until you save.
+
+| Key | Action |
+|---|---|
+| `ctrl-s` | Save |
+| `esc` | Go back to the page. Asks first if something isn't saved |
+| `ctrl-z` `ctrl-y` | Undo, or do it again |
+| `ctrl-k` `ctrl-u` | Cut the line, or put back what was cut. Several `ctrl-k` in a row cut several lines |
+| `ctrl-←` `ctrl-→`, `ctrl-w` | Move by a word, or remove the one before |
+| `home` `end`, `ctrl-home` `ctrl-end` | Go to the start or end of the line, or of the text |
+
+Enter goes on with a list or a quote, and once more ends it. If another program changed the file in the meantime, blt
+says so before it writes over it. If blt has to stop, the text you didn't save is in `~/.config/bloodletter`, as
+`unsaved-` and the name of the file.
 
 `E` opens the file in your editor, at the line you're reading. Close the editor to come back to the
 updated page. In the file explorer, `E` edits the chosen file.

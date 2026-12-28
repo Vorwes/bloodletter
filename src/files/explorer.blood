@@ -358,7 +358,7 @@ priv fn open_match(mut app: App) {
 priv fn filter_key(mut app: App, key: str) -> batatui.Action {
     match key {
         "\r" | "\n" => open_match(mut app)
-        "\x14" => { open_match(mut app); ask_for_tab(mut app) }
+        "\x14" => { open_match(mut app); ask_for_tab(mut app, false) }
         "\x1b" => end_filter(mut app)
         "\x1b[B" | "\x0e" => move_file_choice(mut app, true, 1)
         "\x1b[A" | "\x10" => move_file_choice(mut app, false, 1)
@@ -589,7 +589,7 @@ priv fn files_key(mut app: App, key: str) -> batatui.Action {
             // Only files open in a tab.
             if app.explorer.choice >= app.explorer.nodes.len() || app.explorer.nodes[app.explorer.choice].folder { return .Continue }
             open_choice(mut app)
-            ask_for_tab(mut app)
+            ask_for_tab(mut app, false)
         }
         "s" => start_finder(mut app)
         "?" => show_help(mut app)

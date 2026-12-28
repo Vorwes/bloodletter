@@ -72,7 +72,8 @@ pub fn run_reader(mut app: App) -> u8 needs { std.sys.FsSys, std.sys.Signals, st
             redraw = false
         }
         for event in read_events(mut input, if waits || is_finding(app) || (app.mode != .Finding && is_searching(app)) || !app.pictures_done { SHORT_WAIT_MS } else { WAIT_MS })? {
-            if event is .Key("\x03") || event is .Key("\x04") { return 0 }
+            // With unsaved text, the first one only asks.
+            if (event is .Key("\x03") || event is .Key("\x04")) && (!has_draft(app) || app.draft.leaving) { return 0 }
             if event is .Key("\x1b[?997;1n") || event is .Key("\x1b[?997;2n") { app.asks_color = true; continue }
             match app.handle(event) {
                 .Quit => { return 0 }
@@ -95,6 +96,8 @@ pub fn run_reader(mut app: App) -> u8 needs { std.sys.FsSys, std.sys.Signals, st
                 app.new_tab = false
             }
             tick_task(mut app)
+            open_draft(mut app)
+            save_draft(mut app)
             open_settings(mut app)
             if std.mem.replace(mut app.edit, .None) is .Some(edit) {
                 std.sys.Stdio.write_out(LEAVE_SCREEN)?

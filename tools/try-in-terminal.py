@@ -270,6 +270,24 @@ start(blt, "page.md", "nothing.md")
 expect("says which file is missing", "nothing.md")
 os.waitpid(pid, 0)
 
+draft = os.path.join(folder, "draft.md")
+with open(draft, "w") as f:
+    f.write("# Draft\n\nfirst\n")
+start(blt, "draft.md")
+expect("shows the page", "first")
+press("i"); expect("shows its source", "ctrl-s save")
+press("New: \r"); expect("takes text", "New:")
+press("\x03"); expect("asks before it stops", "Save the changes?")
+press("y"); expect("saves", "? help")
+if not open(draft).read().startswith("New: \n# Draft"):
+    sys.exit("failed: the text isn't in the file")
+press("i"); expect("writes again", "ctrl-s save")
+press("lost"); time.sleep(0.3)
+os.kill(pid, signal.SIGTERM)
+ends("a signal stops it", 128 + 15)
+if "lost" not in open(os.path.join(folder, "config", "bloodletter", "unsaved-draft.md")).read():
+    sys.exit("failed: unsaved text is gone")
+
 tasks = os.path.join(folder, "tasks.md")
 with open(tasks, "w") as f:
     f.write("# Tasks\n\n- [x] first\n- [ ] second\n")

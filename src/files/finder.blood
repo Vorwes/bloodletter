@@ -217,7 +217,11 @@ priv fn finder_key(mut app: App, key: str) -> batatui.Action {
     match key {
         "\x1b" => { app.mode = app.behind }
         "\r" | "\n" => open_hit(mut app)
-        "\x14" => { open_hit(mut app); ask_for_tab(mut app) }
+        "\x14" => {
+            if chosen_hit(app.finder) is .Some(hit) && hit.0 == app.path { copy_tab(mut app) }
+            open_hit(mut app)
+            ask_for_tab(mut app, false)
+        }
         "\x1b[B" | "\x0e" => move_hit(mut app, choice + 1)
         "\x1b[A" | "\x10" => move_hit(mut app, batatui.sub(choice, 1))
         "\x1b[6~" => move_hit(mut app, choice + page)

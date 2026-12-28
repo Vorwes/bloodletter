@@ -91,33 +91,43 @@ priv fn close_tab(mut app: App, n: u64) {
     if n < left { let _ = app.tabs_left.try_remove(n) } else if n > left { let _ = app.tabs_right.try_remove(n - left - 1) }
 }
 
-/// Has the page that was just asked for open in a tab, or shows the tab that has it already.
-priv fn ask_for_tab(mut app: App) {
+/// Has the page that was just asked for open in a tab, or shows the tab that has it already. That one stays where the
+/// reader left it, unless they chose a line.
+priv fn ask_for_tab(mut app: App, chose_line: bool) {
     let .Some(r) = app.request else { return }
-    if r.section.is_empty() && r.place is .None && r.line == 0 {
+    let (path, line) = (r.path.clone(), r.line)
+    if r.section.is_empty() && r.place is .None {
         for i in 0..tab_count(app) {
-            if tab_path(app, i) == r.path { app.request = .None; app.mode = .Reading; return go_to_tab(mut app, i) }
+            if tab_path(app, i) != path { continue }
+            app.request = .None
+            app.mode = .Reading
+            go_to_tab(mut app, i)
+            if chose_line && line > 0 { remember_place(mut app); visit_line(mut app, line) }
+            return
         }
     }
     app.new_tab = true
 }
 
-/// Opens the chosen link in a tab, or this page once more if there is none.
-priv fn open_in_tab(mut app: App, url: Option<str>) {
-    if url is .Some(link) {
-        if find_fold(link) is .Some(_) || find_task(link) is .Some(_) { app.notice = "This is no link"; return }
-        if !link.starts_with("#") {
-            let _ = follow(mut app, link)
-            return ask_for_tab(mut app)
-        }
-    }
+/// Opens this page once more in a tab, at the same place.
+priv fn copy_tab(mut app: App) {
     let (block, offset) = place(app.page, app.top)
     let (below, stamp) = (below_at(app.page, app.top), app.stamp)
     add_tab(mut app, app.path.clone(), app.doc.clone())
     app.stamp = stamp
+    // A search shows closed parts, but the new tab has none.
+    reveal(mut app, block)
     scroll_to(mut app, same_line(app.page, row_at(app.page, block, offset), below))
-    // A link in the page shows its section in the new tab.
-    if url is .Some(link) { let _ = follow(mut app, link) }
+}
+
+/// Opens the chosen link in a tab, or this page once more if there is none.
+priv fn open_in_tab(mut app: App, url: Option<str>) {
+    let .Some(link) = url else { return copy_tab(mut app) }
+    if find_fold(link) is .Some(_) || find_task(link) is .Some(_) { app.notice = "This is no link"; return }
+    let leads_here = match target(link) { .Section(_) => true, .File { path, .. } => resolve(app.path, path) == app.path, _ => false }
+    if leads_here { copy_tab(mut app) }
+    let _ = follow(mut app, link)
+    if !leads_here { ask_for_tab(mut app, false) }
 }
 
 priv fn tab_path(app: App, n: u64) -> str {

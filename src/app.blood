@@ -9,7 +9,7 @@ const SPLIT_WIDTH: u64 = 240
 const SHIFT_COLS: u64 = 8
 
 @derive(Copy, Eq)
-pub enum Mode { Reading, Searching, Jumping, Contents, Outline, Files, Filtering, Finding, Themes, Places, Help }
+pub enum Mode { Reading, Searching, Jumping, Contents, Outline, Files, Filtering, Finding, Themes, Places, Help, Writing }
 
 pub struct App {
     /// The file as given, and the same without characters that could harm the terminal.
@@ -112,6 +112,13 @@ pub struct App {
     pub tick: Option<u64> = .None
     /// The file to open in the editor, which `run_reader` does.
     pub edit: Option<Edit> = .None
+    /// The file to change in the page, which `open_draft` reads, and the text while it is being changed.
+    pub write: Option<Edit> = .None
+    pub draft: Draft = Draft {}
+    /// Set to have `save_draft` write it to the file.
+    pub save: bool = false
+    /// Whether the last key cut a line.
+    pub cutting: bool = false
     /// Whether the file explorer is open. It takes the place of the contents.
     pub files: bool = false
     pub explorer: Explorer = Explorer {}
@@ -350,6 +357,10 @@ pub fn App.handle(mut app: App, event: batatui.Event) -> batatui.Action {
                 return if released || !tabs_can_change(app) { .Continue } else { click_tab(mut app, button, x) }
             }
             if app.mode == .Finding { return finder_mouse(mut app, button, y, released) }
+            if app.mode == .Writing {
+                let side = side_width(app)
+                return writer_mouse(mut app, button, batatui.sub(x, page_left(app, batatui.rect(side, 0, batatui.sub(app.width, side), 1))), y, released)
+            }
             let on_side = (app.mode == .Reading || app.mode == .Contents || using_files(app.mode)) && (files_whole(app) || x < side_width(app))
             if button == 0 && !released {
                 app.notice = ""
@@ -373,6 +384,7 @@ pub fn App.handle(mut app: App, event: batatui.Event) -> batatui.Action {
             wheel(mut app, button, on_side)
         }
         .Paste(text) => {
+            if app.mode == .Writing { return paste_text(mut app, text) }
             let line = clean(text).replace("\n", " ").replace("\t", " ")
             if app.mode == .Filtering { return filter_key(mut app, line) }
             if app.mode == .Finding { return finder_key(mut app, line) }
@@ -396,6 +408,7 @@ pub fn App.handle(mut app: App, event: batatui.Event) -> batatui.Action {
                 .Themes => themes_key(mut app, key)
                 .Places => places_key(mut app, key)
                 .Help => help_key(mut app, key)
+                .Writing => writer_key(mut app, key)
             }
         }
         _ => .Redraw
@@ -457,6 +470,7 @@ priv fn reading_key(mut app: App, key: str) -> batatui.Action {
         "?" => show_help(mut app)
         "e" => toggle_files(mut app)
         "E" => edit_page(mut app)
+        "i" => write_page(mut app)
         "O" | "\x14" => open_in_tab(mut app, picked_url(app))
         ">" => step_tab(mut app, true)
         "<" => step_tab(mut app, false)

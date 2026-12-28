@@ -3368,3 +3368,185 @@ test "the tree and the bookmarks open files in tabs" {
         assert open_too(mut app, "/w/none.md").contains("none.md") && tab_count(app) == 2 && !app.new_tab
     }
 }
+
+/// A page with a file behind it, with its source open for writing.
+priv fn writing_app(source: str, w: u64, h: u64) -> App needs { std.sys.Fs } {
+    std.sys.Fs.make_dir_all("/w") ?? ()
+    std.sys.Fs.write("/w/a.md", std.bytes.of_str(source)) ?? ()
+    let app = sample_app(source, w, h)
+    app.path = "/w/a.md"
+    app.config = "/config"
+    press(mut app, "i")
+    open_draft(mut app)
+    let _ = screen(mut app, w, h)
+    app
+}
+
+priv fn draft_text(app: App) -> str { std.text.from_utf8_lossy(draft_bytes(app.draft)) }
+
+test "text written in the page is saved, and the page shows it" {
+    provide { std.sys.MemFs } {
+        let app = writing_app("# One\n\ntwo\n", 60, 12)
+        assert app.mode == .Writing && !has_draft(app) && screen(mut app, 60, 12).plain().contains("# One")
+        press(mut app, "\x1b[B\x1b[B\x1b[F three\r\rmore?\x7f")
+        assert draft_text(app) == "# One\n\ntwo three\n\nmore\n" && has_draft(app)
+        assert std.sys.Fs.read_text("/w/a.md")? == "# One\n\ntwo\n"
+        press(mut app, "\x13")
+        save_draft(mut app)
+        assert std.sys.Fs.read_text("/w/a.md")? == "# One\n\ntwo three\n\nmore\n" && !has_draft(app) && app.notice == "Saved" && app.mode == .Writing
+        press(mut app, "\x1b")
+        assert app.mode == .Reading && screen(mut app, 60, 12).plain().contains("two three")
+    }
+}
+
+test "leaving with changes asks first" {
+    provide { std.sys.MemFs } {
+        let app = writing_app("one\n", 60, 12)
+        press(mut app, "x")
+        press(mut app, "\x1b")
+        assert app.draft.leaving && screen(mut app, 60, 12).plain().contains("Save the changes?")
+        press(mut app, "q")
+        assert app.mode == .Writing
+        press(mut app, "\x1b")
+        assert !app.draft.leaving && app.mode == .Writing
+        press(mut app, "\x03")
+        press(mut app, "y")
+        save_draft(mut app)
+        assert app.mode == .Reading && std.sys.Fs.read_text("/w/a.md")? == "xone\n"
+        press(mut app, "i")
+        open_draft(mut app)
+        press(mut app, "z")
+        press(mut app, "\x1b")
+        press(mut app, "n")
+        save_draft(mut app)
+        assert app.mode == .Reading && std.sys.Fs.read_text("/w/a.md")? == "xone\n"
+    }
+}
+
+test "a file that another program changed is only written over if the reader says so" {
+    provide { std.sys.MemFs } {
+        let app = writing_app("one\n", 60, 12)
+        press(mut app, "a")
+        std.sys.write_text("/w/a.md", "other\n")?
+        press(mut app, "\x13")
+        save_draft(mut app)
+        assert app.notice.contains("Another program") && std.sys.Fs.read_text("/w/a.md")? == "other\n" && has_draft(app)
+        press(mut app, "\x13")
+        save_draft(mut app)
+        assert std.sys.Fs.read_text("/w/a.md")? == "aone\n" && !has_draft(app)
+        // Shorter than before, so the rest of the old text has to go.
+        press(mut app, "\x0b\x13")
+        save_draft(mut app)
+        assert std.sys.Fs.read_text("/w/a.md")? == ""
+        press(mut app, "lost")
+        assert keep_draft(app) == .Some("/config/unsaved-a.md") && std.sys.Fs.read_text("/config/unsaved-a.md")? == "lost"
+    }
+}
+
+test "the ends of lines and odd bytes stay as they were" {
+    for source in ["a\r\nb\r\n", "\u{feff}# x\n", "a\r\nb\nc", "", "no end", "tab\there\n\n\n"] {
+        let .Some(d) = new_draft("/w/a.md", std.bytes.of_str(source), 1) else { assert false; return }
+        assert draft_bytes(d) == std.bytes.of_str(source) && !is_changed(d)
+    }
+    assert new_draft("/w/a.md", [0x61, 0xff, 0x0a], 1) is .None
+    let .Some(d) = new_draft("/w/a.md", std.bytes.of_str("a\r\nb\r\n"), 2) else { assert false; return }
+    insert_text(mut d, "x\ny", false)
+    assert draft_bytes(d) == std.bytes.of_str("a\r\nx\r\nyb\r\n")
+}
+
+test "undo and redo go through every change" {
+    provide { std.sys.MemFs } {
+        let app = writing_app("one two\nthree\n", 60, 12)
+        press(mut app, "ab")
+        press(mut app, "\x1b[1;5C\x17")
+        press(mut app, "\r")
+        press(mut app, "\x0b\x0b")
+        press(mut app, "\x15")
+        let after = draft_text(app)
+        assert after == "\n two\nthree\n"
+        for _ in 0..5u64 { press(mut app, "\x1a") }
+        assert draft_text(app) == "abone two\nthree\n"
+        press(mut app, "\x1a")
+        assert draft_text(app) == "one two\nthree\n" && !has_draft(app)
+        press(mut app, "\x1a")
+        assert app.notice == "Nothing to undo"
+        for _ in 0..6u64 { press(mut app, "\x19") }
+        assert draft_text(app) == after && app.notice.is_empty()
+    }
+}
+
+test "lists and quotes go on in the next line" {
+    let cases: Vec<(str, str)> = [("- a", "- a\n- "), ("  * a", "  * a\n  * "), ("9. a", "9. a\n10. "), ("- [x] a", "- [x] a\n- [ ] "), ("> a", "> a\n> "), ("> - a", "> - a\n> - "), ("a", "a\n"), ("- ", ""), ("> ", ""), ("**b**", "**b**\n"), ("-a", "-a\n")]
+    for c in cases {
+        let .Some(d) = new_draft("/w/a.md", std.bytes.of_str(c.0), 1) else { assert false; return }
+        d.caret = Caret { at: c.0.len() }
+        break_line(mut d)
+        assert std.text.from_utf8_lossy(draft_bytes(d)) == c.1
+    }
+    let .Some(code) = new_draft("/w/a.py", std.bytes.of_str("    - a"), 1) else { assert false; return }
+    code.caret = Caret { at: 7 }
+    break_line(mut code)
+    assert code.lines == ["    - a", "    "]
+}
+
+test "long lines wrap, and the caret moves through their rows" {
+    assert rows_of("one two three", 8) == [(0, 8), (8, 13)] && rows_of("abcdefghij", 4) == [(0, 4), (4, 8), (8, 10)] && rows_of("", 4) == [(0, 0)]
+    provide { std.sys.MemFs } {
+        // The page is 26 columns wide, and one is for the caret.
+        let app = writing_app("aaaa bbbb cccc dddd eeee ffff gggg\nshort\n\n漢字 x\n", 30, 12)
+        assert app.draft.cols == 25
+        press(mut app, "\x1b[C\x1b[C")
+        press(mut app, "\x1b[B")
+        assert app.draft.caret == Caret { line: 0, at: 27 }
+        press(mut app, "\x1b[B")
+        assert app.draft.caret == Caret { line: 1, at: 2 }
+        press(mut app, "\x1b[B\x1b[B")
+        assert app.draft.caret == Caret { line: 3, at: 3 }
+        press(mut app, "\x1b[A\x1b[A\x1b[A\x1b[A")
+        assert app.draft.caret == Caret { line: 0, at: 2 }
+        // A click, and one below the end of the text.
+        let _ = app.handle(.Mouse { button: 0, x: 4, y: 2, released: false })
+        assert app.draft.caret == Caret { line: 1, at: 2 }
+        let _ = app.handle(.Mouse { button: 0, x: 4, y: 9, released: false })
+        assert app.draft.caret.line == 4
+        assert app.handle(.Paste("p\r\nq\rr")) == .Redraw && draft_text(app).ends_with("漢字 x\np\nq\nr")
+    }
+}
+
+test "the caret is always on screen" {
+    provide { std.sys.MemFs } {
+        let source = ""
+        for i in 0..80u64 { source.push("line $i ${std.text.repeat("word ", i % 30)}\n") }
+        let app = writing_app(source, 40, 10)
+        for key in ["\x1b[6~", "\x1b[6~", "\x1b[6~", "\x1b[1;5F", "\x1b[5~", "\x1b[A", "\x1b[1;5H", "\x1b[1;5F", "\r", "\x1b[1;5H", "\x0b"] {
+            press(mut app, key)
+            for size in [(40u64, 10u64), (12, 5), (1, 2), (90, 30)] {
+                let (w, h) = size
+                let frame = batatui.Terminal {}.frame(batatui.rect(0, 0, w, h))
+                app.draw(mut frame)
+                assert frame.cursor is .Some(at) && at.0 < w && at.1 < h
+            }
+        }
+        assert draft_text(app).starts_with("line 1 word")
+        // No room for any text at all.
+        let _ = screen(mut app, 1, 1)
+    }
+}
+
+test "links and places of this file open in a tab too, and open files only once" {
+    let source = "# Top\n\n[x](a.md#deep)\n\n"
+    for i in 0..30u64 { source.push("line $i\n\n") }
+    source.push("## Deep\n\nend\n")
+    let app = sample_app(source, 60, 12)
+    app.path = "/w/a.md"
+    press(mut app, "lO")
+    assert tab_count(app) == 2 && app.tabs_left[0].block == 0 && section(app) is .Some(i) && app.doc.headings[i].name == "Deep"
+    app.places = [Known { path: "/w/a.md", line: 25, bookmark: true }, Known { path: "/w/b.md", line: 3 }]
+    press(mut app, "rO")
+    assert tab_count(app) == 3 && line_here(app) == 25
+    app.new_tab = true
+    app.open("/w/b.md", parse("# B\n\nx\n\ny\n"), "")
+    press(mut app, "1")
+    press(mut app, "rjO")
+    assert tab_count(app) == 4 && app.path == "/w/b.md" && app.request is .None && app.top == 0
+}

@@ -145,15 +145,20 @@ priv fn run(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Tty, std.sys.Stdio
     let _ = update_places(mut app)
     // An address can say which section to show.
     if address is .None || target_section(address ?? "").is_empty() { return_to_place(mut app) }
+    let notice = app.notice.clone()
     for other in options.more {
         let problem = open_too(mut app, full_path(own_path(other))?)
         if !problem.is_empty() { std.sys.Stdio.eprintln("blt: $problem"); return 1 }
         return_to_place(mut app)
     }
-    if !options.more.is_empty() { go_to_tab(mut app, 0) }
-    let code = run_reader(mut app)?
+    if !options.more.is_empty() { go_to_tab(mut app, 0); app.notice = notice }
+    let code = run_reader(mut app) catch {
+        // The terminal can be gone, and the text has to outlive it.
+        std.sys.IoError { kind, path } => { let _ = keep_draft(app); fail std.sys.IoError { kind, path } }
+    }
     leave_page(mut app)
     let _ = update_places(mut app)
+    if keep_draft(app) is .Some(kept) { std.sys.Stdio.eprintln("blt: your changes weren't saved. They are in $kept") }
     code
 }
 
