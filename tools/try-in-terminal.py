@@ -61,6 +61,18 @@ def press(keys):
     os.write(terminal, keys.encode())
 
 
+def pause(seconds):
+    """Gives the program time to handle a key. Reads what it writes, because on macOS it soon has to wait for that, and
+    then it takes the next keys together with this one."""
+    end = time.time() + seconds
+    while time.time() < end:
+        if select.select([terminal], [], [], 0.05)[0]:
+            try:
+                os.read(terminal, 65536)
+            except OSError:
+                return
+
+
 def wait(limit=10):
     """Waits until the program has ended, and returns its code. Reads the rest of what it writes, because on macOS a
     program can't end before that."""
@@ -98,7 +110,7 @@ press("l"); expect("finds a link", "other.md")
 press("\r"); expect("opens the link", "Second page")
 press("\x7f"); expect("goes back", "First page")
 press("T"); expect("lists the themes", "bruise")
-press("\x1b"); time.sleep(0.5)
+press("\x1b"); pause(0.5)
 with open(page, "a") as f:
     f.write("\nOne more line.\n")
 expect("shows changes", "Updated")
@@ -118,7 +130,7 @@ with open(os.path.join(folder, "real", "page.md"), "w") as f:
     f.write("# The real one\n\ntext\n")
 start(blt, "link/../page.md")
 expect("goes through a link to a folder", "The real one")
-time.sleep(1)
+pause(1)
 press("E"); expect("still has the same file", "EDITOR +1")
 press("Added here\r"); expect("comes back from the editor", "\x1b[?1049h")
 with open(os.path.join(folder, "real", "page.md")) as f:
@@ -132,7 +144,7 @@ press("E"); expect("opens the editor", "EDITOR +1")
 press("\x03"); expect("leaves Ctrl-C to the editor", "CAUGHT")
 press("After Ctrl-C\r"); expect("comes back from the editor", "\x1b[?1049h")
 press("G"); expect("has the edit", "After Ctrl-C")
-press("\x1b[200~a slow "); time.sleep(0.4); press("quit\x1b[201~")
+press("\x1b[200~a slow "); pause(0.4); press("quit\x1b[201~")
 press("g"); expect("isn't ended by a slow paste", "First page")
 os.kill(pid, signal.SIGTERM); ends("can be ended by another program", 128 + signal.SIGTERM)
 
@@ -151,12 +163,12 @@ if sys.platform == "linux":
     expect("opens a file with a web link", "Web page")
     press("l"); expect("finds the web link", "example.com")
     press("\r"); expect("opens the browser", "Opened in your browser")
-    time.sleep(0.5)
+    pause(0.5)
     with open(os.path.join(folder, "opened")) as f:
         if f.read() != "https://example.com/?a=1&b=%20;x":
             sys.exit("failed: the browser got another address")
     press(":2"); expect("asks for a line", "line, or 50%")
-    press("\x1b"); time.sleep(0.3)
+    press("\x1b"); pause(0.3)
     quit()
 
 class Quiet(http.server.SimpleHTTPRequestHandler):
@@ -243,7 +255,7 @@ with open(os.path.join(folder, "traps.md"), "w") as f:
 start(blt, "traps.md")
 expect("opens a page with odd links", "Traps")
 press("l\r"); expect("shows a hidden folder", "/.hidden")
-press("e"); time.sleep(0.3)
+press("e"); pause(0.3)
 press("ll\r"); expect("doesn't read a device", "isn't a file")
 press("l\r"); expect("says that a file is missing", "Can't open gone")
 quit()
@@ -272,7 +284,7 @@ with open(os.path.join(project, "notes.md"), "w") as f:
 start("sh", "-c", 'cd project/sub && exec "$0" --diff HEAD', blt)
 expect("shows the changes of a project", "1 file changed")
 press("v"); expect("shows them side by side", "after on the right")
-press("v"); time.sleep(0.3)
+press("v"); pause(0.3)
 press("]"); press("E"); expect("edits the file that changed", "EDITOR +")
 press("And more\r"); expect("asks git again", "Updated")
 press("l\r"); expect("opens the file itself", "Press backspace")
@@ -282,7 +294,7 @@ quit()
 start(blt, "page.md", "long.md")
 expect("shows two tabs", "2 long.md")
 press("2"); expect("goes to the second tab", "long.md Part")
-press("<"); time.sleep(0.3)
+press("<"); pause(0.3)
 press("lO"); expect("opens a link in a tab", "2 other.md")
 press("x"); expect("closes the tab", "First page")
 quit()
@@ -302,7 +314,7 @@ press("y"); expect("saves", "? help")
 if not open(draft).read().startswith("New: \n# Draft"):
     sys.exit("failed: the text isn't in the file")
 press("i"); expect("writes again", "ctrl-s save")
-press("lost"); time.sleep(0.3)
+press("lost"); pause(0.3)
 os.kill(pid, signal.SIGTERM)
 ends("a signal stops it", 128 + 15)
 if "lost" not in open(os.path.join(folder, "config", "bloodletter", "unsaved-draft.md")).read():
