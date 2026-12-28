@@ -20,7 +20,7 @@ pub fn App.draw(mut app: App, mut frame: batatui.Frame) {
     match app.mode {
         .Outline => draw_outline(mut app, body, mut frame.buffer)
         .Themes => draw_themes(mut app, body, mut frame.buffer)
-        .Help => draw_help(app.theme, body, mut frame.buffer)
+        .Help => draw_help(app, body, mut frame.buffer)
         _ => {}
     }
 }
@@ -179,12 +179,13 @@ priv fn draw_outline(mut app: App, body: batatui.Rect, mut b: batatui.Buffer) {
     }
 }
 
-const HELP: [(str, str); 22] = [
+const HELP: [(str, str); 23] = [
     ("j k  ↓ ↑", "scroll a line"),
     ("space b d u", "scroll a page, or half a page"),
     ("g G", "go to the start or the end"),
     (":", "go to a line, or to a part as 50%"),
     ("[ ]", "previous or next heading"),
+    ("z Z", "fold the section, or all of them"),
     ("t", "show or hide the contents"),
     ("e", "show or hide the files"),
     ("E", "edit the file in your editor"),
@@ -204,10 +205,16 @@ const HELP: [(str, str); 22] = [
     ("q", "quit"),
 ]
 
-priv fn draw_help(theme: Theme, body: batatui.Rect, mut b: batatui.Buffer) {
-    let inner = draw_box(theme, " Keys ", body.centered(50, HELP.len() + 2), mut b)
-    for i in 0..batatui.min(HELP.len(), inner.h) {
-        let line = inner.row(i)
+/// How many keys the help shows at once.
+priv fn help_rows(height: u64) -> u64 { batatui.min(HELP.len(), batatui.sub(height, 2)) }
+
+priv fn draw_help(app: App, body: batatui.Rect, mut b: batatui.Buffer) {
+    let theme = app.theme
+    let rows = help_rows(body.h)
+    let inner = draw_box(theme, if rows < HELP.len() { " Keys: j for more " } else { " Keys " }, body.centered(50, rows + 2), mut b)
+    for y in 0..batatui.min(rows, inner.h) {
+        let i = batatui.min(app.help_top, HELP.len() - rows) + y
+        let line = inner.row(y)
         let _ = b.write(batatui.rect(line.x + 1, line.y, batatui.sub(line.w, 1), 1), HELP[i].0, theme.marker_style())
         let _ = b.write(batatui.rect(line.x + 13, line.y, batatui.sub(line.w, 13), 1), HELP[i].1, theme.page_style())
     }

@@ -2202,3 +2202,105 @@ test "names for links are read again when the file changes" {
     assert !app.reload(parse("one\n\n<a id=x></a>\n\ntwo\n"))
     assert find_anchor(app.doc, "x") == .Some(1)
 }
+
+test "z folds the section around the reader and opens it again" {
+    let app = sample_app("# T\n\nintro\n\n## A\n\none\n\n### A1\n\ntwo\n\n## B\n\nthree\n\n${std.text.repeat("x\n\n", 20)}", 40, 12)
+    press(mut app, "]z")
+    let text = app.page.to_text()
+    assert text.contains("A ⋯") && !text.contains("one") && !text.contains("two") && text.contains("three")
+    assert app.page.rows[app.top].text == "A ⋯"
+    // The next heading is the next one on the page.
+    press(mut app, "]")
+    assert app.doc.headings[section(app) ?? 9].title == "B"
+    press(mut app, "[z")
+    assert app.page.to_text().contains("two") && app.page.folds.is_empty()
+}
+
+test "Z folds every section, and headings from the contents open what they are in" {
+    let app = sample_app("# T\n\nintro\n\n## A\n\none\n\n### A1\n\ntwo\n\n## B\n\nthree\n", 40, 12)
+    press(mut app, "Z")
+    let text = app.page.to_text()
+    assert text.contains("intro") && text.contains("A ⋯") && text.contains("B ⋯") && !text.contains("one") && !text.contains("A1")
+    go_to_heading(mut app, 2)
+    assert app.page.to_text().contains("A1 ⋯") && !app.page.to_text().contains("two")
+    open_heading(mut app, 2)
+    assert app.page.to_text().contains("two") && !app.page.to_text().contains("three")
+    press(mut app, "ZZ")
+    assert !app.page.to_text().contains("three")
+    press(mut app, "Z")
+    assert app.page.to_text().contains("three") && app.page.to_text().contains("two")
+}
+
+const DETAILS: str = "first\n\n<details>\n<summary>More <i>text</i></summary>\n\nhidden **one**\n\n## Deep\n\nhidden two\n\n</details>\n\nlast\n\n<details open>\n\nshown\n\n</details>\n"
+
+test "details are closed as on GitHub, and Enter opens them" {
+    assert shown(DETAILS, 40).contains("▾ More text\n\nhidden one")
+    let app = sample_app(DETAILS, 40, 12)
+    let text = app.page.to_text()
+    assert text == "first\n\n▸ More text\n\nlast\n\n▾ Details\n\nshown\n"
+    press(mut app, "l\r")
+    assert app.page.to_text().contains("▾ More text\n\nhidden one") && app.notice.is_empty()
+    press(mut app, "\r")
+    assert app.page.to_text() == text
+    press(mut app, "\x1b[<0;6;3M")
+    assert app.page.to_text().contains("hidden one")
+}
+
+test "searching finds text in closed parts and keeps it open" {
+    let app = sample_app(DETAILS, 40, 12)
+    press(mut app, "/two")
+    assert app.matches.hits.len() == 1
+    press(mut app, "\x1b")
+    assert !app.page.to_text().contains("hidden")
+    press(mut app, "/two\r\x1b")
+    assert app.page.to_text().contains("hidden two") && app.query.is_empty()
+}
+
+test "links, lines and going back open closed parts" {
+    let app = sample_app("[go](#deep)\n\n$DETAILS", 40, 12)
+    press(mut app, "l\r")
+    assert app.page.to_text().contains("hidden two")
+    app = sample_app(DETAILS, 40, 12)
+    press(mut app, ":10\r")
+    assert app.page.to_text().contains("hidden two")
+}
+
+test "folds stay as they are when the file changes or the window does" {
+    let app = sample_app("# T\n\n## A\n\none\n\n## B\n\ntwo\n", 40, 12)
+    press(mut app, "]z")
+    assert !app.page.to_text().contains("one")
+    assert app.reload(parse("# T\n\nnew\n\n## A\n\none\n\n## B\n\ntwo\n"))
+    assert !app.page.to_text().contains("one") && app.page.to_text().contains("two") && app.page.to_text().contains("new")
+    let _ = screen(mut app, 30, 12)
+    assert app.page.width < 30 && !app.page.to_text().contains("one")
+}
+
+test "footnotes don't fold with the last section, and nothing breaks without sections" {
+    let app = sample_app("## A\n\none[^1]\n\n[^1]: note\n", 40, 12)
+    press(mut app, "]z")
+    assert !app.page.to_text().contains("one") && app.page.to_text().contains("note")
+    let empty = sample_app("", 40, 12)
+    press(mut empty, "zZ")
+    assert !empty.notice.is_empty()
+    for text in ["</details>\n\na", "<details>\n\na", "<details><summary>a", "<details><details>a</details></details>", "<details>\n</details>", "- <details>\n  <summary>a</summary>\n\n  b\n  </details>\n- c"] {
+        let app = sample_app(text, 40, 12)
+        press(mut app, "l\rl\rzZ")
+        assert !app.page.to_text().contains("details>")
+    }
+}
+
+test "a line of the file isn't taken for a footnote written above it" {
+    let app = sample_app("a[^1]\n\n[^1]: note\n\n${std.text.repeat("x\n\n", 30)}", 40, 8)
+    press(mut app, ":21\r")
+    assert app.doc.lines[app.page.rows[app.top].block] == 21
+}
+
+test "the help scrolls in a short window" {
+    let app = sample_app("a", 80, 12)
+    press(mut app, "?")
+    assert !screen(mut app, 80, 12).plain().contains("quit")
+    for _ in 0..30u64 { press(mut app, "j") }
+    assert app.mode == .Help && screen(mut app, 80, 12).plain().contains("quit")
+    press(mut app, "x")
+    assert app.mode == .Reading
+}

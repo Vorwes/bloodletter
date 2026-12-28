@@ -77,6 +77,7 @@ pub struct App {
     pub home: str = ""
     /// What to return to when the help, the theme picker or the search through all files closes.
     pub behind: Mode = .Reading
+    pub help_top: u64 = 0
     /// A message in the status bar, until the next key.
     pub notice: str = ""
     /// Set for a moment after the file changed.
@@ -84,7 +85,7 @@ pub struct App {
 }
 
 pub fn App.new(path: str, move doc: Document) -> App {
-    let page = layout(doc, 80, Theme {})
+    let page = layout_folded(doc, 80, Theme {}, closed_folds(doc))
     App { path: path.clone(), name: clean(path), doc, page }
 }
 
@@ -129,16 +130,19 @@ priv fn fit(mut app: App, area: batatui.Rect) {
 /// Lays the page out again if the window or the sidebar left it another width.
 priv fn wrap_page(mut app: App) {
     let width = batatui.max(1, batatui.min(MAX_WIDTH, batatui.sub(app.width, side_width(app) + 4)))
-    if width != app.page.width {
-        let (top_block, top_offset) = place(app.page, app.top)
-        let (origin_block, origin_offset) = place(app.page, app.origin)
-        app.page = layout(app.doc, width, app.theme)
-        app.matches = search(app.page, app.query)
-        app.current = batatui.min(app.current, batatui.sub(app.matches.hits.len(), 1))
-        app.top = row_at(app.page, top_block, top_offset)
-        app.origin = row_at(app.page, origin_block, origin_offset)
-        app.picked = .None
-    }
+    if width != app.page.width || folds_now(app) != app.page.folds { lay_again(mut app, width) }
+}
+
+/// Lays the page out again and keeps the same text at the top.
+priv fn lay_again(mut app: App, width: u64) {
+    let (top_block, top_offset) = place(app.page, app.top)
+    let (origin_block, origin_offset) = place(app.page, app.origin)
+    app.page = layout_folded(app.doc, width, app.theme, folds_now(app))
+    app.matches = search(app.page, app.query)
+    app.current = batatui.min(app.current, batatui.sub(app.matches.hits.len(), 1))
+    app.top = row_at(app.page, top_block, top_offset)
+    app.origin = row_at(app.page, origin_block, origin_offset)
+    app.picked = .None
 }
 
 /// The columns the open sidebar takes from the page.
@@ -149,6 +153,7 @@ priv fn section(app: App) -> Option<u64> {
     if app.jumped is .Some(_) { return app.jumped }
     let found: Option<u64> = .None
     for i in 0..app.doc.headings.len() {
+        if app.page.hidden[app.doc.headings[i].block] { continue }
         if heading_row(app, i) > app.top + 1 { break }
         found = .Some(i)
     }
@@ -159,20 +164,43 @@ priv fn heading_row(app: App, index: u64) -> u64 { app.page.starts[app.doc.headi
 
 priv fn go_to_heading(mut app: App, index: u64) {
     if index >= app.doc.headings.len() { return }
+    reveal(mut app, app.doc.headings[index].block)
     scroll_to(mut app, heading_row(app, index))
     app.jumped = .Some(index)
 }
 
+/// Goes to a heading the reader asked for by name, and opens its section too.
+priv fn open_heading(mut app: App, index: u64) {
+    if index >= app.doc.headings.len() { return }
+    let start = app.doc.headings[index].block
+    for f in mut app.doc.folds { if f.start == start { f.closed = false } }
+    update_folds(mut app)
+    go_to_heading(mut app, index)
+}
+
 priv fn next_heading(mut app: App) {
-    let next = if section(app) is .Some(i) { i + 1 } else { 0 }
-    go_to_heading(mut app, next)
+    go_to_heading(mut app, heading_after(app))
+}
+
+/// The next heading that isn't in a closed part, or the number of headings if there is none.
+priv fn heading_after(app: App) -> u64 {
+    let i = if section(app) is .Some(here) { here + 1 } else { 0 }
+    while i < app.doc.headings.len() && app.page.hidden[app.doc.headings[i].block] { i += 1 }
+    i
+}
+
+/// The one before, or the first one.
+priv fn heading_before(app: App) -> u64 {
+    let i = batatui.sub(section(app) ?? 0, 1)
+    while i > 0 && app.page.hidden[app.doc.headings[i].block] { i -= 1 }
+    i
 }
 
 /// Goes to the start of this section, or to the one before when already there.
 priv fn previous_heading(mut app: App) {
     let .Some(i) = section(app) else { return scroll_to(mut app, 0) }
     if app.jumped is .None && app.top > heading_row(app, i) { return go_to_heading(mut app, i) }
-    if i == 0 { scroll_to(mut app, 0) } else { go_to_heading(mut app, i - 1) }
+    if i == 0 { scroll_to(mut app, 0) } else { go_to_heading(mut app, heading_before(app)) }
 }
 
 /// Selects a match and scrolls only if it is off screen.
@@ -191,6 +219,7 @@ priv fn step_match(mut app: App, forward: bool) {
 
 /// Searches again after each typed letter, starting from where the reader was.
 priv fn refresh_search(mut app: App) {
+    update_folds(mut app)
     app.matches = search(app.page, app.query)
     app.current = 0
     scroll_to(mut app, app.origin)
@@ -204,6 +233,7 @@ priv fn clear_search(mut app: App) {
     app.query = ""
     app.matches = Matches {}
     app.current = 0
+    update_folds(mut app)
 }
 
 /// Handles one event. Knows nothing about files or the terminal, so tests can call it directly.
@@ -250,7 +280,7 @@ pub fn App.handle(mut app: App, event: batatui.Event) -> batatui.Action {
                 .Filtering => filter_key(mut app, key)
                 .Finding => finder_key(mut app, key)
                 .Themes => themes_key(mut app, key)
-                .Help => { app.mode = app.behind; .Redraw }
+                .Help => help_key(mut app, key)
             }
         }
         _ => .Redraw
@@ -297,7 +327,14 @@ priv fn reading_key(mut app: App, key: str) -> batatui.Action {
         "[" => previous_heading(mut app)
         "n" => step_match(mut app, true)
         "N" => step_match(mut app, false)
+        "z" => toggle_section(mut app)
+        "Z" => toggle_sections(mut app)
         "\x1b" => {
+            // What was found stays open.
+            if !app.query.is_empty() && app.top < app.page.rows.len() {
+                let found = app.current < app.matches.hits.len() && app.matches.hits[app.current] >= app.top && app.matches.hits[app.current] < app.top + app.height
+                reveal(mut app, app.page.rows[if found { app.matches.hits[app.current] } else { app.top }].block)
+            }
             clear_search(mut app)
             app.picked = .None
         }
@@ -384,6 +421,18 @@ priv fn line_here(app: App) -> u64 {
 priv fn show_help(mut app: App) {
     app.behind = app.mode
     app.mode = .Help
+    app.help_top = 0
+}
+
+/// The help can be longer than the window. Any key that doesn't scroll closes it.
+priv fn help_key(mut app: App, key: str) -> batatui.Action {
+    let last = batatui.sub(HELP.len(), help_rows(app.height))
+    match key {
+        "j" | "\x1b[B" | " " if last > 0 => { app.help_top = batatui.min(last, app.help_top + 1) }
+        "k" | "\x1b[A" if last > 0 => { app.help_top = batatui.sub(app.help_top, 1) }
+        _ => { app.mode = app.behind }
+    }
+    .Redraw
 }
 
 /// The mode under the help or the theme picker.
@@ -437,21 +486,31 @@ priv fn go_to_line(mut app: App) {
     if app.line.is_empty() || app.page.rows.is_empty() { return }
     let share = app.line.ends_with("%")
     let n = std.num.parse_u64(app.line.replace("%", "")) catch { std.Malformed { .. } | std.Overflow { .. } => { return } }
-    let row = if share { batatui.min(n, 100) * max_top(app) / 100 } else { row_of_line(app, n) }
     remember_place(mut app)
+    if !share { reveal(mut app, block_of_line(app.doc, n)) }
+    let row = if share { batatui.min(n, 100) * max_top(app) / 100 } else { row_of_line(app, n) }
     scroll_to(mut app, row)
 }
 
-/// The last row that starts at this line of the file or above it.
+/// The row for a line of the file, or for the last one above it that shows something. Footnotes are at the end
+/// of the page and not where they are in the file.
 priv fn row_of_line(app: App, line: u64) -> u64 {
     let found: u64 = 0
+    let best: u64 = 0
     for r in 0..app.page.rows.len() {
         let row = app.page.rows[r]
-        // The empty row above a block belongs to it, and a line that takes several rows starts at the first one.
-        if r < app.page.starts[row.block] || app.doc.lines[row.block] + row.below > line { continue }
-        let same = app.page.rows[found].block == row.block && app.page.rows[found].below == row.below
-        if !same || found < app.page.starts[row.block] { found = r }
+        // The empty row above a block isn't a line of it.
+        if r < app.page.starts[row.block] { continue }
+        let at = app.doc.lines[row.block] + row.below
+        if at <= line && at > best { found = r; best = at }
     }
+    found
+}
+
+/// The same for blocks, also in the closed parts.
+priv fn block_of_line(doc: Document, line: u64) -> u64 {
+    let found: u64 = 0
+    for b in 0..doc.lines.len() { if doc.lines[b] <= line && doc.lines[b] > doc.lines[found] { found = b } }
     found
 }
 
@@ -477,7 +536,7 @@ priv fn outline_key(mut app: App, key: str) -> batatui.Action {
         "g" | "\x1b[H" | "\x1b[1~" => { app.choice = 0 }
         "G" | "\x1b[F" | "\x1b[4~" => { app.choice = batatui.sub(app.doc.headings.len(), 1) }
         "\r" | "\n" => {
-            go_to_heading(mut app, app.choice)
+            open_heading(mut app, app.choice)
             app.mode = .Reading
         }
         "\x1b" | "q" | "o" | "\t" => { app.mode = .Reading }

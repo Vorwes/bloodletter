@@ -13,6 +13,8 @@ priv struct HtmlReader {
     line: u64 = 0
     /// The level of the heading this is in, or 0.
     level: u64 = 0
+    /// Whether this is in the title of a `<details>`.
+    in_summary: bool = false
     open: Vec<OpenTag> = []
     in_table: bool = false
     /// How many tables are open in a cell of this one.
@@ -172,8 +174,13 @@ priv fn html_tag(mut b: Builder, mut h: HtmlReader, tag: str) {
                 h.open.push(OpenTag { name })
             }
         }
+        "details" => {
+            end_block(mut b, mut h)
+            if opens { b.details.push(Details { open: attribute(tag, "open") is .Some(_) }) } else { close_details(mut b) }
+        }
         "summary" => {
             end_block(mut b, mut h)
+            h.in_summary = opens
             count(mut h.state.bold, opens)
         }
         _ => {
@@ -255,7 +262,8 @@ priv fn end_block(mut b: Builder, mut h: HtmlReader) {
     }
     let line = b.line
     b.line = h.line
-    if h.level > 0 { add_heading(mut b, h.level, move pieces) } else { add(mut b, .Paragraph, move pieces) }
+    if h.in_summary && b.details.len() > 0 && b.details[b.details.len() - 1].summary is .None { add_summary(mut b, move pieces) }
+    else if h.level > 0 { add_heading(mut b, h.level, move pieces) } else { add(mut b, .Paragraph, move pieces) }
     b.line = line
 }
 
@@ -391,7 +399,7 @@ priv fn small_letters(text: str) -> str { std.text.ascii_lower_str(text).clone()
 
 priv fn in_name(c: u8) -> bool { std.text.is_ascii_alnum(c) || c == '-' || c == '_' || c == ':' }
 
-/// The value of an attribute in a tag.
+/// The value of an attribute in a tag. One without a value, such as `open`, is empty.
 priv fn attribute(tag: str, name: str) -> Option<str> {
     let at: u64 = 1
     while at < tag.len() && in_name(tag.byte(at)) { at += 1 }
@@ -401,7 +409,10 @@ priv fn attribute(tag: str, name: str) -> Option<str> {
         while at < tag.len() && in_name(tag.byte(at)) { at += 1 }
         let found = small_letters(tag[from..at].clone()) == name
         while at < tag.len() && is_space(tag.byte(at)) { at += 1 }
-        if at >= tag.len() || tag.byte(at) != '=' { continue }
+        if at >= tag.len() || tag.byte(at) != '=' {
+            if found { return .Some("") }
+            continue
+        }
         at += 1
         while at < tag.len() && is_space(tag.byte(at)) { at += 1 }
         if at >= tag.len() { break }

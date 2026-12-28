@@ -31,6 +31,8 @@ pub enum Kind {
     /// `below` says how many lines each row is below the start of the table in the file.
     Table { rows: Vec<Vec<Cell>>, below: Vec<u64> }
     Rule
+    /// The title of a `<details>`.
+    Summary
 }
 
 @derive(Eq)
@@ -62,6 +64,8 @@ pub struct Document {
     /// The block each footnote starts at, in the order of their numbers.
     pub notes: Vec<u64> = []
     pub anchors: Vec<Anchor> = []
+    /// The parts that can be closed, in the order they start.
+    pub folds: Vec<Fold> = []
 }
 
 /// An open quote or list item around the current block.
@@ -82,6 +86,7 @@ priv struct Builder {
     /// The numbers of the footnotes, and the last line before them.
     numbers: Map<str, u64> = Map.new<str, u64>()
     last_line: u64 = std.u64.MAX
+    details: Vec<Details> = []
 }
 
 pub fn parse(source: str) -> Document {
@@ -155,6 +160,8 @@ pub fn parse(source: str) -> Document {
             }
         }
     }
+    while b.details.len() > 0 { close_details(mut b) }
+    finish_folds(mut b.doc)
     for line in mut b.doc.lines {
         if line > b.last_line { line = above + moved[batatui.min(line - b.last_line, moved.len()) - 1] }
     }
@@ -212,6 +219,7 @@ priv fn add_heading(mut b: Builder, level: u64, move pieces: Vec<Piece>) {
 }
 
 priv fn add(mut b: Builder, move kind: Kind, move pieces: Vec<Piece>) {
+    if !(kind is .Summary) { name_details(mut b, b.details.len()) }
     let first = ""
     let rest = ""
     let gap_prefix = ""
@@ -408,7 +416,7 @@ priv fn text_lines(doc: Document) -> Vec<TextLine> {
     for block in 0..doc.blocks.len() {
         match doc.blocks[block].kind {
             .Rule => {}
-            .Paragraph | .Heading { .. } => { add_line(mut lines, TextLine { block, below: 0, text: plain_text(doc.blocks[block].pieces) }) }
+            .Paragraph | .Heading { .. } | .Summary => { add_line(mut lines, TextLine { block, below: 0, text: plain_text(doc.blocks[block].pieces) }) }
             .Code { source, .. } => {
                 let below: u64 = 0
                 for line in source.split("\n") {

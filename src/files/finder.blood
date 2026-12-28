@@ -264,8 +264,7 @@ priv fn open_hit(mut app: App) {
     let .Some((path, block, below)) = chosen_hit(app.finder) else { return }
     let goal = Place { query: app.finder.query.trim(), block, below }
     if path != app.path { app.request = .Some(Request { path, section: "", place: .Some(move goal) }); return }
-    let (from, offset) = place(app.page, app.top)
-    app.history.push(Visit { file: .None, block: from, offset })
+    remember_place(mut app)
     app.mode = .Reading
     go_to_place(mut app, goal)
 }
@@ -276,6 +275,7 @@ priv fn go_to_place(mut app: App, p: Place) {
     wrap_page(mut app)
     app.picked = .None
     app.query = p.query.clone()
+    reveal(mut app, p.block)
     app.matches = search(app.page, app.query)
     app.current = 0
     for i in 0..app.matches.hits.len() {

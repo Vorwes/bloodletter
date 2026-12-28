@@ -22,6 +22,7 @@ A Markdown reader for the terminal.
 - Headings, lists, tables, callouts, footnotes and highlighted code, wrapped to your window
 - Headings, links, lists and tables written in HTML, as at the top of many READMEs
 - Formulas (`$x^2$`, `$$` and `math` blocks) drawn as text, with fractions, roots and matrices
+- Sections and `<details>` that fold
 - A file tree, a table of contents, and search through one file or all of them
 - Links between Markdown files and to footnotes open inside blt, and `backspace` goes back
 - The page updates when the file changes, and `E` opens it in your editor
@@ -94,6 +95,8 @@ Press `?` for the keys and `q` to quit. When the output is a pipe, blt prints th
 | `g` `G` | Go to the start or the end |
 | `:` | Go to a line of the file, or to a part of the page such as `50%` |
 | `[` `]` | Previous or next heading |
+| `z` | Close or open the section you are in |
+| `Z` | Close all sections, or open them |
 | `t` | Show or hide the table of contents. Click a heading to go to it |
 | `tab` | Move between the page and the sidebar |
 | `o` | Outline: pick a heading with `j` `k` and Enter |
@@ -179,6 +182,9 @@ wiki links as in Obsidian: `[[guide]]`, `[[guide#Keys]]` and `[[guide|the guide]
 
 Footnotes are at the end of the page. Choose a number with `l` to see its note in the status bar, and press
 Enter to go there.
+
+A `<details>` starts closed, as on GitHub. Choose its title with `l` and press Enter, or click it. Searching and
+links open the parts they lead to.
 
 When the file changes, blt shows the new version, keeps your place and says `Updated` for a moment.
 

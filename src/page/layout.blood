@@ -28,28 +28,47 @@ pub struct Page {
     pub width: u64
     pub theme: Theme
     pub rows: Vec<Row> = []
-    /// The first row of each block.
+    /// The first row of each block. One that is in a closed part has the row of its title.
     pub starts: Vec<u64> = []
+    pub hidden: Vec<bool> = []
+    /// The closed parts.
+    pub folds: Vec<Fold> = []
 }
 
 const MIN_ROOM: u64 = 8
 
-pub fn layout(doc: Document, width: u64, theme: Theme) -> Page {
-    let page = Page { width, theme: theme.clone() }
+/// Lays out a whole document.
+pub fn layout(doc: Document, width: u64, theme: Theme) -> Page { layout_folded(doc, width, theme, []) }
+
+/// Lays out a document without what is in the closed parts.
+pub fn layout_folded(doc: Document, width: u64, theme: Theme, folds: Vec<Fold>) -> Page {
+    let page = Page { width, theme: theme.clone(), folds: folds.clone() }
     let group: u64 = 0
+    let next: u64 = 0
+    // The end of the part that is left out, and the row of its title.
+    let until: u64 = 0
+    let title: u64 = 0
     for index in 0..doc.blocks.len() {
+        let closes = false
+        while next < folds.len() && folds[next].start <= index {
+            if folds[next].start == index && index >= until { until = folds[next].end; closes = true }
+            next += 1
+        }
+        page.hidden.push(index < until && !closes)
+        if index < until && !closes { page.starts.push(title); continue }
         if doc.blocks[index].gap {
             let row = Row { line: batatui.rich([batatui.span(doc.blocks[index].gap_prefix, page.theme.marker_style())]), block: index }
             page.rows.push(row)
         }
-        page.starts.push(page.rows.len())
-        lay_block(mut page, doc.blocks[index], index, mut group)
+        title = page.rows.len()
+        page.starts.push(title)
+        lay_block(mut page, doc.blocks[index], index, closes, mut group)
         group += 1
     }
     page
 }
 
-priv fn lay_block(mut page: Page, block: Block, index: u64, mut group: u64) {
+priv fn lay_block(mut page: Page, block: Block, index: u64, closed: bool, mut group: u64) {
     let room = batatui.max(MIN_ROOM, batatui.sub(page.width, batatui.width(block.rest)))
     match block.kind {
         .Paragraph => { lay_text(mut page, block, index, group, glyphs(page.theme, block.pieces, batatui.Style {}), room) }
@@ -62,10 +81,21 @@ priv fn lay_block(mut page: Page, block: Block, index: u64, mut group: u64) {
                 padded.push(space(style))
                 gs = padded
             }
+            if closed {
+                gs.push(space(batatui.Style {}))
+                push_glyphs(mut gs, "⋯", page.theme.marker_style(), "$FOLD_LINK$index")
+            }
             lay_text(mut page, block, index, group, gs, room)
             if level == 2 { decoration(mut page, block, index, "─", room) }
         }
         .Rule => { decoration(mut page, block, index, "─", room) }
+        .Summary => {
+            let gs: Vec<Glyph> = []
+            push_glyphs(mut gs, if closed { "▸ " } else { "▾ " }, page.theme.marker_style(), "")
+            gs.append_move(glyphs(page.theme, block.pieces, batatui.Style {}))
+            for g in mut gs { if g.link.is_empty() { g.link = "$FOLD_LINK$index" } }
+            lay_text(mut page, block, index, group, gs, room)
+        }
         .Code { language, source } => { lay_code(mut page, block, index, mut group, language, source, room) }
         .Table { rows, below } => { lay_table(mut page, block, index, mut group, rows, below, room) }
     }
