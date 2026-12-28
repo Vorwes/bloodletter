@@ -31,7 +31,10 @@ pub fn read_document(path: str, bytes: [u8]) -> Document {
 
 /// Whether text is a list of changes, as from `git diff`, `git show` or `diff -u`.
 priv fn is_diff(source: str) -> bool {
-    if source.starts_with("diff --git ") || (source.starts_with("commit ") && source.contains("\ndiff --git ")) { return true }
+    // Git writes `--cc` or `--combined` for merges.
+    for start in ["diff --git ", "diff --cc ", "diff --combined "] {
+        if source.starts_with(start) || (source.starts_with("commit ") && source.contains("\n$start")) { return true }
+    }
     source.starts_with("--- ") && source.contains("\n+++ ") && source.contains("\n@@ ")
 }
 

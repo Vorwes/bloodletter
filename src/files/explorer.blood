@@ -490,6 +490,11 @@ priv fn close_files(mut app: App) {
     if app.path.is_empty() { return }
     app.files = false
     app.mode = .Reading
+    leave_folder(mut app)
+}
+
+/// Goes back to the root from before a link led to a folder.
+priv fn leave_folder(mut app: App) {
     let usual = std.mem.replace(mut app.explorer.usual, "")
     if !usual.is_empty() { app.explorer.root = move usual }
 }

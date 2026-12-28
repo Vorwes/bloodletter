@@ -2864,7 +2864,7 @@ test "settings wait while the reader chooses a theme" {
 }
 
 test "links to folders open the explorer" {
-    let app = sample_app("[a](docs/api/) and [b](..)", 100, 10)
+    let app = sample_app("# A\n\n[a](docs/api/) and [b](..)\n\n## B\n", 100, 10)
     app.path = "/w/a.md"
     app.explorer.root = "/w"
     press(mut app, "l\r")
@@ -2875,6 +2875,10 @@ test "links to folders open the explorer" {
     assert app.explorer.root == "/other"
     close_files(mut app)
     assert app.explorer.root == "/w" && app.mode == .Reading
+    // The contents take the place of the files.
+    show_folder(mut app, "/other")
+    toggle_contents(mut app)
+    assert !app.files && app.explorer.root == "/w"
     // There is no list of files on the web.
     let web = sample_app("[a](docs/)", 100, 10)
     web.path = "https://example.com/a.md"
@@ -2969,6 +2973,7 @@ test "a diff from a pipe is shown in color" {
     assert doc.blocks.len() == 1 && doc.headings.is_empty()
     let page = layout(doc, 60, Theme {})
     assert page.to_ansi().contains("38;2;169;201;143") && page.to_text().contains("+# new")
+    assert is_diff("diff --cc a.md\n") && is_diff("commit 1\n\ndiff --combined a.md\n")
     assert is_diff("commit 1\n\n    x\n\n${diff}") && is_diff("--- a\n+++ b\n@@ -1 +1 @@\n") && !is_diff("---\ntitle: x\n---\n") && !is_diff("commit to it\n")
     assert !code_language("/w/a.diff").is_empty() && !code_language("/w/a.patch").is_empty()
 }

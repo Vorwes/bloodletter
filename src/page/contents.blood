@@ -32,6 +32,7 @@ priv fn toggle_contents(mut app: App) {
     if contents_fit(app) {
         app.contents = !app.contents
         app.files = false
+        leave_folder(mut app)
         if app.mode == .Files { app.mode = .Reading }
         app.contents_seen = .None
     } else { open_outline(mut app) }
