@@ -4,6 +4,9 @@ For Linux and macOS. The settings go in a temporary folder.
 """
 import fcntl, functools, http.server, os, pty, re, select, signal, struct, subprocess, sys, tempfile, termios, threading, time
 
+# Shows each line at once, also in the log of a run that got stuck.
+print = functools.partial(print, flush=True)
+
 blt = os.path.abspath(sys.argv[1])
 folder = tempfile.mkdtemp()
 page = os.path.join(folder, "page.md")
@@ -58,13 +61,30 @@ def press(keys):
     os.write(terminal, keys.encode())
 
 
+def wait(limit=10):
+    """Waits until the program has ended, and returns its code. Reads the rest of what it writes, because on macOS a
+    program can't end before that."""
+    end = time.time() + limit
+    while time.time() < end:
+        if select.select([terminal], [], [], 0.05)[0]:
+            try:
+                os.read(terminal, 65536)
+            except OSError:
+                time.sleep(0.05)
+        done, status = os.waitpid(pid, os.WNOHANG)
+        if done:
+            return os.waitstatus_to_exitcode(status)
+    os.kill(pid, signal.SIGKILL)
+    sys.exit(f"failed: still runs after {limit} seconds")
+
+
 def quit():
     press("q"); ends("quits", 0)
 
 
 def ends(what, code):
     expect("leaves the screen as it was", "\x1b[?1049l")
-    status = os.waitstatus_to_exitcode(os.waitpid(pid, 0)[1])
+    status = wait()
     if status != code:
         sys.exit(f"failed: {what}: ended with {status}")
     print(f"ok: {what}")
@@ -184,10 +204,10 @@ press("\r"); expect("starts links from where the page is now", "Arrived")
 quit()
 start(blt, address + "/picture.md")
 expect("refuses a picture from the web", "isn't a text file")
-os.waitpid(pid, 0)
+wait()
 start(blt, address + "/missing.md")
 expect("says that there is no page", "There is no page to read at that address")
-os.waitpid(pid, 0)
+wait()
 
 with open(os.path.join(folder, "long.md"), "w") as f:
     f.write("".join(f"## Part {i}\n\nBody {i}\n\n" for i in range(1, 60)))
@@ -246,7 +266,7 @@ for command in ["init", "-q"], ["add", "."], ["commit", "-q", "-m", "start"]:
     subprocess.run(git + command, check=True)
 start(blt, "--diff")
 expect("needs a project", "blt: ")
-os.waitpid(pid, 0)
+wait()
 with open(os.path.join(project, "notes.md"), "w") as f:
     f.write("# Notes\n\nsecond version\n")
 start("sh", "-c", 'cd project/sub && exec "$0" --diff HEAD', blt)
@@ -268,7 +288,7 @@ press("x"); expect("closes the tab", "First page")
 quit()
 start(blt, "page.md", "nothing.md")
 expect("says which file is missing", "nothing.md")
-os.waitpid(pid, 0)
+wait()
 
 draft = os.path.join(folder, "draft.md")
 with open(draft, "w") as f:
