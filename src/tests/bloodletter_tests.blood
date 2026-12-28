@@ -1996,3 +1996,25 @@ test "code in a quote or a list ends with it" {
         assert shown("$start\nafter[^1]\n\n[^1]: x\n", 40).contains("after¹")
     }
 }
+
+test "marks and tags that don't come in pairs stay out of the text" {
+    assert shown("<mark>a ==b== c</mark>", 40) == "a b c\n"
+    let pieces = parse("<mark>a ==b== c</mark> d").blocks[0].pieces.clone()
+    assert pieces[2].mark && !pieces[pieces.len() - 1].mark
+    let table = shown("| a | b |\n|---|---|\n| ==x | y== |\n", 40)
+    assert table.contains("x") && table.contains("y") && !table.contains("%")
+    assert shown("[[^1]]\n\n[^1]: n\n", 40).starts_with("[¹]\n")
+    assert first_link("<a download href=\"x.md\">l</a>") == "x.md"
+    assert shown("a <img hidden alt='Logo'>", 40) == "a [image: Logo]\n"
+}
+
+test "links find headings with small letters" {
+    let doc = parse("## H<sub>2</sub>O and x<sup>2</sup>\n")
+    assert doc.headings[0].title == "H₂O and x²" && find_section(doc, "h2o-and-x2") == .Some(0)
+}
+
+test "a list marker in code doesn't end the code" {
+    for code in ["```\n- ```\n```\n", "> ```\n> > ```\n> ```\n", "- > ```\n  > a\n  > ```\n", "  - ```\n    a\n  - b\n"] {
+        assert parse("$code\nafter[^1]\n\n[^1]: x\n").notes.len() == 1
+    }
+}

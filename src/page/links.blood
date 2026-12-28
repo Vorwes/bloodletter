@@ -65,7 +65,7 @@ priv fn find_section(doc: Document, name: str) -> Option<u64> {
     let wanted = std.text.lower(name)
     let seen: Map<str, u64> = Map.new()
     for i in 0..doc.headings.len() {
-        let base = slug(doc.headings[i].title)
+        let base = slug(doc.headings[i].name)
         let count = seen.get(base) ?? 0
         let full = if count == 0 { base.clone() } else { "$base-$count" }
         if full == wanted { return .Some(i) }

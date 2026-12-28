@@ -67,7 +67,7 @@ priv fn gather_notes(source: str) -> Gathered {
     if notes.is_empty() { return Gathered { text: source.clone() } }
     for n in notes { for line in n.lines { prose.push(line); prose.push("\n") } }
     // Without this, code that never ends would take in the notes.
-    if fence.is_open() && fence.quotes == 0 && !fence.in_list {
+    if fence.is_open() && fence.quotes == 0 && fence.indent == 0 {
         if kept[kept.len() - 1].is_empty() { kept[kept.len() - 1] = fence.mark.clone() } else { kept.push(fence.mark.clone()) }
     }
     let g = Gathered { text: std.text.join(kept, "\n"), kept: kept.len() }
@@ -138,50 +138,80 @@ priv fn starts_block(line: str) -> bool {
     digits > 0 && (text[digits..].starts_with(". ") || text[digits..].starts_with(") "))
 }
 
-/// The code block between ``` that a line is in. `mark` is what ends it, or nothing outside of one.
-priv struct Fence { mark: str = "", quotes: u64 = 0, in_list: bool = false }
+/// The code block between ``` that a line is in. `mark` is what ends it, or nothing outside of one. Lines
+/// with fewer quotes or less space before them than here are out of the quote or list item it is in.
+priv struct Fence { mark: str = "", quotes: u64 = 0, indent: u64 = 0 }
 
 priv fn Fence.is_open(f: Fence) -> bool { !f.mark.is_empty() }
 
 /// Goes on to the next line.
 priv fn Fence.pass(mut f: Fence, line: str) {
-    let (quotes, in_list, from) = line_start(line)
-    if from == line.len() { return }
-    // Leaving the quote or the list item ends the code in it too.
-    if f.is_open() && (quotes < f.quotes || (f.in_list && !in_list && !line.starts_with("  ") && !line.starts_with("\t") && quotes == 0)) { f = Fence {} }
-    let mark = line.byte(from)
-    if mark != '`' && mark != '~' { return }
-    let end = from
-    while end < line.len() && line.byte(end) == mark { end += 1 }
-    if end - from < 3 { return }
     if f.is_open() {
-        if f.mark.byte(0) == mark && end - from >= f.mark.len() && line[end..].trim().is_empty() { f = Fence {} }
-        return
+        let (quotes, indent, from) = after_quotes(line, 0, f.quotes)
+        if quotes == f.quotes && (from == line.len() || indent >= f.indent) {
+            let mark = fence_mark(line, from)
+            let ends = mark.starts_with(f.mark) && line[from + mark.len()..].trim().is_empty()
+            if ends { f = Fence {} }
+            return
+        }
+        f = Fence {}
     }
+    let (quotes, indent, from) = line_start(line)
+    let mark = fence_mark(line, from)
     // Three of these with another one after them are code within a line.
-    if mark == '`' && line[end..].contains("`") { return }
-    f = Fence { mark: line[from..end].clone(), quotes, in_list }
+    if mark.is_empty() || (mark.starts_with("`") && line[from + mark.len()..].contains("`")) { return }
+    f = Fence { mark, quotes, indent }
 }
 
-/// How many quotes a line is in, whether it is in a list, and where its text starts.
-priv fn line_start(line: str) -> (u64, bool, u64) {
+/// The three or more `\`` or `~` at a place in a line, or nothing.
+priv fn fence_mark(line: str, from: u64) -> str {
+    let end = from
+    while end < line.len() && line.byte(end) == line.byte(from) { end += 1 }
+    if end - from < 3 || (line.byte(from) != '`' && line.byte(from) != '~') { "" } else { line[from..end].clone() }
+}
+
+/// Goes past at most this many `>`. Gives how many there were, the space after them and where the text starts.
+priv fn after_quotes(line: str, from: u64, most: u64) -> (u64, u64, u64) {
     let quotes: u64 = 0
-    let in_list = line.starts_with("    ") || line.starts_with("\t")
+    let indent: u64 = 0
+    let at = from
+    while at < line.len() {
+        let c = line.byte(at)
+        if c == '>' && quotes < most {
+            quotes += 1
+            indent = 0
+            // One space after it is a part of it.
+            if at + 1 < line.len() && line.byte(at + 1) == ' ' { at += 1 }
+        } else if c == ' ' { indent += 1 } else if c == '\t' { indent += 4 - indent % 4 } else { break }
+        at += 1
+    }
+    (quotes, indent, at)
+}
+
+/// How many quotes a line is in, how much space the next lines of its list item have, and where its text starts.
+priv fn line_start(line: str) -> (u64, u64, u64) {
+    let quotes: u64 = 0
+    let item: u64 = 0
+    let column: u64 = 0
     let at: u64 = 0
     loop {
-        while at < line.len() && (line.byte(at) == ' ' || line.byte(at) == '\t') { at += 1 }
-        if at == line.len() { break }
-        let c = line.byte(at)
-        if c == '>' { quotes += 1; at += 1; continue }
-        let end = at
+        let (more, indent, from) = after_quotes(line, at, std.u64.MAX)
+        if more > 0 { quotes += more; item = 0; column = 0 }
+        // Only text in a list can be this far in, but not how far the list is.
+        if item == 0 && indent >= 4 { item = 2 }
+        column += indent
+        at = from
+        let end = from
         while end < line.len() && line.byte(end) >= '0' && line.byte(end) <= '9' { end += 1 }
-        let bullet = end == at && (c == '-' || c == '*' || c == '+')
-        let ordered = end > at && end < line.len() && (line.byte(end) == '.' || line.byte(end) == ')')
-        if (!bullet && !ordered) || end + 1 >= line.len() || line.byte(end + 1) != ' ' { break }
-        in_list = true
-        at = end + 2
+        if end + 1 >= line.len() || line.byte(end + 1) != ' ' { break }
+        let c = line.byte(end)
+        let marker = if end == from { c == '-' || c == '*' || c == '+' } else { c == '.' || c == ')' }
+        if !marker { break }
+        column += end + 1 - from
+        item = column + 1
+        at = end + 1
     }
-    (quotes, in_list, at)
+    (quotes, item, at)
 }
 
 /// Where the text goes on after code, a tag or a character with `\` before it. Nothing in there is an extra.
@@ -291,7 +321,8 @@ priv fn wiki_link(text: str, at: u64) -> (Piece, u64) {
     let nothing = (Piece { text: "" }, at)
     let from = at + 2
     let end = text.find_from("]]", from) ?? from
-    if end == from || is_space(text.byte(from)) { return nothing }
+    // `[[^1]]` is a footnote in brackets.
+    if end == from || is_space(text.byte(from)) || text.byte(from) == '^' { return nothing }
     for i in from..end { if text.byte(i) == '[' || text.byte(i) == ']' || text.byte(i) == '\n' { return nothing } }
     // `[[1]](address)` is a usual link with brackets in its text.
     if end + 2 < text.len() && (text.byte(end + 2) == '(' || text.byte(end + 2) == '[') { return nothing }
@@ -352,11 +383,13 @@ priv struct Marked { start: u64, end: u64, number: u64 }
 priv fn add_text(mut out: Vec<Piece>, mut state: InlineState, look: Piece, text: str, extras: Vec<Extra>) {
     let at: u64 = 0
     while at < text.len() {
-        // Both marks have the same length.
-        let mark = text.find_from(if state.marked { MARK_END } else { MARK_START }, at) ?? text.len()
-        add_marked(mut out, Piece { mark: state.marked, ..look.clone() }, text[at..mark].clone(), extras)
+        // One can be here without the other, as when a highlight goes over two cells of a table.
+        let start = text.find_from(MARK_START, at) ?? text.len()
+        let mark = batatui.min(start, text.find_from(MARK_END, at) ?? text.len())
+        add_marked(mut out, Piece { mark: state.marked || state.mark_tag, ..look.clone() }, text[at..mark].clone(), extras)
         if mark == text.len() { return }
-        state.marked = !state.marked
+        state.marked = mark == start
+        // Both marks have the same length.
         at = mark + MARK_START.len()
     }
 }

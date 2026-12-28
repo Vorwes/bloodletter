@@ -101,14 +101,16 @@ priv fn tag_name(tag: str) -> str {
 
 priv fn small_letters(text: str) -> str { std.text.ascii_lower_str(text).clone() }
 
+priv fn in_name(c: u8) -> bool { std.text.is_ascii_alnum(c) || c == '-' || c == '_' || c == ':' }
+
 /// The value of an attribute in a tag.
 priv fn attribute(tag: str, name: str) -> Option<str> {
     let at: u64 = 1
+    while at < tag.len() && in_name(tag.byte(at)) { at += 1 }
     while at < tag.len() {
-        while at < tag.len() && !is_space(tag.byte(at)) && tag.byte(at) != '"' && tag.byte(at) != '\'' { at += 1 }
-        while at < tag.len() && (is_space(tag.byte(at)) || tag.byte(at) == '"' || tag.byte(at) == '\'') { at += 1 }
+        while at < tag.len() && !in_name(tag.byte(at)) { at += 1 }
         let from = at
-        while at < tag.len() && (std.text.is_ascii_alnum(tag.byte(at)) || tag.byte(at) == '-') { at += 1 }
+        while at < tag.len() && in_name(tag.byte(at)) { at += 1 }
         let found = small_letters(tag[from..at].clone()) == name
         while at < tag.len() && is_space(tag.byte(at)) { at += 1 }
         if at >= tag.len() || tag.byte(at) != '=' { continue }

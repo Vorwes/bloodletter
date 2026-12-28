@@ -10,6 +10,8 @@ pub struct Piece {
     pub code: bool = false
     /// Highlighted by the writer.
     pub mark: bool = false
+    /// The text in the file, if `text` has smaller letters for it.
+    pub typed: str = ""
     /// Text the reader adds itself, such as the frame around an image description.
     pub note: bool = false
     pub link: str = ""
@@ -40,7 +42,8 @@ pub struct Block {
     pub gap_prefix: str = ""
 }
 
-pub struct Heading { pub title: str, pub level: u64, pub block: u64 }
+/// `name` is the title that links to it are made from.
+pub struct Heading { pub title: str, pub name: str, pub level: u64, pub block: u64 }
 
 /// A Markdown file as a flat list of blocks. Knows nothing about screens or colors.
 /// Text is cleaned again after parsing, because `&#27;` in a file decodes to an escape character.
@@ -105,7 +108,7 @@ pub fn parse(source: str) -> Document {
                 }
                 .Heading { level, text } => {
                     let pieces = read_inlines(text.slice(batch.text), b.numbers, mut inlines)
-                    b.doc.headings.push(Heading { title: plain_text(pieces), level, block: b.doc.blocks.len() })
+                    b.doc.headings.push(Heading { title: plain_text(pieces), name: typed_text(pieces), level, block: b.doc.blocks.len() })
                     add(mut b, .Heading { level }, move pieces)
                 }
                 .Para { text, .. } => {
@@ -259,7 +262,9 @@ priv struct InlineState {
     /// Text above and below the line.
     above: u64 = 0
     below: u64 = 0
+    /// Between `==`, and in a `<mark>`.
     marked: bool = false
+    mark_tag: bool = false
     link: str = ""
 }
 
@@ -275,14 +280,19 @@ priv fn read_inlines(source: [u8], numbers: Map<str, u64>, mut inlines: md.Inlin
 priv fn read_inline(event: md.Inline, extras: Vec<Extra>, mut state: InlineState, mut out: Vec<Piece>) {
     let piece = Piece {
         text: "", bold: state.bold > 0, italic: state.italic > 0, strike: state.strike > 0
-        code: state.code > 0, mark: state.marked, link: state.link.clone()
+        code: state.code > 0, mark: state.marked || state.mark_tag, link: state.link.clone()
     }
     match event {
         .Text { text } => {
-            let shown = clean(text)
-            if state.above > 0 { shown = raised(shown) }
-            if state.below > 0 { shown = in_letters(shown, LOWERED) ?? shown }
-            return add_text(mut out, mut state, piece, shown, extras)
+            let first = out.len()
+            add_text(mut out, mut state, piece, clean(text), extras)
+            if state.above == 0 && state.below == 0 { return }
+            for i in first..out.len() {
+                let typed = out[i].text.clone()
+                out[i].text = if state.above > 0 { raised(typed) } else { in_letters(typed, LOWERED) ?? typed.clone() }
+                out[i].typed = typed
+            }
+            return
         }
         .Code { text } => { piece.text = without_extras(clean(text), extras); piece.code = true }
         .Html { text } => {
@@ -296,7 +306,7 @@ priv fn read_inline(event: md.Inline, extras: Vec<Extra>, mut state: InlineState
                 "kbd" | "code" | "samp" | "tt" => count(mut state.code, opens)
                 "sup" => count(mut state.above, opens)
                 "sub" => count(mut state.below, opens)
-                "mark" => { state.marked = opens }
+                "mark" => { state.mark_tag = opens }
                 "a" => { state.link = if opens { address_in(tag, "href") } else { "" } }
                 "img" => {
                     piece.text = "[image: ${attribute(tag, "alt") ?? ""}]"
@@ -327,6 +337,12 @@ priv fn read_inline(event: md.Inline, extras: Vec<Extra>, mut state: InlineState
         .Break { kind } => { piece.text = if kind is .Hard { "\n" } else { " " } }
     }
     if !piece.text.is_empty() { out.push(piece) }
+}
+
+priv fn typed_text(pieces: Vec<Piece>) -> str {
+    let out = ""
+    for p in pieces { out.push(if p.typed.is_empty() { p.text.clone() } else { p.typed.clone() }) }
+    out
 }
 
 priv fn count(mut n: u64, up: bool) { n = if up { n + 1 } else { batatui.sub(n, 1) } }
