@@ -14,6 +14,8 @@ pub struct Piece {
     pub typed: str = ""
     /// A name that links can lead to, from the `id` of an HTML tag.
     pub anchor: str = ""
+    /// Set for a `</details>` within a line.
+    pub ends_details: bool = false
     /// Text the reader adds itself, such as the frame around an image description.
     pub note: bool = false
     pub link: str = ""
@@ -133,8 +135,11 @@ pub fn parse(source: str) -> Document {
                     let pieces = if first_in_quote { read_quote(text.slice(batch.text), b.numbers, mut inlines) }
                         else { read_inlines(text.slice(batch.text), b.numbers, mut inlines) }
                     // A line with only a comment or a name for links has nothing to show.
-                    if plain_text(pieces).trim().is_empty() && (depth == 0 || b.containers[depth - 1].used) { add_anchors(mut b, pieces); continue }
-                    add(mut b, .Paragraph, move pieces)
+                    let ends: u64 = 0
+                    for p in pieces { if p.ends_details { ends += 1 } }
+                    if plain_text(pieces).trim().is_empty() && (depth == 0 || b.containers[depth - 1].used) { add_anchors(mut b, pieces) }
+                    else { add(mut b, .Paragraph, move pieces) }
+                    for _ in 0..ends { close_details(mut b) }
                 }
                 .Rule => { add(mut b, .Rule, []) }
                 .Code { info, text } => {
@@ -214,6 +219,7 @@ priv fn close(mut b: Builder, count: u64) {
 }
 
 priv fn add_heading(mut b: Builder, level: u64, move pieces: Vec<Piece>) {
+    name_details(mut b, b.details.len())
     b.doc.headings.push(Heading { title: plain_text(pieces), name: typed_text(pieces), level, block: b.doc.blocks.len() })
     add(mut b, .Heading { level }, move pieces)
 }
@@ -358,7 +364,7 @@ priv fn read_inline(event: md.Inline, extras: Vec<Extra>, mut state: InlineState
         .EndImage => { piece.text = "]"; piece.note = true }
         .Break { kind } => { piece.text = if kind is .Hard { "\n" } else { " " } }
     }
-    if !piece.text.is_empty() || !piece.anchor.is_empty() { out.push(piece) }
+    if !piece.text.is_empty() || !piece.anchor.is_empty() || piece.ends_details { out.push(piece) }
 }
 
 priv fn typed_text(pieces: Vec<Piece>) -> str {

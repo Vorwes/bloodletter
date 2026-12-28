@@ -7,7 +7,7 @@ pub struct Fold { pub start: u64, pub end: u64, pub closed: bool = false }
 
 /// A `<details>` that is being read. `summary` is the block with its title.
 @derive(Copy)
-priv struct Details { summary: Option<u64> = .None, open: bool }
+priv struct Details { summary: Option<u64> = .None, open: bool, line: u64 }
 
 /// The links that open and close a part start with this. No heading can have such a name.
 const FOLD_LINK: str = "#fold:"
@@ -17,7 +17,10 @@ priv fn name_details(mut b: Builder, count: u64) {
     for i in 0..count {
         if b.details[i].summary is .Some(_) { continue }
         b.details[i].summary = .Some(b.doc.blocks.len())
+        let line = b.line
+        b.line = b.details[i].line
         add(mut b, .Summary, [Piece { text: "Details", bold: true }])
+        b.line = line
     }
 }
 
@@ -39,7 +42,16 @@ priv fn finish_folds(mut doc: Document) {
     let details = doc.folds.clone()
     for i in 0..doc.headings.len() {
         let h = doc.headings[i].clone()
-        let end = for next in i + 1..doc.headings.len() { if doc.headings[next].level <= h.level { break doc.headings[next].block } } else { last }
+        // Its title is what opens and closes a `<details>`, also if that is a heading.
+        if for d in details { if d.start == h.block { break true } } else { false } { continue }
+        let end = last
+        for next in i + 1..doc.headings.len() {
+            let block = doc.headings[next].block
+            // One in a `<details>` further down can't end this section.
+            if doc.headings[next].level > h.level || for d in details { if h.block < d.start && d.start < block && block < d.end { break true } } else { false } { continue }
+            end = block
+            break
+        }
         for d in details { if d.start < h.block && h.block < d.end { end = batatui.min(end, d.end) } }
         doc.folds.push(Fold { start: h.block, end })
     }
@@ -79,16 +91,21 @@ priv fn find_fold(url: str) -> Option<u64> {
 
 /// Opens or closes the part that starts at a block. Returns false if there is none.
 priv fn toggle_fold(mut app: App, start: u64) -> bool {
-    let found = false
-    let closed = false
-    for f in mut app.doc.folds { if f.start == start { f.closed = !f.closed; found = true; closed = f.closed } }
-    // A search would keep it open.
-    if closed && !app.query.is_empty() { clear_search(mut app) }
     let picked = picked_url(app)
+    // What is on screen counts. A search shows everything open.
+    let closed = !is_closed(app, start)
+    let found = false
+    for f in mut app.doc.folds { if f.start == start { f.closed = closed; found = true } }
+    if closed && !app.query.is_empty() { clear_search(mut app) }
     update_folds(mut app)
     // The same key opens it again.
     if picked is .Some(url) { for link in page_links(app.page) { if link.url == url { app.picked = .Some(link.clone()); break } } }
     found
+}
+
+priv fn is_closed(app: App, start: u64) -> bool {
+    for f in app.page.folds { if f.start == start { return true } }
+    false
 }
 
 /// Opens or closes the section the reader is in.
@@ -111,7 +128,7 @@ priv fn toggle_sections(mut app: App) {
         if count == 1 && h.level == top { let _ = titles.insert(h.block) } else { let _ = sections.insert(h.block) }
     }
     let any = false
-    for f in app.doc.folds { if f.closed && (sections.contains(f.start) || titles.contains(f.start)) { any = true } }
+    for f in app.page.folds { if (sections.contains(f.start) || titles.contains(f.start)) { any = true } }
     if !any && !app.query.is_empty() { clear_search(mut app) }
     for f in mut app.doc.folds {
         if sections.contains(f.start) { f.closed = !any } else if titles.contains(f.start) { f.closed = false }

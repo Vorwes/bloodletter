@@ -1,5 +1,6 @@
 namespace bloodletter
 
+/// The widest a page gets, if the reader doesn't say something else.
 const MAX_WIDTH: u64 = 100
 const WHEEL_ROWS: u64 = 3
 
@@ -39,6 +40,7 @@ pub struct App {
     /// The first visible row, and how many rows fit on screen.
     pub top: u64 = 0
     pub height: u64 = 1
+    pub max_width: u64 = MAX_WIDTH
     /// The width of the whole window.
     pub width: u64 = 0
     pub mode: Mode = .Reading
@@ -129,7 +131,7 @@ priv fn fit(mut app: App, area: batatui.Rect) {
 
 /// Lays the page out again if the window or the sidebar left it another width.
 priv fn wrap_page(mut app: App) {
-    let width = batatui.max(1, batatui.min(MAX_WIDTH, batatui.sub(app.width, side_width(app) + 4)))
+    let width = batatui.max(1, batatui.min(app.max_width, batatui.sub(app.width, side_width(app) + 4)))
     if width != app.page.width || folds_now(app) != app.page.folds { lay_again(mut app, width) }
 }
 
@@ -189,18 +191,21 @@ priv fn heading_after(app: App) -> u64 {
     i
 }
 
-/// The one before, or the first one.
-priv fn heading_before(app: App) -> u64 {
-    let i = batatui.sub(section(app) ?? 0, 1)
-    while i > 0 && app.page.hidden[app.doc.headings[i].block] { i -= 1 }
-    i
+/// Goes to the one before, or to the start of the page if there is none.
+priv fn go_to_heading_before(mut app: App) {
+    let i = section(app) ?? 0
+    while i > 0 {
+        i -= 1
+        if !app.page.hidden[app.doc.headings[i].block] { return go_to_heading(mut app, i) }
+    }
+    scroll_to(mut app, 0)
 }
 
 /// Goes to the start of this section, or to the one before when already there.
 priv fn previous_heading(mut app: App) {
     let .Some(i) = section(app) else { return scroll_to(mut app, 0) }
     if app.jumped is .None && app.top > heading_row(app, i) { return go_to_heading(mut app, i) }
-    if i == 0 { scroll_to(mut app, 0) } else { go_to_heading(mut app, heading_before(app)) }
+    go_to_heading_before(mut app)
 }
 
 /// Selects a match and scrolls only if it is off screen.
@@ -397,6 +402,7 @@ priv fn code_in(block: Block) -> str { if block.kind is .Code { source, .. } { s
 /// Copies the address of the chosen link.
 priv fn copy_link(mut app: App) {
     let .Some(url) = picked_url(app) else { app.notice = "Choose a link with l first, then c copies it"; return }
+    if find_fold(url) is .Some(_) { app.notice = "This is no link. Press enter to open or close it"; return }
     app.notice = "Copied $url"
     app.copy = .Some(url)
 }

@@ -51,7 +51,7 @@ priv fn contents_key(mut app: App, key: str) -> batatui.Action {
     let last = batatui.sub(app.doc.headings.len(), 1)
     match key {
         "j" | "\x1b[B" => next_heading(mut app)
-        "k" | "\x1b[A" => go_to_heading(mut app, heading_before(app))
+        "k" | "\x1b[A" => go_to_heading_before(mut app)
         "g" | "\x1b[H" | "\x1b[1~" => go_to_heading(mut app, 0)
         "G" | "\x1b[F" | "\x1b[4~" => go_to_heading(mut app, last)
         "\r" | "\n" | "\t" | "l" | "\x1b[C" => { app.mode = .Reading }
